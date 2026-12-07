@@ -548,14 +548,20 @@ class PreflightMonitor:
             os.chmod(self.state_path, 0o600)
 
     @staticmethod
-    def _is_package_present(import_name: str, check_import: bool = False) -> bool:
+    def _probe_package_error(import_name: str, check_import: bool = False) -> BaseException | None:
         try:
-            if check_import:
+            spec = importlib.util.find_spec(import_name)
+            if spec is None:
+                return ModuleNotFoundError(f"No module named '{import_name}'", name=import_name)
+            if check_import or import_name == "lightgbm":
                 importlib.import_module(import_name)
-                return True
-            return importlib.util.find_spec(import_name) is not None
-        except (ModuleNotFoundError, ImportError, ValueError):
-            return False
+            return None
+        except (ModuleNotFoundError, ImportError, ValueError, OSError) as exc:
+            return exc
+
+    @classmethod
+    def _is_package_present(cls, import_name: str, check_import: bool = False) -> bool:
+        return cls._probe_package_error(import_name, check_import=check_import) is None
 
     @staticmethod
     def _env_intentionally_disabled(env_var: str, disable_autodetect_var: str) -> bool:
@@ -591,11 +597,32 @@ class PreflightMonitor:
         missing_packages: list[str] = []
 
         for pkg_label, import_name, role in REQUIRED_PACKAGES:
-            if self._is_package_present(import_name, check_import=check_imports):
+            pkg_err = self._probe_package_error(import_name, check_import=check_imports)
+            if pkg_err is None:
                 ever_pkgs.add(pkg_label)
             else:
                 was_present = pkg_label in ever_pkgs
                 missing_packages.append(pkg_label)
+                err_low = str(pkg_err).lower()
+                is_openmp_os_err = isinstance(pkg_err, OSError) and any(
+                    tok in err_low for tok in ("libomp", "libgomp", "vcomp")
+                )
+                pkg_cmds = dict(cmds["core"])
+                if is_openmp_os_err:
+                    pkg_cmds["install_mac"] = f"brew install libomp && {cmds['core']['install_mac']}"
+                    pkg_cmds["install_linux"] = (
+                        f"sudo apt-get update && sudo apt-get install -y libgomp1 && {cmds['core']['install_linux']}"
+                    )
+                    reason_txt = (
+                        f"Required native OpenMP runtime library for '{pkg_label}' is missing "
+                        "(install libomp on macOS or libgomp1 on Linux)."
+                    )
+                else:
+                    reason_txt = (
+                        f"Required Python package '{pkg_label}' was removed from the virtual environment."
+                        if was_present
+                        else f"Required Python package '{pkg_label}' is not installed."
+                    )
                 missing_required.append(
                     {
                         "kind": "package",
@@ -603,12 +630,8 @@ class PreflightMonitor:
                         "status": "deleted_or_removed" if was_present else "not_installed",
                         "was_previously_present": was_present,
                         "role": role,
-                        "reason": (
-                            f"Required Python package '{pkg_label}' was removed from the virtual environment."
-                            if was_present
-                            else f"Required Python package '{pkg_label}' is not installed."
-                        ),
-                        **cmds["core"],
+                        "reason": reason_txt,
+                        **pkg_cmds,
                     }
                 )
 

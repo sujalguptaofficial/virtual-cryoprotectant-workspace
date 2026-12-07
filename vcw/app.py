@@ -382,7 +382,23 @@ def _missing_dependency_error(
     raw_name = getattr(exc, "name", None) or fallback_module or "scientific-runtime"
     root_name = str(raw_name).split(".")[0] if not str(raw_name).startswith("vcw.") else str(raw_name)
     pkg = PACKAGE_DISPLAY_NAMES.get(str(raw_name), PACKAGE_DISPLAY_NAMES.get(root_name, root_name))
-    core_cmds = build_engine_install_commands(WORKSPACE_ROOT, localhost)["core"]
+    err_low = str(exc).lower()
+    is_openmp_os_err = isinstance(exc, OSError) and any(
+        tok in err_low for tok in ("libomp", "libgomp", "vcomp")
+    )
+    if is_openmp_os_err and pkg == "scientific-runtime":
+        pkg = "lightgbm"
+    core_cmds = dict(build_engine_install_commands(WORKSPACE_ROOT, localhost)["core"])
+    if is_openmp_os_err:
+        core_cmds["install_mac"] = f"brew install libomp && {core_cmds['install_mac']}"
+        core_cmds["install_linux"] = (
+            f"sudo apt-get update && sudo apt-get install -y libgomp1 && {core_cmds['install_linux']}"
+        )
+    reason_txt = (
+        f"Required native OpenMP runtime library for '{pkg}' is missing (install libomp on macOS or libgomp1 on Linux)."
+        if is_openmp_os_err
+        else f"Required Python package '{pkg}' is missing or was removed from the virtual environment."
+    )
     missing_items = (
         preflight_report.get("missing_required")
         if preflight_report and preflight_report.get("missing_required")
@@ -391,18 +407,24 @@ def _missing_dependency_error(
                 "kind": "package",
                 "name": pkg,
                 "status": "deleted_or_removed",
-                "reason": f"Required Python package '{pkg}' is missing or was removed from the virtual environment.",
+                "reason": reason_txt,
                 **core_cmds,
             }
         ]
     )
+    msg_txt = (
+        f"Native OpenMP runtime library required by '{pkg}' could not be loaded. "
+        f"Paste '{core_cmds['install_mac']}' on macOS or '{core_cmds['install_linux']}' on Linux to restore it."
+        if is_openmp_os_err
+        else (
+            f"Required Python package '{pkg}' is missing or was removed from this environment. "
+            f"Paste '{core_cmds['install_mac']}' in your terminal (or '{core_cmds['install_windows']}' on Windows) to restore it."
+        )
+    )
     return VCWAPIError(
         status_code=503,
         detail_code="MISSING_DEPENDENCY",
-        message=(
-            f"Required Python package '{pkg}' is missing or was removed from this environment. "
-            f"Paste '{core_cmds['install_mac']}' in your terminal (or '{core_cmds['install_windows']}' on Windows) to restore it."
-        ),
+        message=msg_txt,
         extra={
             "missing_package": pkg,
             "missing_packages": [pkg],
@@ -462,7 +484,7 @@ def _missing_required_files_error(
 def _import_or_503(module_name: str, *, localhost: bool = False) -> Any:
     try:
         return importlib.import_module(module_name)
-    except (ModuleNotFoundError, ImportError) as exc:
+    except (ModuleNotFoundError, ImportError, OSError) as exc:
         raise _missing_dependency_error(exc, fallback_module=module_name, localhost=localhost) from exc
 
 
@@ -490,15 +512,19 @@ def _require_stage_callable(
         )
 
     importlib.invalidate_caches()
+    current_target = module_name
     try:
         for pkg in required_packages:
+            current_target = pkg
             importlib.import_module(pkg)
+        current_target = "vcw.schemas"
         importlib.import_module("vcw.schemas")
+        current_target = module_name
         mod = importlib.import_module(module_name)
-    except (ModuleNotFoundError, ImportError) as exc:
+    except (ModuleNotFoundError, ImportError, OSError) as exc:
         report = monitor.evaluate(localhost=localhost, check_imports=True) if monitor is not None else None
         raise _missing_dependency_error(
-            exc, fallback_module=module_name, localhost=localhost, preflight_report=report
+            exc, fallback_module=current_target, localhost=localhost, preflight_report=report
         ) from exc
 
     func = getattr(mod, func_name, None)
@@ -698,10 +724,13 @@ def _os_display_label(plat: str) -> str:
 
 def _pkg_info(dist_name: str, module_name: str | None = None) -> tuple[bool, str | None]:
     importlib.invalidate_caches()
+    target_mod = module_name or dist_name
     try:
-        if importlib.util.find_spec(module_name or dist_name) is None:
+        if importlib.util.find_spec(target_mod) is None:
             return False, None
-    except (ModuleNotFoundError, ImportError, ValueError):
+        if target_mod == "lightgbm":
+            importlib.import_module(target_mod)
+    except (ModuleNotFoundError, ImportError, ValueError, OSError):
         return False, None
     try:
         return True, importlib.metadata.version(dist_name)
@@ -1225,7 +1254,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             prepare_3d_solvation_stage,
             {
                 "candidates": candidates,
-                "run_gmx_solvate": payload.run_gmx_solvate,
+                "run_gmx_solvate": bool(payload.run_gmx_solvate and localhost),
                 "run_gmx_em": bool(payload.run_gmx_em and localhost),
                 "box_nm": payload.box_nm,
             },

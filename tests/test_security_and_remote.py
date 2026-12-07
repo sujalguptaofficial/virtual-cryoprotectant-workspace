@@ -552,3 +552,135 @@ with tempfile.TemporaryDirectory() as td:
     assert r_s3_alert.status_code == 200
     gmx_alerts = r_s3_alert.json().get("deleted_engine_alert") or []
     assert any(item["engine_key"] == "gromacs" for item in gmx_alerts)
+
+
+def test_openmp_oserror_503_remote_gmx_solvate_block_windows_log_scrub_and_water_orcacosmo_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import run_workspace
+    from vcw import stage3_gromacs
+
+    # 1. Missing native OpenMP shared library (OSError on import lightgbm) must yield HTTP 503 (never 500)
+    omp_probe = """
+import importlib, sys, tempfile
+from pathlib import Path
+orig_import = importlib.import_module
+def broken_omp_import(name, package=None):
+    if name == "lightgbm" or name.startswith("lightgbm."):
+        raise OSError("dlopen(lib_lightgbm.dylib): Library not loaded: @rpath/libomp.dylib")
+    return orig_import(name, package=package)
+importlib.import_module = broken_omp_import
+sys.modules.pop("lightgbm", None)
+sys.modules.pop("vcw.pipeline_al", None)
+import run_workspace
+from vcw.app import create_app
+from fastapi.testclient import TestClient
+with tempfile.TemporaryDirectory() as td:
+    assert "LightGBM" not in run_workspace.detect_verified_engines()
+    client = TestClient(create_app(runtime_dir=Path(td) / "rt"), base_url="http://127.0.0.1:8765")
+    st = client.get("/api/system/status")
+    assert st.status_code == 200
+    body = st.json()
+    assert body["lightgbm_available"] is False
+    assert body["preflight"]["ready_to_work"] is False
+    req_items = body["preflight"]["missing_required"]
+    assert any("libomp" in it["install_mac"] and "libgomp1" in it["install_linux"] for it in req_items)
+    s4 = client.post("/api/pipeline/stage4", json={})
+    assert s4.status_code == 503
+    s4_json = s4.json()
+    assert s4_json["detail"] == "MISSING_DEPENDENCY"
+    assert s4_json["missing_package"] == "lightgbm"
+    assert "brew install libomp" in s4_json["install_mac"]
+    assert "libgomp1" in s4_json["install_linux"]
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", omp_probe],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert proc.returncode == 0, f"OpenMP OSError 503 probe failed:\n{proc.stdout}\n{proc.stderr}"
+
+    # 2. Remote --share tunnel requests must never trigger host gmx solvate or gmx mdrun on Stage 3
+    ctx = make_isolated_app(tmp_path, monkeypatch)
+    solvate_calls: list[str] = []
+
+    def forbidden_solvate(**_kwargs: object) -> object:
+        solvate_calls.append("called")
+        raise AssertionError("Remote tunnel request must not spawn host gmx solvate")
+
+    monkeypatch.setattr(stage3_gromacs, "_find_gmx_binary", lambda: "/usr/local/bin/gmx")
+    monkeypatch.setattr(stage3_gromacs, "_solvate_with_gromacs_detailed", forbidden_solvate)
+    tunnel_client = TestClient(ctx.app, base_url="https://demo-review.trycloudflare.com")
+    remote_headers = {
+        "host": "demo-review.trycloudflare.com",
+        "origin": "https://demo-review.trycloudflare.com",
+        "cf-connecting-ip": "203.0.113.42",
+        "x-forwarded-proto": "https",
+    }
+    r_remote_s3 = tunnel_client.post(
+        "/api/pipeline/stage3",
+        headers=remote_headers,
+        json={
+            "candidates": [{"catalog_id": "C1", "chemical_name": "DMSO", "canonical_smiles": "CS(C)=O"}],
+            "run_gmx_solvate": True,
+            "run_gmx_em": True,
+            "box_nm": 4.0,
+        },
+    )
+    assert r_remote_s3.status_code == 200
+    assert solvate_calls == []
+    rec0 = r_remote_s3.json()["records"][0]
+    assert rec0["gmx_solvated"] is False
+    assert rec0["gmx_em_executed"] is False
+    assert rec0["gro_filename"].endswith("_4nm.gro")
+
+    ck_233 = stage3_gromacs.simulate_cocktail_md_box(
+        penetrating_cpa_name="Dimethyl sulfoxide",
+        penetrating_cpa_pct=30.0,
+        amide_modulator_name="None",
+        amide_modulator_pct=0.0,
+        extracellular_sugar_name="None",
+        extracellular_sugar_pct=0.0,
+        temp_k=233.15,
+        run_gmx_md=False,
+    )
+    assert ck_233["gro_filename"] == "vcw_cocktail_233k.gro"
+    assert ck_233["mdp_filename"] == "vcw_cocktail_npt_233k.mdp"
+
+    # 3. Windows username (including spaces), AppData Temp, and Program Files gmx.exe paths are scrubbed
+    raw_win_log = (
+        "Reading C:\\Users\\alice_secret\\AppData\\Local\\Temp\\vcw_gmx_88\\box.gro\n"
+        "Spaced C:\\Users\\Alice Secret\\Documents\\solute.itp\n"
+        "Profile C:/Users/alice_secret/Documents/solute.itp\n"
+        "Ran C:\\Program Files\\GROMACS\\bin\\gmx.exe solvate"
+    )
+    scrubbed = stage3_gromacs._sanitize_gmx_log(
+        raw_win_log, extra_paths=(r"C:\Users\alice_secret\AppData\Local\Temp\vcw_gmx_88",)
+    )
+    assert "alice_secret" not in scrubbed
+    assert "Alice Secret" not in scrubbed
+    assert "Program Files" not in scrubbed
+    assert "<gmx_sandbox>" in scrubbed
+    assert "<user_home>" in scrubbed
+
+    # 4. _orcacosmo_profiles_present requires water.orcacosmo (not merely a solute .orcacosmo)
+    orca_vault = tmp_path / "orca_vault"
+    cosmo_dir = orca_vault / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
+    cosmo_dir.mkdir(parents=True)
+    (cosmo_dir / "ethanol.orcacosmo").write_text("ETHANOL", encoding="utf-8")
+    monkeypatch.delenv("VCW_ORCACOSMO_DIR", raising=False)
+    monkeypatch.delenv("VCW_DISABLE_ORCA_AUTODETECT", raising=False)
+    assert run_workspace._orcacosmo_profiles_present(tmp_path / "ws", orca_vault) is False
+    (cosmo_dir / "water.orcacosmo").write_text("WATER", encoding="utf-8")
+    assert run_workspace._orcacosmo_profiles_present(tmp_path / "ws", orca_vault) is True
+
+    monkeypatch.setattr(run_workspace.platform, "system", lambda: "Windows")
+    assert (
+        run_workspace._platform_recovery_command(
+            {"install_mac": "mac_cmd", "install_linux": "linux_cmd", "install_windows": "win_cmd"}
+        )
+        == "win_cmd"
+    )

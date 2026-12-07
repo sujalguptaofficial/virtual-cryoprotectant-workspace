@@ -993,7 +993,22 @@ def evaluate_solvation_stage(
             f"HBA={water_areas_dict['hba_area_a2']:.2f} A^2)"
         )
     for w_msg in warnings_out:
-        safe_warn = re.sub(r"/(?:Users|home)/[^\s:/'\"]+", "<user_home>", str(w_msg))
+        safe_warn = re.sub(
+            r"[A-Za-z]:[\\/](?:[^\r\n:'\"]*?[\\/])?(?:AppData[\\/]Local[\\/]Temp|Temp)[\\/][^\s:'\"]+",
+            "<orca_sandbox>",
+            str(w_msg),
+        )
+        safe_warn = re.sub(
+            r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\r\n:'\"]+(?=[\\/])",
+            "<user_home>",
+            safe_warn,
+        )
+        safe_warn = re.sub(
+            r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\s:'\"\\/]+",
+            "<user_home>",
+            safe_warn,
+        )
+        safe_warn = re.sub(r"/(?:Users|home)/[^\s:/'\"]+", "<user_home>", safe_warn)
         safe_warn = re.sub(r"/(?:private/)?var/folders/[^\s:'\"]+", "<orca_sandbox>", safe_warn)
         safe_warn = re.sub(r"/tmp/vcw_[^\s:'\"]+", "<orca_sandbox>", safe_warn)
         console_lines.append(f"[WARN] {safe_warn}")

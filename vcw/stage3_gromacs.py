@@ -403,18 +403,43 @@ def _sanitize_gmx_log(raw_text: str, extra_paths: Sequence[Path | str] = ()) -> 
     for p in extra_paths:
         if p:
             p_str = str(p)
-            cleaned = cleaned.replace(p_str, "<gmx_sandbox>")
+            for candidate in (p_str, p_str.replace("\\", "/")):
+                cleaned = cleaned.replace(candidate, "<gmx_sandbox>")
             try:
-                cleaned = cleaned.replace(str(Path(p_str).resolve()), "<gmx_sandbox>")
+                resolved_str = str(Path(p_str).resolve())
+                for candidate in (resolved_str, resolved_str.replace("\\", "/")):
+                    cleaned = cleaned.replace(candidate, "<gmx_sandbox>")
             except OSError:
                 pass
     home_str = str(Path.home())
     if home_str and len(home_str) > 3:
-        cleaned = cleaned.replace(home_str, "<user_home>")
+        for candidate in (home_str, home_str.replace("\\", "/")):
+            cleaned = cleaned.replace(candidate, "<user_home>")
+    cleaned = re.sub(
+        r"[A-Za-z]:[\\/](?:[^\r\n:'\"]*?[\\/])?(?:AppData[\\/]Local[\\/]Temp|Temp)[\\/][^\s:'\"]+",
+        "<gmx_sandbox>",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\r\n:'\"]+(?=[\\/])",
+        "<user_home>",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\s:'\"\\/]+",
+        "<user_home>",
+        cleaned,
+    )
     cleaned = re.sub(r"/(?:Users|home)/[^\s:/]+", "<user_home>", cleaned)
     cleaned = re.sub(r"/(?:private/)?var/folders/[^\s:]+", "<gmx_sandbox>", cleaned)
     cleaned = re.sub(r"/tmp/vcw_[^\s:]+", "<gmx_sandbox>", cleaned)
     cleaned = re.sub(r"/(?:opt/homebrew|usr/local)[^\s]*/bin/gmx", "gmx", cleaned)
+    cleaned = re.sub(
+        r"[A-Za-z]:[\\/](?:Program Files(?: \(x86\))?[\\/][^\r\n:'\"]*?|[^\s:'\"]*?)[\\/]gmx(?:_mpi)?(?:\.exe)?",
+        "gmx",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(r"Data prefix:\s+[^\n]+", "Data prefix:  <gromacs_install>", cleaned)
     cleaned = re.sub(r"Working dir:\s+[^\n]+", "Working dir:  <gmx_sandbox>", cleaned)
     cleaned = re.sub(r"Executable:\s+[^\n]+", "Executable:   gmx", cleaned)
@@ -1338,6 +1363,7 @@ def prepare_3d_solvation_stage(
         solvate_log = ""
         density_g_l: float | None = None
 
+        box_tag = f"{int(box_nm)}nm" if float(box_nm).is_integer() else f"{box_nm:g}nm".replace(".", "p")
         if run_gmx_solvate and gmx_bin is not None:
             gro_output, water_count, shell_waters, solvate_log, density_g_l = _solvate_with_gromacs_detailed(
                 gmx_bin=gmx_bin,
@@ -1348,12 +1374,12 @@ def prepare_3d_solvation_stage(
             )
             gmx_solvated = True
             gmx_executed_any = True
-            gro_filename = f"{safe_slug}_tip4p_ice_3nm.gro"
+            gro_filename = f"{safe_slug}_tip4p_ice_{box_tag}.gro"
             shell_provenance = "gromacs_solvate"
         else:
             shell_waters = _deterministic_hydration_shell(coords_a, symbols)
             water_count = 0
-            gro_filename = f"{safe_slug}_box_3nm.gro"
+            gro_filename = f"{safe_slug}_box_{box_tag}.gro"
             shell_provenance = "display_placement_not_md"
             solvate_log = (
                 f"=== RDKit ETKDGv3 + {ff_name} pre-MD conformer ({chem_name}) ===\n"
@@ -2365,13 +2391,13 @@ def simulate_cocktail_md_box(
         "viscosity_tier": rheo_mix["viscosity_tier"],
         "pipetting_note": rheo_mix["pipetting_note"],
         "gmx_terminal_log": gmx_log,
-        "gro_filename": "vcw_cocktail_253k.gro",
+        "gro_filename": f"vcw_cocktail_{int(round(temp_k))}k.gro",
         "gro_content": final_gro_text,
         "itp_filename": "vcw_cocktail_solutes.itp",
         "itp_content": itp_export,
         "top_filename": "vcw_cocktail_topol.top",
         "top_content": top_text,
-        "mdp_filename": "vcw_cocktail_npt_253k.mdp",
+        "mdp_filename": f"vcw_cocktail_npt_{int(round(temp_k))}k.mdp",
         "mdp_content": mdp_export,
         "viewer_3d": {
             "solute_atoms": viewer_atoms,

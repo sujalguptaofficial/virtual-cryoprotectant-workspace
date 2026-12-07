@@ -75,8 +75,8 @@ address to the reviewer. This program never starts a tunnel by itself.
 What changes while sharing:
   - Remote visitors open the four-stage workspace directly without a login wall.
   - Requests that arrive through the tunnel count as remote. Remote visitors
-    cannot open a terminal on this computer, cannot run local ORCA processes,
-    and never see host filesystem paths.
+    cannot open a terminal on this computer, cannot run local ORCA or live
+    GROMACS processes, and never see host filesystem paths.
 
 To stop sharing, press Ctrl+C in the cloudflared window.
 """
@@ -204,18 +204,28 @@ def _vt2005_profiles_present(workspace_root: Path, vault_dir: Path) -> bool:
     return user_vt_idx.is_file() or sibling_vt_idx.is_file()
 
 
+def _dir_has_water_orcacosmo(directory: Path) -> bool:
+    if not directory.is_dir():
+        return False
+    for path in directory.rglob("*.orcacosmo"):
+        rel_parts = path.relative_to(directory).parts
+        if any(part.startswith("OLD_") for part in rel_parts):
+            continue
+        stem_low = path.stem.lower()
+        if stem_low == "water" or "h2o" in stem_low or "water" in stem_low:
+            return True
+    return False
+
+
 def _orcacosmo_profiles_present(workspace_root: Path, vault_dir: Path) -> bool:
     if _env_disabled("VCW_ORCACOSMO_DIR", "VCW_DISABLE_ORCA_AUTODETECT"):
         return False
     env_orca = os.environ.get("VCW_ORCACOSMO_DIR", "").strip()
     if env_orca:
-        p = Path(env_orca)
-        return p.is_dir() and any(p.rglob("*.orcacosmo"))
+        return _dir_has_water_orcacosmo(Path(env_orca))
     user_orca_dir = vault_dir / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
     sibling_orca_dir = workspace_root.parent / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
-    return (user_orca_dir.is_dir() and any(user_orca_dir.rglob("*.orcacosmo"))) or (
-        sibling_orca_dir.is_dir() and any(sibling_orca_dir.rglob("*.orcacosmo"))
-    )
+    return _dir_has_water_orcacosmo(user_orca_dir) or _dir_has_water_orcacosmo(sibling_orca_dir)
 
 
 def _gmx_present() -> bool:
@@ -509,8 +519,7 @@ def auto_fulfill_missing_requirements(
             cloned_orca = bool(
                 git_bin
                 and _sparse_clone_profiles(git_bin, OPENCOSMORS_GIT_URL, vault_dir / "openCOSMO-RS_py", ["tests/COSMO_ORCA"])
-                and user_orca_dir.is_dir()
-                and any(user_orca_dir.rglob("*.orcacosmo"))
+                and _dir_has_water_orcacosmo(user_orca_dir)
             )
             if not cloned_orca:
                 orca_tar_url = os.environ.get(
@@ -519,8 +528,7 @@ def auto_fulfill_missing_requirements(
                 )
                 cloned_orca = (
                     _archive_download_profiles(orca_tar_url, vault_dir / "openCOSMO-RS_py", ["tests/COSMO_ORCA"])
-                    and user_orca_dir.is_dir()
-                    and any(user_orca_dir.rglob("*.orcacosmo"))
+                    and _dir_has_water_orcacosmo(user_orca_dir)
                 )
             if cloned_orca:
                 downloaded.append("TU Hamburg ORCA .orcacosmo solvation reference profiles")
@@ -584,7 +592,9 @@ def detect_verified_engines(
     if importlib.util.find_spec("rdkit") is not None:
         engines.append("RDKit")
     if importlib.util.find_spec("lightgbm") is not None:
-        engines.append("LightGBM")
+        with contextlib.suppress(ImportError, OSError, ValueError):
+            importlib.import_module("lightgbm")
+            engines.append("LightGBM")
     if _vt2005_profiles_present(workspace_root, vault_dir):
         engines.append("COSMO-SAC")
     if importlib.util.find_spec("opencosmorspy") is not None and _orcacosmo_profiles_present(workspace_root, vault_dir):
@@ -596,6 +606,15 @@ def detect_verified_engines(
     return engines
 
 
+def _platform_recovery_command(report: dict[str, object]) -> str:
+    sys_name = platform.system().lower()
+    if sys_name == "windows":
+        return str(report.get("install_windows") or report.get("install_mac") or "")
+    if sys_name == "linux":
+        return str(report.get("install_linux") or report.get("install_mac") or "")
+    return str(report.get("install_mac") or "")
+
+
 def format_preflight_banner(monitor: PreflightMonitor | None = None) -> str:
     """Return a concise terminal preflight summary before starting Uvicorn."""
     active_monitor = monitor if monitor is not None else PreflightMonitor()
@@ -604,7 +623,7 @@ def format_preflight_banner(monitor: PreflightMonitor | None = None) -> str:
         if report["already_verified"]:
             return "System preflight: verified (all required Python packages and reference datasets present)."
         return "System preflight: initial check passed (all required Python packages and reference datasets verified)."
-    return f"System preflight warning: {report['summary_message']}\n  Recovery: {report['install_mac']}"
+    return f"System preflight warning: {report['summary_message']}\n  Recovery: {_platform_recovery_command(report)}"
 
 
 def format_ready_banner(
@@ -707,7 +726,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("System preflight: initial check passed (all required Python packages and reference datasets verified).")
     else:
-        print(f"System preflight warning: {preflight_report['summary_message']}\n  Recovery: {preflight_report['install_mac']}")
+        print(
+            f"System preflight warning: {preflight_report['summary_message']}\n"
+            f"  Recovery: {_platform_recovery_command(preflight_report)}"
+        )
 
     active_engines = detect_verified_engines()
     print(

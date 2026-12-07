@@ -1259,7 +1259,7 @@
     if (!cmd) return;
     const fb = feedbackId ? $(feedbackId) : null;
     if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard.writeText(cmd).then(
+      Promise.resolve(navigator.clipboard.writeText(cmd)).then(
         function () {
           if (fb) fb.textContent = "Copied command to clipboard. Paste it into your terminal.";
         },
@@ -1268,7 +1268,7 @@
         }
       );
     } else if (fb) {
-      fb.textContent = "Copied command.";
+      fb.textContent = "Select and copy the command shown above.";
     }
   }
 
@@ -1318,7 +1318,7 @@
     modalPollTimer = setTimeout(async function () {
       modalPollTimer = null;
       if (!isDiagnosticModalOpen()) return;
-      if (!document.hidden && !state.pipelineBusy && !state.customMixBusy) {
+      if (!document.hidden && !state.pipelineBusy && !state.customMixBusy && !state.cocktailBusy) {
         await refreshSystemStatus({ fromFocus: true });
       }
       if (isDiagnosticModalOpen()) {
@@ -1763,7 +1763,10 @@
       osBadge.textContent = "OS: " + osLabel;
       osBadge.className = "engine-badge engine-os is-ready";
 
-      $("s3-gmx-pill").textContent = gmxOk ? "TIP4P/Ice: auto gmx solvate" : "TIP4P/Ice: pre-MD shell (gmx optional)";
+      const localGmxOk = Boolean(gmxOk && state.systemStatus.isLocalhost);
+      $("s3-gmx-pill").textContent = localGmxOk
+        ? "TIP4P/Ice: auto gmx solvate"
+        : (gmxOk ? "TIP4P/Ice: pre-MD shell (local gmx only)" : "TIP4P/Ice: pre-MD shell (gmx optional)");
       $("stage2-run-orca-wrap").hidden = !(orcaOk && state.systemStatus.isLocalhost);
       $("btn-open-terminal").hidden = !state.systemStatus.isLocalhost;
 
@@ -1975,7 +1978,7 @@
   }
 
   function syncStageFlowButtons() {
-    const busy = Boolean(state.pipelineBusy || state.flowAdvancing || state.customMixBusy);
+    const busy = Boolean(state.pipelineBusy || state.flowAdvancing || state.customMixBusy || state.cocktailBusy);
     const b2 = $("btn-next-stage2");
     const b3 = $("btn-next-stage3");
     const b4 = $("btn-next-stage4");
@@ -2351,21 +2354,29 @@
   }
 
   async function runStage(btnId, busyText, idleText, url, payload, onResult, okText) {
-    if (state.pipelineBusy || state.customMixBusy) return false;
+    if (state.pipelineBusy || state.customMixBusy || state.cocktailBusy) return false;
     const isStage4 = url.indexOf("stage4") !== -1;
     if (!isStage4 && state.systemStatus.rdkitAvailable === false) {
+      const rdSrv = (state.enginesDetail && state.enginesDetail.rdkit) || {};
       presentPreflightModal({
         ready_to_work: false,
         missing_package: "rdkit",
-        message: "RDKit is required for Stages 1 to 3. Paste 'uv sync' in your terminal and click Re-check system now."
+        install_mac: rdSrv.install_mac,
+        install_linux: rdSrv.install_linux,
+        install_windows: rdSrv.install_windows,
+        message: "RDKit is required for Stages 1 to 3. Paste the recovery command below into your terminal and click Re-check system now."
       });
       return false;
     }
     if (isStage4 && state.systemStatus.lightgbmAvailable === false) {
+      const lgbSrv = (state.enginesDetail && state.enginesDetail.lightgbm) || {};
       presentPreflightModal({
         ready_to_work: false,
         missing_package: "lightgbm",
-        message: "LightGBM is required for Stage 4 recipe scoring. Paste 'uv sync' in your terminal and click Re-check system now."
+        install_mac: lgbSrv.install_mac,
+        install_linux: lgbSrv.install_linux,
+        install_windows: lgbSrv.install_windows,
+        message: "LightGBM is required for Stage 4 recipe scoring. Paste the recovery command below into your terminal and click Re-check system now."
       });
       return false;
     }
@@ -2419,13 +2430,13 @@
   function currentStage3Signature() {
     return JSON.stringify([
       state.stage1RunId,
-      Boolean(state.systemStatus.gmxAvailable)
+      Boolean(state.systemStatus.gmxAvailable && state.systemStatus.isLocalhost)
     ]);
   }
 
   /* Stage 1: catalog curation */
   async function executeStage1(opts) {
-    if (state.pipelineBusy || state.customMixBusy) return false;
+    if (state.pipelineBusy || state.customMixBusy || state.cocktailBusy) return false;
     const options = opts && typeof opts === "object" && !opts.target ? opts : {};
     let csvText = $("stage1-csv-input").value.trim();
     if (!csvText) {
@@ -3216,7 +3227,7 @@
     const activeS3Sig = currentStage3Signature();
     const payload = {
       candidates: stage1Candidates(),
-      run_gmx_solvate: Boolean(state.systemStatus.gmxAvailable)
+      run_gmx_solvate: Boolean(state.systemStatus.gmxAvailable && state.systemStatus.isLocalhost)
     };
     return await runStage("btn-run-stage3", "Running GROMACS EM & rheology...", "Run Stage 3 GROMACS & viscosity", "/api/pipeline/stage3", payload,
       function (res) {
@@ -3698,7 +3709,7 @@
   }
 
   async function executeCocktailSimulation() {
-    if (state.pipelineBusy || state.cocktailBusy) return false;
+    if (state.pipelineBusy || state.customMixBusy || state.cocktailBusy || state.flowAdvancing) return false;
     const pcts = syncCocktailWaterLabel();
     if (pcts.cpa + pcts.am + pcts.sug <= 0.1) {
       showBanner("Add at least one non-water solute (> 0 wt%) to simulate a concentrated recipe.", "error");
@@ -3737,13 +3748,17 @@
     }
     if (isUsingBuiltInDemoCatalog()) {
       notifyDemoSampleExecution("Stage 3 GROMACS");
-    } else if (!isStage1SignatureFresh()) {
+    }
+    if (
+      (state.stage1Result || !isUsingBuiltInDemoCatalog() || activeBuiltInCatalogPath() !== "data/demo_vendor_catalog.csv") &&
+      !isStage1SignatureFresh()
+    ) {
       if (!(await ensureFreshStage1ForButton("btn-run-cocktail-md", "Simulate recipe in GROMACS (253 K)"))) return false;
     }
 
     const btn = $("btn-run-cocktail-md");
     state.cocktailBusy = true;
-    syncNewProjectButtons();
+    syncStageFlowButtons();
     if (btn) {
       btn.disabled = true;
       btn.textContent = "Simulating 253 K NPT...";
@@ -3767,7 +3782,7 @@
           box_nm: 2.6,
           npt_steps: 250,
           run_gmx_md: canRunMd,
-          candidates: stage1Candidates()
+          candidates: isStage1SignatureFresh() ? stage1Candidates() : null
         }
       });
       state.stage3CocktailResult = res;
@@ -3789,7 +3804,7 @@
       return false;
     } finally {
       state.cocktailBusy = false;
-      syncNewProjectButtons();
+      syncStageFlowButtons();
       if (btn) {
         btn.disabled = false;
         btn.textContent = "Simulate recipe in GROMACS (253 K)";
@@ -5356,7 +5371,7 @@
   }
 
   async function scoreCustomMix() {
-    if (state.pipelineBusy || state.customMixBusy) return;
+    if (state.pipelineBusy || state.customMixBusy || state.cocktailBusy || state.flowAdvancing) return;
     if (stopPlateAnimation(true)) renderPlateSvg();
     const btn = $("btn-score-custom-pour");
     const cpaPct = parseFloat($("pour-cpa").value) || 0;
@@ -5400,12 +5415,14 @@
       }
       if (rawUp) uploadedCsv = rawUp;
     }
-    if (!notifiedDemo) {
-      if (isUsingBuiltInDemoCatalog()) {
-        notifyDemoSampleExecution("Stage 4");
-      } else if (!isStage1SignatureFresh()) {
-        if (!(await ensureFreshStage1ForButton("btn-score-custom-pour", "Score custom mix"))) return;
-      }
+    if (!notifiedDemo && isUsingBuiltInDemoCatalog()) {
+      notifyDemoSampleExecution("Stage 4");
+    }
+    if (
+      (state.stage1Result || !isUsingBuiltInDemoCatalog() || activeBuiltInCatalogPath() !== "data/demo_vendor_catalog.csv") &&
+      !isStage1SignatureFresh()
+    ) {
+      if (!(await ensureFreshStage1ForButton("btn-score-custom-pour", "Score custom mix"))) return;
     }
     const stage2Recs = isStage2Ready() ? getStage2Records() : null;
 
@@ -5430,7 +5447,7 @@
           extracellular_sugar_smiles: sugarName !== "None" ? selectedOptionSmiles("pour-sugar-select", sugarName) : "",
           extracellular_sugar_pct: sugarPct,
           water_pct: waterPct,
-          candidates: stage1Candidates(),
+          candidates: isStage1SignatureFresh() ? stage1Candidates() : null,
           solvation_records: stage2Recs && stage2Recs.length > 0 ? stage2Recs : null,
           uploaded_plate_csv: uploadedCsv,
           exploration_beta: parseNumericField("s4-beta", 1.2, false),
@@ -5718,12 +5735,12 @@
     }
 
     window.addEventListener("focus", function () {
-      if (!state.pipelineBusy && !state.customMixBusy) {
+      if (!state.pipelineBusy && !state.customMixBusy && !state.cocktailBusy) {
         refreshSystemStatus({ fromFocus: true });
       }
     });
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden && !state.pipelineBusy && !state.customMixBusy) {
+      if (!document.hidden && !state.pipelineBusy && !state.customMixBusy && !state.cocktailBusy) {
         refreshSystemStatus({ fromFocus: true });
       }
     });
@@ -5920,7 +5937,17 @@
       openModal("orca-modal");
     });
     $("btn-copy-orca").addEventListener("click", function () {
-      if (navigator.clipboard && state.currentOrcaDeck.content) navigator.clipboard.writeText(state.currentOrcaDeck.content);
+      if (!state.currentOrcaDeck.content) return;
+      if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        Promise.resolve(navigator.clipboard.writeText(state.currentOrcaDeck.content)).then(
+          function () {
+            showBanner("Copied ORCA 6 .inp deck to clipboard.", "ok");
+          },
+          function () {
+            showBanner("Select and copy the ORCA 6 .inp deck text from the dialog.", "error");
+          }
+        );
+      }
     });
     $("btn-download-orca").addEventListener("click", function () {
       downloadTextFile(state.currentOrcaDeck.filename, state.currentOrcaDeck.content, "text/plain;charset=utf-8");
@@ -6059,6 +6086,12 @@
       drawViewer3dFrame();
     });
     v3Canvas.addEventListener("pointerup", function () {
+      state.viewer3d.dragging = false;
+    });
+    v3Canvas.addEventListener("pointercancel", function () {
+      state.viewer3d.dragging = false;
+    });
+    v3Canvas.addEventListener("lostpointercapture", function () {
       state.viewer3d.dragging = false;
     });
     v3Canvas.addEventListener("wheel", function (ev) {
@@ -6243,9 +6276,18 @@
       });
     });
     $("btn-copy-python").addEventListener("click", function () {
-      if (navigator.clipboard && state.currentDrawerSource) {
-        navigator.clipboard.writeText(state.currentDrawerSource);
-        $("terminal-feedback").textContent = "Copied Python script.";
+      if (!state.currentDrawerSource) return;
+      if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        Promise.resolve(navigator.clipboard.writeText(state.currentDrawerSource)).then(
+          function () {
+            $("terminal-feedback").textContent = "Copied Python script.";
+          },
+          function () {
+            $("terminal-feedback").textContent = "Select and copy the Python script shown below.";
+          }
+        );
+      } else {
+        $("terminal-feedback").textContent = "Select and copy the Python script shown below.";
       }
     });
     $("btn-open-terminal").addEventListener("click", launchSystemTerminal);
