@@ -1768,7 +1768,7 @@ def simulate_cocktail_md_box(
             total_solute_atoms = 0
 
             # Insert largest/heaviest solutes (disaccharides/trisaccharides) first so small diols and amides
-            # pack into interstitial voids rather than crowding out bulky extracellular sugars.
+            # pack into interstitial voids without crowding out bulky extracellular sugars.
             packing_order = sorted(active_specs, key=lambda item: (item["mw"], len(item["symbols"])), reverse=True)
             for idx, sp in enumerate(packing_order, start=1):
                 sgro = tmp_path / f"{sp['res_tag']}.gro"

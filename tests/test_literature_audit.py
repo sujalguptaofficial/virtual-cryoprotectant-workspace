@@ -143,7 +143,7 @@ def test_stage4_null_viability_on_literature_cv_gating_and_uploaded_plate() -> N
         unique_recipes.add(w["recipe_id"])
     assert len(unique_recipes) == 96
 
-    # 2. Small training set (< 20 rows) must report null CV metrics + reason rather than misleading AUC
+    # 2. Small training set (< 20 rows) must report null CV metrics + reason instead of a noisy AUC
     small_csv = "\n".join(
         [
             "well_id,penetrating_cpa_name,penetrating_cpa_pct,amide_modulator_name,amide_modulator_pct,extracellular_sugar_name,extracellular_sugar_pct,water_pct,state",

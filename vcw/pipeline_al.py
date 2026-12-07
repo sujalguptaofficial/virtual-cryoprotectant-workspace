@@ -86,7 +86,7 @@ _DESCRIPTOR_CACHE: dict[str, tuple[float, float, float, int]] = {}
 # Cross-validation is only reported when the training set can support it
 MIN_CV_ROWS = 20
 MIN_CV_ROWS_PER_CLASS = 2
-#The viability model needs at least this many rows that carry a measured viability_pct
+# The viability model needs at least this many rows that carry a measured viability_pct
 MIN_VIABILITY_ROWS = 4
 
 # Canonical physical state probability cutoffs shared by backend, plate CSV, and frontend preview
@@ -1176,7 +1176,7 @@ def compute_recipe_osmotic_metrics(row: Mapping[str, Any]) -> tuple[float, float
 
 
 def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, str]:
-    """Estimate critical warming rate (deg C/min) and devitrification risk via Hopkins 2012 OLS + Gordon-Taylor Tg synergy."""
+    """Estimate critical warming rate (deg C/min) and devitrification risk via Hopkins 2012 OLS + Gordon-Taylor Tg coupling."""
     slots = (
         ("penetrating_cpa_smiles", "penetrating_cpa_pct", "penetrating"),
         ("amide_modulator_smiles", "amide_modulator_pct", "amide"),
@@ -1248,10 +1248,10 @@ def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, 
         risk = "high"
     if used_amide_calibration and used_class_analog:
         note = (
-            "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide (LIT_027), Gordon-Taylor Tg synergy, and class-analog scaling; model estimate"
+            "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide (LIT_027), Gordon-Taylor Tg coupling, and class-analog scaling; model estimate"
         )
     elif used_amide_calibration:
-        note = "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide calibration (LIT_027) and multi-solute Tg synergy; model estimate"
+        note = "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide calibration (LIT_027) and multi-solute Tg coupling; model estimate"
     elif used_class_analog:
         note = "Hopkins et al., Cryobiology 2012 Table 1 OLS with diol/saccharide class-analog scaling; model estimate"
     else:

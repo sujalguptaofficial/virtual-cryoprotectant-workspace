@@ -450,6 +450,22 @@ def auto_fulfill_missing_requirements(
                             == 0
                         ):
                             downloaded.append("OpenMP runtime library (libgomp1 for LightGBM)")
+                    elif shutil.which("sudo"):
+                        sudo_ok = (
+                            subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False, timeout=5).returncode == 0
+                        )
+                        if sudo_ok:
+                            print("Checking LightGBM OpenMP runtime (libgomp1): missing, installing via sudo apt-get...")
+                            subprocess.run(["sudo", "apt-get", "update"], check=False, timeout=180)
+                            if (
+                                subprocess.run(
+                                    ["sudo", "apt-get", "install", "-y", "--no-install-recommends", "libgomp1"],
+                                    check=False,
+                                    timeout=300,
+                                ).returncode
+                                == 0
+                            ):
+                                downloaded.append("OpenMP runtime library (libgomp1 for LightGBM)")
 
     # 3. openCOSMO-RS solver (opencosmorspy)
     importlib.invalidate_caches()

@@ -60,7 +60,7 @@ Running the command above automatically sets up and verifies every requirement b
 
 ### Stage 4: 96-well recipe synthesis, Kleinhans `2P` biophysics, and `CWR` (`vcw/pipeline_al.py`)
 
-`run_active_learning_plate` synthesizes 96 mass-balanced `100.0 +/- 0.1 wt%` formulations (`A1..F12` multi-solute candidates, `G1..G12` haze boundary titration, `H1..H4` positive glass controls, `H5..H12` ice controls) using a 5-seed bootstrap `LightGBM` ensemble paired with Stage 2 `ln(gamma, 253.15 K)`, mixture viscosity and Gordon-Taylor `Tg`, Hopkins et al. (*Cryobiology* 2012, Table 1, `PMC3500404`) critical warming rate (`CWR`) scaling with multi-solute `Tg` synergy, and an unconditionally A-stable Kleinhans (*Cryobiology* 1998) Two-Parameter (`2P`) coupled cell-water + permeable-CPA ODE solver (`Vmin / V0` shrinkage and `Vmax / V0` washout swelling).
+`run_active_learning_plate` synthesizes 96 mass-balanced `100.0 +/- 0.1 wt%` formulations (`A1..F12` multi-solute candidates, `G1..G12` haze boundary titration, `H1..H4` positive glass controls, `H5..H12` ice controls) using a 5-seed bootstrap `LightGBM` ensemble paired with Stage 2 `ln(gamma, 253.15 K)`, mixture viscosity and Gordon-Taylor `Tg`, Hopkins et al. (*Cryobiology* 2012, Table 1, `PMC3500404`) critical warming rate (`CWR`) scaling with multi-solute `Tg` coupling, and an unconditionally A-stable Kleinhans (*Cryobiology* 1998) Two-Parameter (`2P`) coupled cell-water + permeable-CPA ODE solver (`Vmin / V0` shrinkage and `Vmax / V0` washout swelling).
 
 ## Architecture and external profile licensing
 
@@ -96,7 +96,7 @@ cloudflared tunnel --url http://127.0.0.1:8765
 
 ## Known limitations
 
-Stage 3 executes fast Steepest-Descent PME energy minimization and short picosecond `253.15 K` NPT equilibration (`< 1 s`; full glass-relaxation studies require microsecond trajectories), and assigns automated `MMFF94`/`UFF` partial charges (publication free-energy workflows use `RESP` or `OpenFF Sage` charges). Stage 2 continuum models evaluate equilibrium solvation thermodynamics and do not model crystal-growth kinetics. Stage 4 multi-solute glass probabilities, `Tg`-synergy `CWR` estimates, and reference-cell (`Lp = 0.65 um/(min*atm)`) `2P` volume bounds remain pre-lab model estimates (`in_training_domain = false`) until calibrated against assay plates and cell-specific `Lp`/`Ps` parameters for your target biology.
+Stage 3 executes fast Steepest-Descent PME energy minimization and short picosecond `253.15 K` NPT equilibration (`< 1 s`; full glass-relaxation studies require microsecond trajectories), and assigns automated `MMFF94`/`UFF` partial charges (publication free-energy workflows use `RESP` or `OpenFF Sage` charges). Stage 2 continuum models evaluate equilibrium solvation thermodynamics and do not model crystal-growth kinetics. Stage 4 multi-solute glass probabilities, `Tg`-coupled `CWR` estimates, and reference-cell (`Lp = 0.65 um/(min*atm)`) `2P` volume bounds remain pre-lab model estimates (`in_training_domain = false`) until calibrated against assay plates and cell-specific `Lp`/`Ps` parameters for your target biology.
 
 ## Verification and licensing
 

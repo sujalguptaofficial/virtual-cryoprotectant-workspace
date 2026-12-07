@@ -54,7 +54,7 @@ def test_open_ui_removes_login_noncommercial_pill_and_stage2_duplicate_engine_li
     for phrase in removed_phrases:
         assert phrase not in html_text, f"Expected removed UI element {phrase!r} to be absent from index.html"
 
-    assert "/path/to/" not in js_text, "Install guide in app.js must use working commands rather than /path/to/ placeholders"
+    assert "/path/to/" not in js_text, "Install guide in app.js must use working commands without /path/to/ placeholders"
     assert "academic non-commercial" not in js_text.lower()
 
     assert 'href="https://sujalgupta.vercel.app"' in html_text

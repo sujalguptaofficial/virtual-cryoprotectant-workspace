@@ -389,7 +389,7 @@ def test_user_local_profile_cache_detection_and_deletion_invalidation(
         assert cosmo_sac.resolve_vt2005_dir() == user_vt.resolve()
         assert cosmo_sac.profile_for_smiles("CS(C)=O") is not None
 
-        # Deleting DMSO profile file must immediately return None rather than serving stale lru_cache data
+        # Deleting DMSO profile file must immediately return None instead of serving stale lru_cache data
         dmso_dst.unlink()
         assert cosmo_sac.profile_for_smiles("CS(C)=O") is None
 

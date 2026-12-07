@@ -1471,7 +1471,7 @@
       if (titleEl) titleEl.textContent = "Required files or packages missing";
       if (subEl) {
         subEl.textContent =
-          "One or more required workspace files or scientific Python packages were deleted or are not installed. Paste the command below into your terminal, then click Re-check files now.";
+          "One or more required workspace files or scientific Python packages were deleted or are not installed. Paste the command below into your terminal, then click Re-check system now.";
       }
       const alertMsg =
         (payload && (payload.message || payload.summary_message)) ||
@@ -1515,10 +1515,10 @@
         grid.innerHTML =
           '<div class="engine-guide-card">' +
             '<div class="engine-card-top">' +
-              "<strong>Core Python runtime and 5 reference datasets</strong>" +
+              "<strong>Core Python runtime and 6 reference datasets</strong>" +
               '<span class="prov-badge prov-cosmosac">Verified</span>' +
             "</div>" +
-            '<p class="helper-note">RDKit, LightGBM, scikit-learn, SciPy, NumPy, pandas, Stage 1 to 4 Python modules, and all benchmark CSV files are intact on disk.</p>' +
+            '<p class="helper-note">RDKit, LightGBM, scikit-learn, SciPy, NumPy, pandas, Stage 1 to 4 Python modules, and all 6 reference dataset files are intact on disk.</p>' +
           "</div>";
       } else {
         grid.className = "engine-guide-grid" + (displayItems.length === 1 ? " preflight-grid-single" : "");
@@ -2357,7 +2357,7 @@
       presentPreflightModal({
         ready_to_work: false,
         missing_package: "rdkit",
-        message: "RDKit is required for Stages 1 to 3. Paste 'uv sync' in your terminal and click Re-check files now."
+        message: "RDKit is required for Stages 1 to 3. Paste 'uv sync' in your terminal and click Re-check system now."
       });
       return false;
     }
@@ -2365,7 +2365,7 @@
       presentPreflightModal({
         ready_to_work: false,
         missing_package: "lightgbm",
-        message: "LightGBM is required for Stage 4 recipe scoring. Paste 'uv sync' in your terminal and click Re-check files now."
+        message: "LightGBM is required for Stage 4 recipe scoring. Paste 'uv sync' in your terminal and click Re-check system now."
       });
       return false;
     }
@@ -3392,7 +3392,7 @@
       text = subj.gmx_terminal_log ||
         (subj.gmx_solvated || subj.gmx_md_executed
           ? "# GROMACS completed without console diagnostics."
-          : "# GROMACS binary not detected on PATH; showing deterministic pre-MD topology package.\n# Install GROMACS via the System engines & install guide button above to run live gmx solvate + gmx grompp + gmx mdrun.");
+          : "# GROMACS binary not detected on PATH; showing deterministic pre-MD topology package.\n# Install GROMACS via the System check button in the top header to run live gmx solvate + gmx grompp + gmx mdrun.");
       const lineCount = text ? text.split(/\r?\n/).length : 0;
       if (badge) badge.textContent = lineCount + " console lines";
     }
@@ -5547,7 +5547,7 @@
     reader.onload = function (ev) {
       const text = String(ev.target.result || "");
       if (text.indexOf("\x00") !== -1) {
-        showBanner("Selected file is binary rather than plain-text CSV (" + file.name + ").", "error");
+        showBanner("Selected file is binary; upload a plain-text CSV (" + file.name + ").", "error");
         return;
       }
       textarea.value = text;

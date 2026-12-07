@@ -171,7 +171,7 @@ def test_stage3_concentrated_cocktail_253k_npt_edge_cases_and_remote_tunnel_guar
         for tok in forbidden_paths:
             assert tok not in md["gmx_terminal_log"].lower()
 
-        # 2. Extreme steric crowding: 75 wt% D-Raffinose in a 2.0 nm box scales water stoichiometrically rather than diluting
+        # 2. Extreme steric crowding: 75 wt% D-Raffinose in a 2.0 nm box scales water stoichiometrically without diluting
         raff_smi = "OC[C@H]1O[C@H](OC[C@H]2O[C@H](O[C@]3(CO)O[C@H](CO)[C@@H](O)[C@@H]3O)[C@H](O)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@H]1O"
         r_crowd = client.post(
             "/api/pipeline/stage3/cocktail-md",
@@ -322,7 +322,7 @@ def test_kleinhans_2p_cell_osmotic_excursion_and_ud2017_inchikey_solvation(
             "water_pct": 61.0,
         }
     )
-    # Purely additive log-linear Hopkins prediction without multi-solute entropic + Gordon-Taylor Tg synergy:
+    # Purely additive log-linear Hopkins prediction without multi-solute entropic + Gordon-Taylor Tg coupling:
     mean_ln_q0 = (26.0 * 51.3459 + 13.0 * 36.4 + 8.0 * 54.8618) / 47.0
     mean_alpha = (26.0 * 104.51 + 13.0 * 50.0 + 8.0 * 77.26) / 47.0
     additive_cwr = 60.0 * math.exp(mean_ln_q0 - mean_alpha * 0.47)
