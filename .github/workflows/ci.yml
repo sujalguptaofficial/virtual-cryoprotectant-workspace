@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Pytest & Frontend VM Suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install OpenMP and GROMACS runtime libraries (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgomp1 gromacs
+
+      - name: Ensure OpenMP runtime for LightGBM (macOS)
+        if: runner.os == 'macOS'
+        run: brew list libomp >/dev/null 2>&1 || brew install libomp
+
+      - name: Fetch external COSMO-SAC VT-2005 and UD-2017 profiles outside repo
+        run: |
+          mkdir -p "$HOME/.vcw_local"
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git "$HOME/.vcw_local/COSMOSAC"
+          git -C "$HOME/.vcw_local/COSMOSAC" sparse-checkout set profiles/VT2005 profiles/UD
+
+      - name: Set up Node.js for frontend VM verification
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install uv and Python 3.11
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.11"
+
+      - name: Sync dependencies
+        run: uv sync --extra dev
+
+      - name: Check frontend JavaScript syntax
+        run: node --check vcw/static/app.js
+
+      - name: Run full verification suite
+        run: .venv/bin/pytest -v

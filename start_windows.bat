@@ -29,7 +29,7 @@ if "%VCW_VT2005_DIR%"=="" (
                 if exist "%USERPROFILE%\.vcw_local\COSMOSAC" rmdir /s /q "%USERPROFILE%\.vcw_local\COSMOSAC"
                 git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git "%USERPROFILE%\.vcw_local\COSMOSAC" >nul 2>nul
                 if exist "%USERPROFILE%\.vcw_local\COSMOSAC\.git" (
-                    git -C "%USERPROFILE%\.vcw_local\COSMOSAC" sparse-checkout set profiles/VT2005 >nul 2>nul
+                    git -C "%USERPROFILE%\.vcw_local\COSMOSAC" sparse-checkout set profiles/VT2005 profiles/UD >nul 2>nul
                 )
             )
         )

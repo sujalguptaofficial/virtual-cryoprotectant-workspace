@@ -15,12 +15,12 @@
       subtitle: "Klamt surface charge averaging, binary and ternary COSMO-SAC (VT-2005) and openCOSMO-RS (openCOSMORS24a), and ORCA 6 CPCM decks."
     },
     stage3: {
-      title: "Stage 3 Python script: pre-MD 3D conformer, ligand .itp, and TIP4P/Ice box",
-      subtitle: "ETKDGv3 3D conformers, MMFF94/UFF ligand .itp + .top topologies, and 4-site TIP4P/Ice GROMACS solvation."
+      title: "Stage 3 Python script: 3D conformer, rheology & Tg, and live GROMACS TIP4P/Ice",
+      subtitle: "ETKDGv3 3D conformers, pure/aqueous viscosity and Gordon-Taylor Tg, live GROMACS Steepest-Descent PME minimization, and 253.15 K cocktail NPT."
     },
     stage4: {
-      title: "Stage 4 Python script: 96-well recipe, osmolality, and CWR generator",
-      subtitle: "Multi-component 100.0 wt% recipe synthesis, osmolality and Hopkins 2012 CWR screening, and LightGBM ensemble ranking."
+      title: "Stage 4 Python script: 96-well recipe, Kleinhans 2P biophysics, and CWR generator",
+      subtitle: "Multi-component 100.0 wt% recipe synthesis, Kleinhans 2P cell volume osmotic bounds, Gordon-Taylor Tg & viscosity, and LightGBM ensemble ranking."
     }
   };
 
@@ -68,6 +68,10 @@
     stage1Result: null,
     stage2Result: null,
     stage3Result: null,
+    stage3CocktailResult: null,
+    stage3ViewMode: "single",
+    stage3InspectorTab: "log",
+    cocktailBusy: false,
     stage4Result: null,
     stage4Mode: "literature",
     plateMetric: "cooling_state",
@@ -1238,6 +1242,7 @@
       refreshSmilesDatalist();
       drawSigmaCanvas();
     } else if (tabId === "stage3") {
+      syncCocktailSoluteOptions();
       ensureViewer3dLoop();
       drawViewer3dFrame();
     } else if (tabId === "stage4") {
@@ -1368,6 +1373,7 @@
         renderStage1Result(res);
         refreshSmilesDatalist();
         syncCustomPourSoluteOptions();
+        syncCocktailSoluteOptions();
         updateStageTabProgress();
       },
       function (res) { return "Stage 1 complete: " + (res.candidates || []).length + " cryoprotectant candidates retained."; });
@@ -2069,21 +2075,32 @@
     }
   }
 
-  /* Stage 3: pre-MD 3D conformers and GROMACS box export */
+  /* Stage 3: 3D conformers, viscosity & Gordon-Taylor Tg, live GROMACS EM, and concentrated cocktail NPT */
+  function viscosityTierBadgeHtml(tier) {
+    const t = String(tier || "").toLowerCase();
+    if (t === "low") return '<span class="prov-badge prov-cosmosac">Low</span>';
+    if (t === "moderate") return '<span class="prov-badge prov-orca">Moderate</span>';
+    if (t === "high") return '<span class="prov-badge prov-pending">High</span>';
+    if (t === "very_high") return '<span class="prov-badge prov-alert">Very high</span>';
+    return missingHtml("Viscosity tier not computed.");
+  }
+
   async function executeStage3() {
     if (state.pipelineBusy) return false;
-    if (!(await ensureFreshStage1ForButton("btn-run-stage3", "Prepare 3D conformers and .gro box"))) return false;
+    if (!(await ensureFreshStage1ForButton("btn-run-stage3", "Run Stage 3 GROMACS & viscosity"))) return false;
     const activeRunId = state.stage1RunId;
     const activeS3Sig = currentStage3Signature();
     const payload = {
       candidates: stage1Candidates(),
       run_gmx_solvate: Boolean(state.systemStatus.gmxAvailable)
     };
-    return await runStage("btn-run-stage3", "Preparing 3D conformers...", "Prepare 3D conformers and .gro box", "/api/pipeline/stage3", payload,
+    return await runStage("btn-run-stage3", "Running GROMACS EM & rheology...", "Run Stage 3 GROMACS & viscosity", "/api/pipeline/stage3", payload,
       function (res) {
         state.stage3Result = res;
+        state.stage3ViewMode = "single";
         state.stage3ForRunId = activeRunId;
         state.stage3Signature = activeS3Sig;
+        syncCocktailSoluteOptions();
         renderStage3Result(res);
         ensureViewer3dLoop();
         updateStageTabProgress();
@@ -2096,7 +2113,9 @@
       },
       function (res) {
         const recs = (res && (res.records || res.results)) || [];
-        return "Stage 3 complete: prepared " + recs.length + " 3D conformer and GROMACS box packages.";
+        const emCount = (res && res.summary && res.summary.gmx_em_count) || 0;
+        return "Stage 3 complete: " + recs.length + " compounds analyzed" +
+          (emCount > 0 ? " (" + emCount + " live GROMACS PME energy minimizations)." : ".");
       });
   }
 
@@ -2112,6 +2131,13 @@
     return records[0] || null;
   }
 
+  function getActiveViewer3dSubject() {
+    if (state.stage3ViewMode === "cocktail" && state.stage3CocktailResult && state.stage3CocktailResult.viewer_3d) {
+      return state.stage3CocktailResult;
+    }
+    return getActiveStage3Record();
+  }
+
   function shellProvenance(r) {
     if (!r) return null;
     const p = pick(r, ["shell_provenance", "hydration_provenance", "water_provenance", "viewer_3d.shell_provenance", "viewer_3d.provenance"]);
@@ -2119,48 +2145,142 @@
     return r.gmx_solvated ? "gromacs_solvate" : "display_placement_not_md";
   }
 
-  function renderStage3Result(res) {
+  function renderStage3TableRows() {
+    const records = getStage3Records();
+    const tbody = $("stage3-table-body");
+    const activeIdx = parseInt($("stage3-compound-select").value, 10);
+    if (records.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9" class="empty-cell">No conformer records returned.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = records.map(function (r, idx) {
+      const eInit = pick(r, ["energy_initial_kcal_mol", "energy_initial"]);
+      const eMin = pick(r, ["energy_minimized_kcal_mol", "energy_minimized"]);
+      const dE = pick(r, ["energy_delta_kcal_mol"]) ?? (isNum(eInit) && isNum(eMin) ? eMin - eInit : null);
+      const shellCount = pick(r, ["water_molecules_in_box"]) ?? (r.viewer_3d && r.viewer_3d.shell_waters ? r.viewer_3d.shell_waters.length : null);
+      const pureEta = r.pure_viscosity_298k_mpas;
+      const pureCell = isNum(pureEta)
+        ? esc(Number(pureEta).toFixed(2) + " mPa.s")
+        : '<span class="muted-meta" title="Crystalline solid at 25 C; compare 40 wt% aqueous viscosity.">Solid (25 C)</span>';
+      const aq40_25 = r.aq_viscosity_40wt_298k_mpas;
+      const aq40_m20 = r.aq_viscosity_40wt_253k_mpas;
+      const aqCell = isNum(aq40_25)
+        ? '<span title="' + esc(r.rheology_source || "") + '">' +
+          esc(Number(aq40_25).toFixed(2) + " / " + (isNum(aq40_m20) ? Number(aq40_m20).toFixed(1) : "-") + " mPa.s") + "</span>"
+        : missingHtml("Aqueous viscosity not computed.");
+      const tgPure = r.tg_pure_c;
+      const tg40 = r.tg_40wt_c;
+      const tgCell = isNum(tgPure)
+        ? esc((Number(tgPure) > 0 ? "+" : "") + Number(tgPure).toFixed(0) + " / " + (isNum(tg40) ? Number(tg40).toFixed(0) : "-") + " C")
+        : missingHtml("Tg not computed.");
+      const eint = r.gmx_solute_water_interaction_kj_mol;
+      const coulVal = pick(r, ["gmx_solute_water_coul_kj_mol", "gmx_coul_sr_cpa_sol_kj_mol"]);
+      const ljVal = pick(r, ["gmx_solute_water_lj_kj_mol", "gmx_lj_sr_cpa_sol_kj_mol"]);
+      const eintTip = isNum(eint)
+        ? "GROMACS PME CPA-SOL Coul-SR = " + fmtNum(coulVal, 1) +
+          " kJ/mol, LJ-SR = " + fmtNum(ljVal, 1) +
+          " kJ/mol, EM E_pot = " + fmtNum(r.gmx_em_potential_kj_mol, 0) + " kJ/mol"
+        : "";
+      const eintCell = isNum(eint)
+        ? '<span class="' + (Number(eint) < -80 ? "accent-teal" : "") + '" title="' + esc(eintTip) + '">' +
+          esc(Number(eint).toFixed(1) + " kJ/mol") + "</span>"
+        : missingHtml("Install GROMACS locally to run PME energy minimization and CPA-water energy decomposition.");
+      const mmffTip = isNum(eInit) && isNum(eMin)
+        ? (r.force_field || "MMFF94") + " " + Number(eInit).toFixed(2) + " -> " + Number(eMin).toFixed(2) +
+          " kcal/mol | Rg = " + fmtNum(r.radius_of_gyration_a, 2) + " A"
+        : "Force field relaxation.";
+      const mmffCell = isNum(dE)
+        ? '<span title="' + esc(mmffTip) + '">' + esc(Number(dE).toFixed(2)) + "</span>"
+        : missingHtml("Force field setup failed for this molecule.");
+      const boxWatersCell = r.gmx_solvated && isNum(shellCount)
+        ? '<span title="Box density: ' + esc(fmtNum(r.gmx_box_density_g_l, 1)) + ' g/L | H-bonds < 2.9 A: ' + esc(r.hbond_contacts_2p9a ?? "-") + '">' +
+          esc(shellCount) + "</span>"
+        : missingHtml("Solute-only .gro box (install GROMACS locally to auto-pack explicit 4-site TIP4P/Ice waters).");
+      const sp = shellProvenance(r);
+      const spShort = r.gmx_em_converged ? "GROMACS PME EM" : (sp === "gromacs_solvate" ? "TIP4P/Ice (gmx)" : "Static pre-MD");
+      const isSel = state.stage3ViewMode === "single" && (idx === activeIdx || (Number.isNaN(activeIdx) && idx === 0));
+      return (
+        '<tr class="s3-row-select' + (isSel ? " is-selected" : "") + '" data-s3-idx="' + idx + '">' +
+          "<td><strong>" + esc(r.chemical_name) + "</strong></td>" +
+          "<td>" + viscosityTierBadgeHtml(r.viscosity_tier) + "</td>" +
+          '<td class="mono">' + pureCell + "</td>" +
+          '<td class="mono">' + aqCell + "</td>" +
+          '<td class="mono">' + tgCell + "</td>" +
+          '<td class="mono">' + eintCell + "</td>" +
+          '<td class="mono">' + mmffCell + "</td>" +
+          '<td class="mono">' + boxWatersCell + "</td>" +
+          "<td>" + provBadge(sp, spShort) + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+  }
+
+  function renderStage3Result(_res) {
     const records = getStage3Records();
     const sel = $("stage3-compound-select");
     if (records.length === 0) {
       sel.innerHTML = '<option value="">No 3D conformers returned</option>';
     } else {
       sel.innerHTML = records.map(function (r, idx) {
-        return '<option value="' + idx + '">' + esc(r.chemical_name) + " (" + esc(r.force_field) + ")</option>";
+        const vTag = r.viscosity_tier ? (" | " + r.viscosity_tier.replace("_", " ") + " visc") : "";
+        return '<option value="' + idx + '">' + esc(r.chemical_name) + " (" + esc(r.force_field) + vTag + ")</option>";
       }).join("");
       sel.value = "0";
     }
-
-    const tbody = $("stage3-table-body");
-    if (records.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" class="empty-cell">No conformer records returned.</td></tr>';
-    } else {
-      tbody.innerHTML = records.map(function (r) {
-        const eInit = pick(r, ["energy_initial_kcal_mol", "energy_initial"]);
-        const eMin = pick(r, ["energy_minimized_kcal_mol", "energy_minimized"]);
-        const dE = pick(r, ["energy_delta_kcal_mol"]) ?? (isNum(eInit) && isNum(eMin) ? eMin - eInit : null);
-        const shellCount = pick(r, ["water_molecules_in_box"]) ?? (r.viewer_3d && r.viewer_3d.shell_waters ? r.viewer_3d.shell_waters.length : null);
-        const eReason = "Force field setup failed for this molecule.";
-        const boxWatersCell = r.gmx_solvated && isNum(shellCount)
-          ? esc(shellCount)
-          : missingHtml("Solute-only .gro box (install GROMACS locally to auto-pack explicit 4-site TIP4P/Ice waters).");
-        const sp = shellProvenance(r);
-        const spShort = sp === "gromacs_solvate" ? "TIP4P/Ice (gmx)" : "Static pre-MD";
-        return (
-          "<tr>" +
-            "<td><strong>" + esc(r.chemical_name) + "</strong></td>" +
-            '<td class="mono">' + esc(r.force_field || "-") + "</td>" +
-            '<td class="mono">' + numOrMissing(eInit, 2, eReason) + "</td>" +
-            '<td class="mono">' + numOrMissing(eMin, 2, eReason) + "</td>" +
-            '<td class="mono">' + numOrMissing(dE, 2, eReason) + "</td>" +
-            '<td class="mono">' + numOrMissing(r.radius_of_gyration_a, 2, "Not computed.") + "</td>" +
-            '<td class="mono">' + boxWatersCell + "</td>" +
-            "<td>" + provBadge(sp, spShort) + "</td>" +
-          "</tr>"
-        );
-      }).join("");
-    }
+    renderStage3TableRows();
     syncSelectedStage3Details();
+  }
+
+  function renderStage3InspectorPanel() {
+    const pre = $("s3-gmx-log-pre");
+    const badge = $("s3-log-badge");
+    const titleEl = $("s3-log-title");
+    if (!pre) return;
+    const isCocktail = state.stage3ViewMode === "cocktail" && state.stage3CocktailResult;
+    const subj = isCocktail ? state.stage3CocktailResult : getActiveStage3Record();
+    if (!subj) {
+      pre.textContent =
+        "Run Stage 3 above to inspect the complete uncut GROMACS solvation (gmx solvate), compilation (gmx grompp), Steepest-Descent PME energy minimization (gmx mdrun), and solute-water energy decomposition (gmx energy) console output.";
+      if (badge) badge.textContent = "Waiting for Stage 3 run";
+      return;
+    }
+    const label = isCocktail ? "Concentrated multi-solute cocktail (253.15 K)" : (subj.chemical_name || "Selected solute");
+    if (titleEl) {
+      titleEl.textContent = "Uncut GROMACS console output & topology inspector: " + label;
+    }
+    const tab = state.stage3InspectorTab || "log";
+    let text = "";
+    if (tab === "gro") {
+      text = subj.gro_content || "# No .gro coordinates available.";
+      if (badge) badge.textContent = subj.gro_filename || "box.gro";
+    } else if (tab === "itp") {
+      text = subj.itp_content || "# Multi-solute cocktail embeds per-solute [ moleculetype ] definitions directly inside the .top system topology tab.";
+      if (badge) badge.textContent = subj.itp_filename || "ligand.itp";
+    } else if (tab === "top") {
+      text = subj.top_content || "# No .top topology available.";
+      if (badge) badge.textContent = subj.top_filename || "topol.top";
+    } else if (tab === "mdp") {
+      text = subj.mdp_content || "# No .mdp deck available.";
+      if (badge) badge.textContent = subj.mdp_filename || "equilibration.mdp";
+    } else {
+      text = subj.gmx_terminal_log ||
+        (subj.gmx_solvated || subj.gmx_md_executed
+          ? "# GROMACS completed without console diagnostics."
+          : "# GROMACS binary not detected on PATH; showing deterministic pre-MD topology package.\n# Install GROMACS via the System engines & install guide button above to run live gmx solvate + gmx grompp + gmx mdrun.");
+      const lineCount = text ? text.split(/\r?\n/).length : 0;
+      if (badge) badge.textContent = lineCount + " console lines";
+    }
+    pre.textContent = text;
+  }
+
+  function setStage3InspectorTab(tabName) {
+    state.stage3InspectorTab = tabName || "log";
+    document.querySelectorAll("[data-s3-tab]").forEach(function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-s3-tab") === state.stage3InspectorTab);
+    });
+    const fb = $("s3-copy-feedback");
+    if (fb) fb.textContent = "";
+    renderStage3InspectorPanel();
   }
 
   function syncSelectedStage3Details() {
@@ -2170,33 +2290,257 @@
     $("btn-download-top").disabled = !rec || !rec.top_content;
     $("btn-download-mdp").disabled = !rec || !rec.mdp_content;
     const provRow = $("s3-viewer-provenance");
+    const capEl = $("s3-viewer-caption");
+
+    renderStage3TableRows();
+
+    if (state.stage3ViewMode === "cocktail" && state.stage3CocktailResult) {
+      const ck = state.stage3CocktailResult;
+      const comp = ck.composition_wt_pct || {};
+      const parts = [];
+      if (Number(comp.penetrating_cpa_pct) > 0) parts.push(comp.penetrating_cpa_name + " " + fmtNum(comp.penetrating_cpa_pct, 1) + "%");
+      if (Number(comp.amide_modulator_pct) > 0) parts.push(comp.amide_modulator_name + " " + fmtNum(comp.amide_modulator_pct, 1) + "%");
+      if (Number(comp.extracellular_sugar_pct) > 0) parts.push(comp.extracellular_sugar_name + " " + fmtNum(comp.extracellular_sugar_pct, 1) + "%");
+      parts.push("Water " + fmtNum(comp.water_pct, 1) + "%");
+      $("s3-viewer-title").textContent = "253.15 K concentrated cocktail box (" + fmtNum(ck.box_nm || 2.6, 2) + " nm)";
+      if (capEl) {
+        capEl.textContent =
+          "Multi-solute periodic box: slate carbons = penetrating CPA, gold-amber carbons = amide modulator, violet carbons = extracellular sugar, teal = TIP4P/Ice waters.";
+      }
+      provRow.innerHTML =
+        '<span class="muted-meta">Cocktail:</span>' + provBadge(ck.gmx_md_executed ? "gromacs_solvate" : "display_placement_not_md",
+          ck.gmx_md_executed ? "GROMACS 253.15 K NPT" : "Pre-MD lattice",
+          parts.join(" + "));
+      if ($("s3-shell-radius") && parseFloat($("s3-shell-radius").value) < 6.5) {
+        state.viewer3d.shellRadius = 6.5;
+        $("s3-shell-radius").value = "6.5";
+        $("s3-shell-radius-val").textContent = "6.5 A";
+      }
+    }
 
     if (!rec) {
-      $("s3-m-ff").textContent = "-";
-      $("s3-m-rg").textContent = "-";
+      ["s3-m-visc", "s3-m-tg", "s3-m-eint", "s3-m-density", "s3-m-ff", "s3-m-rg", "s3-m-src"].forEach(function (id) {
+        const el = $(id);
+        if (el) el.textContent = "-";
+      });
       $("s3-m-box").textContent = "3.0 x 3.0 x 3.0 nm";
-      $("s3-m-src").textContent = "-";
-      provRow.innerHTML = "";
+      if (state.stage3ViewMode !== "cocktail") provRow.innerHTML = "";
+      renderStage3InspectorPanel();
       drawViewer3dFrame();
       return;
     }
 
     const boxNm = fmtNum(rec.box_nm || 3.0, 1);
     const shellProv = shellProvenance(rec);
-    $("s3-viewer-title").textContent = "Pre-MD 3D conformer: " + rec.chemical_name;
-    $("s3-selected-meta").textContent = rec.canonical_smiles + " | " + (rec.atom_count_with_h || "-") + " atoms | " + (rec.water_model || "TIP4P/Ice");
+    if (state.stage3ViewMode !== "cocktail") {
+      $("s3-viewer-title").textContent = (rec.gmx_em_converged ? "GROMACS PME-minimized 3D box: " : "3D conformer: ") + rec.chemical_name;
+      if (capEl) {
+        capEl.textContent =
+          "Drag to rotate, scroll to zoom. Dashed teal lines mark polar solute-water hydrogen-bond contacts under 2.9 A.";
+      }
+      provRow.innerHTML =
+        '<span class="muted-meta">Solute:</span>' + provBadge("computed_rdkit", "RDKit " + esc(rec.force_field || "MMFF94") + " .itp") +
+        ' <span class="muted-meta">Solvent:</span>' + provBadge(shellProv,
+          rec.gmx_em_converged ? "TIP4P/Ice (gmx solvate + PME EM)" : (shellProv === "gromacs_solvate" ? "TIP4P/Ice (gmx solvate)" : null),
+          shellProv === "display_placement_not_md"
+            ? "Static geometric placement for pre-MD steric check; .itp/.top export includes 4-site TIP4P/Ice topology."
+            : "4-site TIP4P/Ice box packed by gmx solvate and relaxed with Steepest-Descent PME energy minimization.");
+    }
+
+    $("s3-selected-meta").textContent =
+      rec.canonical_smiles + " | " + (rec.atom_count_with_h || "-") + " atoms | " +
+      (rec.viscosity_tier ? ("viscosity tier: " + rec.viscosity_tier.replace("_", " ")) : "") +
+      " | " + (rec.water_model || "TIP4P/Ice");
+    $("s3-m-visc").textContent = isNum(rec.aq_viscosity_40wt_298k_mpas)
+      ? (fmtNum(rec.aq_viscosity_40wt_298k_mpas, 2) + " / " + fmtNum(rec.aq_viscosity_40wt_253k_mpas, 1) + " mPa.s")
+      : "-";
+    const pureTxt = isNum(rec.pure_viscosity_298k_mpas) ? (fmtNum(rec.pure_viscosity_298k_mpas, 2) + " mPa.s") : "Solid";
+    const tgTxt = isNum(rec.tg_pure_c) ? ((Number(rec.tg_pure_c) > 0 ? "+" : "") + fmtNum(rec.tg_pure_c, 0) + " C") : "-";
+    $("s3-m-tg").textContent = pureTxt + " | " + tgTxt;
+    $("s3-m-eint").textContent = isNum(rec.gmx_solute_water_interaction_kj_mol)
+      ? (fmtNum(rec.gmx_solute_water_interaction_kj_mol, 1) + " kJ/mol")
+      : (rec.gmx_solvated ? "Solvated" : "Pre-MD");
+    $("s3-m-density").textContent = isNum(rec.water_molecules_in_box)
+      ? (rec.water_molecules_in_box + " H2O" + (isNum(rec.gmx_box_density_g_l) ? (" (" + fmtNum(rec.gmx_box_density_g_l, 0) + " g/L)") : ""))
+      : "Solute only";
     $("s3-m-ff").textContent = (rec.force_field || "-") + " (.itp/.top)";
     $("s3-m-rg").textContent = isNum(rec.radius_of_gyration_a) ? fmtNum(rec.radius_of_gyration_a, 2) + " A" : "-";
     $("s3-m-box").textContent = boxNm + " x " + boxNm + " x " + boxNm + " nm";
-    $("s3-m-src").textContent = shellProv === "gromacs_solvate" ? "TIP4P/Ice (gmx)" : "Static pre-MD";
-    provRow.innerHTML =
-      '<span class="muted-meta">Solute:</span>' + provBadge("computed_rdkit", "RDKit " + esc(rec.force_field || "MMFF94") + " .itp") +
-      ' <span class="muted-meta">Solvent:</span>' + provBadge(shellProv,
-        shellProv === "gromacs_solvate" ? "TIP4P/Ice (gmx solvate)" : null,
-        shellProv === "display_placement_not_md"
-          ? "Static geometric placement for pre-MD steric check; .itp/.top export includes 4-site TIP4P/Ice topology."
-          : "4-site TIP4P/Ice box packed by gmx solvate and ready for gmx grompp + gmx mdrun.");
+    $("s3-m-src").textContent = rec.gmx_em_converged
+      ? "GROMACS PME EM"
+      : (shellProv === "gromacs_solvate" ? "TIP4P/Ice (gmx)" : "Static pre-MD");
+    renderStage3InspectorPanel();
     drawViewer3dFrame();
+  }
+
+  function syncCocktailWaterLabel() {
+    const cpa = Math.max(0, parseFloat(($("s3-ck-cpa-pct") && $("s3-ck-cpa-pct").value) || "0") || 0);
+    const am = Math.max(0, parseFloat(($("s3-ck-amide-pct") && $("s3-ck-amide-pct").value) || "0") || 0);
+    const sug = Math.max(0, parseFloat(($("s3-ck-sugar-pct") && $("s3-ck-sugar-pct").value) || "0") || 0);
+    const wat = Number((100.0 - cpa - am - sug).toFixed(1));
+    const lbl = $("s3-ck-water-lbl");
+    if (lbl) {
+      lbl.textContent = "Water " + wat.toFixed(1) + "%";
+      lbl.className = "mono " + (wat < 5.0 ? "accent-crimson" : "");
+    }
+    return { cpa: cpa, am: am, sug: sug, wat: wat };
+  }
+
+  function syncCocktailSoluteOptions() {
+    const palettes = buildCustomPourPalettes();
+    populateSoluteSelect("s3-ck-cpa-select", palettes.cpa, ($("s3-ck-cpa-select") && $("s3-ck-cpa-select").value) || "Dimethyl sulfoxide");
+    populateSoluteSelect("s3-ck-amide-select", palettes.amide, ($("s3-ck-amide-select") && $("s3-ck-amide-select").value) || "Formamide");
+    populateSoluteSelect("s3-ck-sugar-select", palettes.sugar, ($("s3-ck-sugar-select") && $("s3-ck-sugar-select").value) || "D-(+)-Trehalose");
+    syncCocktailWaterLabel();
+  }
+
+  function applyCocktailPreset(presetKey) {
+    syncCocktailSoluteOptions();
+    if (presetKey === "trehalose_glass") {
+      populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, "Dimethyl sulfoxide");
+      populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, "Formamide");
+      populateSoluteSelect("s3-ck-sugar-select", buildCustomPourPalettes().sugar, "D-(+)-Trehalose");
+      $("s3-ck-cpa-pct").value = "24.0";
+      $("s3-ck-amide-pct").value = "14.0";
+      $("s3-ck-sugar-pct").value = "6.0";
+    } else if (presetKey === "amide_low_visc") {
+      populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, "Ethylene glycol");
+      populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, "Formamide");
+      populateSoluteSelect("s3-ck-sugar-select", buildCustomPourPalettes().sugar, "None");
+      $("s3-ck-cpa-pct").value = "30.0";
+      $("s3-ck-amide-pct").value = "18.0";
+      $("s3-ck-sugar-pct").value = "0.0";
+    } else if (presetKey === "high_visc_syrup") {
+      populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, "Glycerol");
+      populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, "None");
+      populateSoluteSelect("s3-ck-sugar-select", buildCustomPourPalettes().sugar, "Sucrose");
+      $("s3-ck-cpa-pct").value = "42.0";
+      $("s3-ck-amide-pct").value = "0.0";
+      $("s3-ck-sugar-pct").value = "10.0";
+    } else if (presetKey === "stage4_active") {
+      const cpaPct = parseFloat(($("pour-cpa") && $("pour-cpa").value) || "0") || 0;
+      const amPct = parseFloat(($("pour-amide") && $("pour-amide").value) || "0") || 0;
+      const sugPct = parseFloat(($("pour-sugar") && $("pour-sugar").value) || "0") || 0;
+      const activeWell = getWellById(state.selectedWellId);
+      if (cpaPct + amPct + sugPct > 0.5) {
+        populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, ($("pour-cpa-select") && $("pour-cpa-select").value) || "None");
+        populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, ($("pour-amide-select") && $("pour-amide-select").value) || "None");
+        populateSoluteSelect("s3-ck-sugar-select", buildCustomPourPalettes().sugar, ($("pour-sugar-select") && $("pour-sugar-select").value) || "None");
+        $("s3-ck-cpa-pct").value = cpaPct.toFixed(1);
+        $("s3-ck-amide-pct").value = amPct.toFixed(1);
+        $("s3-ck-sugar-pct").value = sugPct.toFixed(1);
+      } else if (activeWell) {
+        populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, activeWell.penetrating_cpa_name || "None");
+        populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, activeWell.amide_modulator_name || "None");
+        populateSoluteSelect("s3-ck-sugar-select", buildCustomPourPalettes().sugar, activeWell.extracellular_sugar_name || "None");
+        $("s3-ck-cpa-pct").value = Number(activeWell.penetrating_cpa_pct || 0).toFixed(1);
+        $("s3-ck-amide-pct").value = Number(activeWell.amide_modulator_pct || 0).toFixed(1);
+        $("s3-ck-sugar-pct").value = Number(activeWell.extracellular_sugar_pct || 0).toFixed(1);
+      }
+    }
+    syncCocktailWaterLabel();
+  }
+
+  function renderCocktailResult(ck) {
+    if (!ck) return;
+    $("s3-ck-tier").innerHTML = viscosityTierBadgeHtml(ck.viscosity_tier);
+    $("s3-ck-visc").textContent =
+      fmtNum(ck.est_viscosity_298k_mpas, 2) + " / " + fmtNum(ck.est_viscosity_253k_mpas, 1) + " mPa.s";
+    $("s3-ck-visc").title = ck.pipetting_note || "";
+    $("s3-ck-tg").textContent = fmtNum(ck.est_tg_c, 1) + " C";
+    $("s3-ck-density").textContent = isNum(ck.npt_density_kg_m3)
+      ? (fmtNum(ck.npt_density_kg_m3, 1) + " kg/m^3")
+      : "Pre-MD lattice";
+    const countsObj = ck.molecule_counts || {};
+    const actualWt = ck.actual_box_wt_pct || {};
+    const countBits = Object.keys(countsObj).map(function (k) {
+      return countsObj[k] + " " + k;
+    });
+    const actualWtBits = Object.keys(actualWt).map(function (k) {
+      return k + " " + fmtNum(actualWt[k], 1) + "%";
+    });
+    $("s3-ck-counts").textContent = countBits.join(" + ") || "-";
+    $("s3-ck-counts").title = countBits.join(" + ") +
+      (actualWtBits.length > 0 ? (" | Packed box wt%: " + actualWtBits.join(" + ")) : "");
+    $("s3-ck-epot").textContent = isNum(ck.npt_potential_kj_mol)
+      ? (fmtNum(ck.npt_potential_kj_mol, 0) + " kJ/mol (" + fmtNum(ck.npt_temperature_k, 1) + " K)")
+      : (isNum(ck.em_potential_kj_mol) ? (fmtNum(ck.em_potential_kj_mol, 0) + " kJ/mol (EM)") : "Pre-MD");
+
+    $("btn-view-cocktail-3d").disabled = false;
+    $("btn-dl-cocktail-gro").disabled = !ck.gro_content;
+    $("btn-dl-cocktail-top").disabled = !ck.top_content;
+    state.stage3ViewMode = "cocktail";
+    syncSelectedStage3Details();
+  }
+
+  async function executeCocktailSimulation() {
+    if (state.pipelineBusy || state.cocktailBusy) return false;
+    const pcts = syncCocktailWaterLabel();
+    if (pcts.cpa + pcts.am + pcts.sug <= 0.1) {
+      showBanner("Add at least one non-water solute (> 0 wt%) to simulate a concentrated recipe.", "error");
+      return false;
+    }
+    if (pcts.wat < 5.0) {
+      showBanner("Keep at least 5.0 wt% water so total solute + water balances to 100.0 wt%.", "error");
+      return false;
+    }
+    let cpaName = ($("s3-ck-cpa-select") && $("s3-ck-cpa-select").value) || "None";
+    let amName = ($("s3-ck-amide-select") && $("s3-ck-amide-select").value) || "None";
+    let sugName = ($("s3-ck-sugar-select") && $("s3-ck-sugar-select").value) || "None";
+    if (pcts.cpa <= 0) cpaName = "None";
+    if (pcts.am <= 0) amName = "None";
+    if (pcts.sug <= 0) sugName = "None";
+
+    const btn = $("btn-run-cocktail-md");
+    state.cocktailBusy = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Simulating 253 K NPT...";
+    }
+    try {
+      const canRunMd = Boolean(state.systemStatus.isLocalhost && state.systemStatus.gmxAvailable);
+      const res = await apiFetch("/api/pipeline/stage3/cocktail-md", {
+        method: "POST",
+        body: {
+          penetrating_cpa_name: cpaName,
+          penetrating_cpa_smiles: cpaName !== "None" ? selectedOptionSmiles("s3-ck-cpa-select", cpaName) : "",
+          penetrating_cpa_pct: pcts.cpa,
+          amide_modulator_name: amName,
+          amide_modulator_smiles: amName !== "None" ? selectedOptionSmiles("s3-ck-amide-select", amName) : "",
+          amide_modulator_pct: pcts.am,
+          extracellular_sugar_name: sugName,
+          extracellular_sugar_smiles: sugName !== "None" ? selectedOptionSmiles("s3-ck-sugar-select", sugName) : "",
+          extracellular_sugar_pct: pcts.sug,
+          water_pct: pcts.wat,
+          box_nm: 2.6,
+          npt_steps: 150,
+          run_gmx_md: canRunMd,
+          candidates: stage1Candidates()
+        }
+      });
+      state.stage3CocktailResult = res;
+      renderCocktailResult(res);
+      ensureViewer3dLoop();
+      showBanner(
+        res.gmx_md_executed
+          ? ("Concentrated 253.15 K GROMACS NPT complete: " + res.total_solute_molecules + " solute molecules + " +
+             res.water_molecules_in_box + " TIP4P/Ice waters (eta_25C = " + fmtNum(res.est_viscosity_298k_mpas, 2) +
+             " mPa.s, Tg = " + fmtNum(res.est_tg_c, 1) + " C).")
+          : ("Prepared concentrated recipe box and rheology (eta_25C = " + fmtNum(res.est_viscosity_298k_mpas, 2) +
+             " mPa.s, Tg = " + fmtNum(res.est_tg_c, 1) + " C)."),
+        "ok"
+      );
+      return true;
+    } catch (err) {
+      if (!isQuietError(err)) showBanner(err.message, "error");
+      return false;
+    } finally {
+      state.cocktailBusy = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Simulate recipe in GROMACS (253 K)";
+      }
+    }
   }
 
   const ATOM_PALETTE = {
@@ -2237,17 +2581,18 @@
     ctx.fillStyle = "#faf9f5";
     ctx.fillRect(0, 0, cssW, cssH);
 
-    const rec = getActiveStage3Record();
+    const rec = getActiveViewer3dSubject();
     if (!rec || !rec.viewer_3d || !Array.isArray(rec.viewer_3d.solute_atoms) || rec.viewer_3d.solute_atoms.length === 0) {
       ctx.fillStyle = "#45484f";
       ctx.font = "13px 'Fraunces', Georgia, serif";
       ctx.textAlign = "center";
-      ctx.fillText("Click Prepare 3D conformers and .gro box to inspect initial 3D geometry.", cssW * 0.5, cssH * 0.5);
+      ctx.fillText("Click Run Stage 3 GROMACS & viscosity to inspect 3D hydration geometry.", cssW * 0.5, cssH * 0.5);
       $("s3-hbond-count").textContent = "0 H-bonds < 2.9 A";
       return;
     }
 
     const v3 = rec.viewer_3d;
+    const isCocktailBox = Boolean(v3.is_cocktail);
     const rawAtoms = v3.solute_atoms;
     const rawBonds = v3.solute_bonds || [];
     const rawWaters = v3.shell_waters || [];
@@ -2264,6 +2609,15 @@
     cy0 /= rawAtoms.length;
     cz0 /= rawAtoms.length;
 
+    let maxExtent = 3.5;
+    for (let i = 0; i < rawAtoms.length; i++) {
+      const dxE = rawAtoms[i][1] - cx0;
+      const dyE = rawAtoms[i][2] - cy0;
+      const dzE = rawAtoms[i][3] - cz0;
+      const distE = Math.sqrt(dxE * dxE + dyE * dyE + dzE * dzE);
+      if (distE > maxExtent) maxExtent = distE;
+    }
+
     const polar = new Array(rawAtoms.length).fill(false);
     for (let i = 0; i < rawAtoms.length; i++) {
       const el = String(rawAtoms[i][0]);
@@ -2272,16 +2626,19 @@
     for (let b = 0; b < rawBonds.length; b++) {
       const i = rawBonds[b][0];
       const j = rawBonds[b][1];
+      if (!rawAtoms[i] || !rawAtoms[j]) continue;
       const eli = String(rawAtoms[i][0]);
       const elj = String(rawAtoms[j][0]);
       if (eli === "H" && (elj === "O" || elj === "N" || elj === "S")) polar[i] = true;
       if (elj === "H" && (eli === "O" || eli === "N" || eli === "S")) polar[j] = true;
     }
 
-    const scale = 27.0 * state.viewer3d.zoom * Math.min(1, cssW / 520);
+    const baseScale = isCocktailBox ? Math.min(18.0, 145.0 / Math.max(maxExtent, 6.0)) : 27.0;
+    const atomScale = isCocktailBox ? 0.62 : 1.0;
+    const scale = baseScale * state.viewer3d.zoom * Math.min(1, cssW / 520);
     const centerX = cssW * 0.5;
     const centerY = cssH * 0.5;
-    const fov = 26.0;
+    const fov = isCocktailBox ? 36.0 : 26.0;
 
     function project(pt) {
       const persp = fov / Math.max(6.0, fov - pt.z * 0.35);
@@ -2297,6 +2654,7 @@
     const projSolute = rawAtoms.map(function (a) {
       const p = toView([a[1], a[2], a[3]]);
       p.el = String(a[0]);
+      p.role = a[5] ? String(a[5]) : "";
       return p;
     });
 
@@ -2395,14 +2753,19 @@
       } else if (item.kind === "water_atom") {
         ctx.fillStyle = item.el === "O" ? "rgba(15, 118, 110, 0.58)" : "rgba(148, 163, 184, 0.65)";
         ctx.beginPath();
-        ctx.arc(item.p.sx, item.p.sy, (item.el === "O" ? 4.0 : 2.5) * item.p.persp, 0, Math.PI * 2);
+        ctx.arc(item.p.sx, item.p.sy, (item.el === "O" ? 4.0 : 2.5) * atomScale * item.p.persp, 0, Math.PI * 2);
         ctx.fill();
       } else {
         const spec = ATOM_PALETTE[item.el] || { fill: "#4b5563", r: 7.0 };
-        const rad = spec.r * item.p.persp * Math.min(1.25, Math.max(0.8, state.viewer3d.zoom));
+        let fillColor = spec.fill;
+        if (isCocktailBox && item.el === "C") {
+          if (item.p.role === "amide_modulator") fillColor = "#b45309";
+          else if (item.p.role === "extracellular_sugar") fillColor = "#7c3aed";
+        }
+        const rad = spec.r * atomScale * item.p.persp * Math.min(1.25, Math.max(0.8, state.viewer3d.zoom));
         const grad = ctx.createRadialGradient(item.p.sx - rad * 0.32, item.p.sy - rad * 0.32, rad * 0.1, item.p.sx, item.p.sy, rad);
         grad.addColorStop(0, "#ffffff");
-        grad.addColorStop(0.32, spec.fill);
+        grad.addColorStop(0.32, fillColor);
         grad.addColorStop(1, "#111827");
         ctx.fillStyle = grad;
         ctx.beginPath();
@@ -2419,7 +2782,7 @@
         state.viewer3d.animHandle = null;
         return;
       }
-      if (state.viewer3d.autoSpin && !state.viewer3d.dragging && state.stage3Result) {
+      if (state.viewer3d.autoSpin && !state.viewer3d.dragging && (state.stage3Result || state.stage3CocktailResult)) {
         state.viewer3d.rotY += 0.0085;
         drawViewer3dFrame();
       }
@@ -2865,7 +3228,7 @@
     $("s4-recipe-count").textContent = (wells ? wells.length : 0) + " recipes";
     const tbody = $("stage4-recipes-tbody");
     if (!wells || wells.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="11" class="empty-cell">No recipes generated yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="12" class="empty-cell">No recipes generated yet.</td></tr>';
       return;
     }
     tbody.innerHTML = wells.map(function (w) {
@@ -2887,8 +3250,25 @@
       const lngCell = isNum(w.solute_ln_gamma_253k)
         ? "<span" + lngTip + ">" + esc(Number(w.solute_ln_gamma_253k).toFixed(3)) + "</span>"
         : missingHtml("One or more solutes in this recipe await an ORCA or VT-2005 sigma profile.");
+      const vTier = String(w.viscosity_tier || "");
+      const vCls = vTier === "low" ? "accent-green" : vTier === "moderate" ? "accent-teal" : vTier === "high" ? "accent-amber" : "accent-crimson";
+      const viscTip = isNum(w.est_viscosity_253k_mpas)
+        ? "25 C: " + fmtNum(w.est_viscosity_298k_mpas, 2) + " mPa.s | -20 C: " + fmtNum(w.est_viscosity_253k_mpas, 1) +
+          " mPa.s (" + vTier.replace("_", " ") + ") | Est. Tg = " + fmtNum(w.est_tg_c, 1) + " C"
+        : "";
+      const viscCell = isNum(w.est_viscosity_298k_mpas)
+        ? '<span class="' + vCls + '" title="' + esc(viscTip) + '">' +
+          esc(Number(w.est_viscosity_298k_mpas).toFixed(2) + " mPa.s | " + fmtNum(w.est_tg_c, 0) + " C") + "</span>"
+        : missingHtml("Viscosity not computed.");
+      const osmTip = isNum(w.cell_vmin_protocol_ratio)
+        ? "Kleinhans 2P cell volume: Vmin = " + fmtNum(w.cell_vmin_protocol_ratio, 2) +
+          " V0 (1-step: " + fmtNum(w.cell_vmin_1step_ratio, 2) +
+          " V0), washout Vmax = " + fmtNum(w.cell_vmax_washout_ratio, 2) +
+          " V0 (" + (w.osmotic_safety_verdict || "safe") + ")"
+        : "";
       const osmCell = isNum(w.osmolality_osm_kg)
-        ? esc(Number(w.osmolality_osm_kg).toFixed(1) + " (" + (w.loading_protocol || "1-step") + ")")
+        ? '<span title="' + esc(osmTip) + '">' +
+          esc(Number(w.osmolality_osm_kg).toFixed(1) + " (" + (w.loading_protocol || "1-step") + ")") + "</span>"
         : missingHtml("Osmolality not computed.");
       const riskCls = w.devitrification_risk === "low" ? "accent-green" : w.devitrification_risk === "moderate" ? "accent-amber" : "accent-crimson";
       const cwrCell = isNum(w.est_cwr_c_min)
@@ -2904,6 +3284,7 @@
           "<td>" + sugTxt + "</td>" +
           '<td class="mono">' + fmtNum(w.water_pct, 1) + "%</td>" +
           '<td class="mono">' + lngCell + "</td>" +
+          '<td class="mono">' + viscCell + "</td>" +
           '<td class="mono">' + osmCell + "</td>" +
           '<td class="mono">' + cwrCell + "</td>" +
           '<td><span class="prov-badge ' + badgeCls + '">' + esc(pState) + "</span></td>" +
@@ -3023,8 +3404,8 @@
 
   function interpolateWellColor(metric, val) {
     const t = Math.max(0, Math.min(1, val));
-    if (metric === "cwr_risk") {
-      // Green (low CWR, easy warming) -> amber -> crimson (high CWR, devitrification risk)
+    if (metric === "cwr_risk" || metric === "viscosity") {
+      // Green (low CWR / low viscosity) -> amber -> crimson (high CWR / thick viscous syrup)
       if (t <= 0.5) {
         const u = t * 2.0;
         return "rgb(" + Math.round(21 + (217 - 21) * u) + "," + Math.round(128 + (119 - 128) * u) + "," + Math.round(61 + (6 - 61) * u) + ")";
@@ -3118,6 +3499,11 @@
       $("plate-scale-min").textContent = "Low CWR";
       $("plate-scale-max").textContent = "High CWR";
       $("plate-scale-caption").textContent = "Color: warming devitrification risk (log10 CWR)";
+    } else if (state.plateMetric === "viscosity") {
+      track.style.background = "linear-gradient(90deg, #15803d 0%, #d97706 50%, #b91c1c 100%)";
+      $("plate-scale-min").textContent = "1.0 mPa.s";
+      $("plate-scale-max").textContent = "12+ mPa.s";
+      $("plate-scale-caption").textContent = "Color: recipe dynamic viscosity at 25 C (mPa.s)";
     } else if (state.plateMetric === "glass_prob") {
       track.style.background = "linear-gradient(90deg, #f3f1ea 0%, #34d399 52%, #0f766e 100%)";
       $("plate-scale-min").textContent = "0.00";
@@ -3242,12 +3628,16 @@
               norm = isNum(rec.est_cwr_c_min)
                 ? Math.max(0, Math.min(1, (Math.log10(Math.max(1, Number(rec.est_cwr_c_min))) - 1.5) / 5.5))
                 : null;
+            } else if (state.plateMetric === "viscosity") {
+              norm = isNum(rec.est_viscosity_298k_mpas)
+                ? Math.max(0, Math.min(1, (Number(rec.est_viscosity_298k_mpas) - 1.0) / 8.5))
+                : null;
             } else {
               norm = isNum(rec.pred_glass_prob) ? Number(rec.pred_glass_prob) : null;
             }
             if (norm !== null) {
               fillCol = interpolateWellColor(state.plateMetric, norm);
-              darkFill = state.plateMetric === "cwr_risk" ? true : norm > 0.45;
+              darkFill = (state.plateMetric === "cwr_risk" || state.plateMetric === "viscosity") ? true : norm > 0.45;
             }
           }
         }
@@ -3269,6 +3659,8 @@
           titleEl.textContent =
             wellId + " (" + pState + "): " + compBits.join(" + ") +
             " | P(glass) " + fmtNum(rec.pred_glass_prob, 2) +
+            (isNum(rec.est_viscosity_298k_mpas) ? " | visc " + fmtNum(rec.est_viscosity_298k_mpas, 2) + " mPa.s" : "") +
+            (isNum(rec.est_tg_c) ? " | Tg " + fmtNum(rec.est_tg_c, 0) + " C" : "") +
             (isNum(v) ? " | viability " + fmtNum(v, 1) + "%" : "");
         } else {
           titleEl.textContent = wellId + ": click Generate 96-well recipes to populate";
@@ -3530,6 +3922,18 @@
     $("pred-osmolality").innerHTML = isNum(well.osmolality_osm_kg)
       ? esc(Number(well.osmolality_osm_kg).toFixed(1) + " Osm/kg (" + (well.loading_protocol || "1-step") + ")")
       : missingHtml("Osmolality not available.");
+    $("pred-cellvol").innerHTML = isNum(well.cell_vmin_protocol_ratio)
+      ? '<span title="1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
+        ' V0; protocol Vmin = ' + esc(fmtNum(well.cell_vmin_protocol_ratio, 2)) +
+        ' V0; washout Vmax = ' + esc(fmtNum(well.cell_vmax_washout_ratio, 2)) + ' V0">' +
+        esc(Number(well.cell_vmin_protocol_ratio).toFixed(2) + " / " + fmtNum(well.cell_vmax_washout_ratio, 2) + " V0 (" + (well.osmotic_safety_verdict || "safe") + ")") +
+        "</span>"
+      : missingHtml("Cell osmotic excursion not computed.");
+    $("pred-viscosity").innerHTML = isNum(well.est_viscosity_298k_mpas)
+      ? '<span title="Viscosity tier: ' + esc((well.viscosity_tier || "").replace("_", " ")) + '">' +
+        esc(Number(well.est_viscosity_298k_mpas).toFixed(2) + " / " + fmtNum(well.est_viscosity_253k_mpas, 1) + " mPa.s (Tg " + fmtNum(well.est_tg_c, 0) + " C)") +
+        "</span>"
+      : missingHtml("Viscosity and Tg not computed.");
     $("pred-cwr").innerHTML = isNum(well.est_cwr_c_min)
       ? esc(fmtCwr(well.est_cwr_c_min) + " C/min (" + (well.devitrification_risk || "moderate") + ")")
       : missingHtml("CWR estimate not available.");
@@ -3559,9 +3963,9 @@
     updateVesselLayersSvg(cpa, amide, sugar, water, animateStream);
   }
 
-  function ensureNonEmptySoluteSelected(selectId) {
+    function ensureNonEmptySoluteSelected(selectId) {
     const sel = $(selectId);
-    if (!sel || sel.value !== "None") return;
+    if (!sel || sel.value !== "None" || !sel.options) return;
     for (let i = 0; i < sel.options.length; i++) {
       if (sel.options[i].value && sel.options[i].value !== "None") {
         sel.value = sel.options[i].value;
@@ -3642,7 +4046,7 @@
     $("vessel-components-title").textContent = "Custom manual pour (click Score custom mix to evaluate).";
     $("pred-state-badge").textContent = "Custom mix";
     $("pred-state-badge").className = "prov-badge prov-lit";
-    ["pred-glass", "pred-uncert", "pred-lngamma", "pred-gert", "pred-osmolality", "pred-cwr", "pred-viab", "pred-ucb"].forEach(function (id) {
+    ["pred-glass", "pred-uncert", "pred-lngamma", "pred-gert", "pred-osmolality", "pred-cellvol", "pred-viscosity", "pred-cwr", "pred-viab", "pred-ucb"].forEach(function (id) {
       setMissing($(id), "Click Score custom mix to evaluate this pour.");
     });
     $("pred-extrap-badge").hidden = true;
@@ -3743,7 +4147,7 @@
     $("vessel-components-title").textContent = "Click any well on the plate or adjust sliders to test custom pours.";
     $("pred-state-badge").textContent = "Model preview";
     $("pred-state-badge").className = "prov-badge prov-model";
-    ["pred-glass", "pred-uncert", "pred-lngamma", "pred-gert", "pred-osmolality", "pred-cwr", "pred-viab", "pred-ucb"].forEach(function (id) {
+    ["pred-glass", "pred-uncert", "pred-lngamma", "pred-gert", "pred-osmolality", "pred-cellvol", "pred-viscosity", "pred-cwr", "pred-viab", "pred-ucb"].forEach(function (id) {
       const el = $(id);
       if (el) el.textContent = "-";
     });
@@ -4124,7 +4528,53 @@
 
     // Stage 3
     $("btn-run-stage3").addEventListener("click", executeStage3);
-    $("stage3-compound-select").addEventListener("change", syncSelectedStage3Details);
+    $("stage3-compound-select").addEventListener("change", function () {
+      state.stage3ViewMode = "single";
+      syncSelectedStage3Details();
+    });
+    $("stage3-table-body").addEventListener("click", function (ev) {
+      const row = ev.target && ev.target.closest ? ev.target.closest("[data-s3-idx]") : null;
+      if (!row) return;
+      const idx = row.getAttribute("data-s3-idx");
+      if (idx !== null) {
+        $("stage3-compound-select").value = String(idx);
+        state.stage3ViewMode = "single";
+        syncSelectedStage3Details();
+      }
+    });
+    $("s3-cocktail-preset").addEventListener("change", function (ev) {
+      applyCocktailPreset(ev.target.value);
+    });
+    ["s3-ck-cpa-pct", "s3-ck-amide-pct", "s3-ck-sugar-pct"].forEach(function (inpId) {
+      $(inpId).addEventListener("input", syncCocktailWaterLabel);
+      $(inpId).addEventListener("change", syncCocktailWaterLabel);
+    });
+    $("btn-run-cocktail-md").addEventListener("click", executeCocktailSimulation);
+    $("btn-view-cocktail-3d").addEventListener("click", function () {
+      if (state.stage3CocktailResult) {
+        state.stage3ViewMode = "cocktail";
+        syncSelectedStage3Details();
+      }
+    });
+    $("btn-dl-cocktail-gro").addEventListener("click", function () {
+      const ck = state.stage3CocktailResult;
+      if (ck && ck.gro_content) downloadTextFile(ck.gro_filename || "vcw_cocktail_253k.gro", ck.gro_content, "text/plain;charset=utf-8");
+    });
+    $("btn-dl-cocktail-top").addEventListener("click", function () {
+      const ck = state.stage3CocktailResult;
+      if (ck && ck.top_content) downloadTextFile(ck.top_filename || "vcw_cocktail_topol.top", ck.top_content, "text/plain;charset=utf-8");
+    });
+    $("s3-inspector-tabs").addEventListener("click", function (ev) {
+      const tabBtn = ev.target && ev.target.closest ? ev.target.closest("[data-s3-tab]") : null;
+      if (tabBtn) setStage3InspectorTab(tabBtn.getAttribute("data-s3-tab"));
+    });
+    $("btn-copy-s3-log").addEventListener("click", function () {
+      const txt = ($("s3-gmx-log-pre") && $("s3-gmx-log-pre").textContent) || "";
+      if (navigator.clipboard && txt) {
+        navigator.clipboard.writeText(txt);
+        $("s3-copy-feedback").textContent = "Copied active Stage 3 output.";
+      }
+    });
     $("s3-shell-radius").addEventListener("input", function (ev) {
       state.viewer3d.shellRadius = parseFloat(ev.target.value) || 0;
       $("s3-shell-radius-val").textContent = state.viewer3d.shellRadius.toFixed(1) + " A";
@@ -4254,6 +4704,20 @@
       });
     });
     $("btn-score-custom-pour").addEventListener("click", scoreCustomMix);
+    $("btn-send-to-stage3-md").addEventListener("click", async function () {
+      if ($("s3-cocktail-preset")) $("s3-cocktail-preset").value = "stage4_active";
+      applyCocktailPreset("stage4_active");
+      switchTab("stage3");
+      const ckCard = $("stage3-cocktail-card");
+      if (ckCard && typeof ckCard.scrollIntoView === "function") {
+        try {
+          ckCard.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+        } catch (_e) {
+          ckCard.scrollIntoView(true);
+        }
+      }
+      await executeCocktailSimulation();
+    });
     $("btn-reset-well-pour").addEventListener("click", function () {
       if (stopPlateAnimation(true)) renderPlateSvg();
       const well = getWellById(state.selectedWellId);
@@ -4311,6 +4775,7 @@
     initAmbientCryoCanvas();
     renderPlateSvg();
     syncCustomPourSoluteOptions();
+    syncCocktailSoluteOptions();
     updateVesselLayersSvg(0, 0, 0, 100, false);
     refreshSmilesDatalist();
     bindEvents();

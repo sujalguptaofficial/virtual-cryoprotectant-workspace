@@ -29,7 +29,7 @@ if [ -z "${VCW_VT2005_DIR:-}" ] \
   chmod 700 "$HOME/.vcw_local" 2>/dev/null || true
   rm -rf "$HOME/.vcw_local/COSMOSAC"
   if git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git "$HOME/.vcw_local/COSMOSAC" >/dev/null 2>&1; then
-    git -C "$HOME/.vcw_local/COSMOSAC" sparse-checkout set profiles/VT2005 >/dev/null 2>&1 || true
+    git -C "$HOME/.vcw_local/COSMOSAC" sparse-checkout set profiles/VT2005 profiles/UD >/dev/null 2>&1 || true
   fi
 fi
 

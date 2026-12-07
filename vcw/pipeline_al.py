@@ -32,6 +32,7 @@ from vcw.schemas import (
     VitrificationState,
     validate_mass_balance_wt_pct,
 )
+from vcw.stage3_gromacs import compute_mixture_rheology_and_tg
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PACKAGE_ROOT / "data"
@@ -819,7 +820,7 @@ def _verified_vt_profile(
     vt_dir: Path | None,
     cas_by_smiles: Mapping[str, str] | None = None,
 ) -> cosmo_sac.SigmaProfile | None:
-    """Resolve a NIST VT-2005 profile by SMILES or formula-verified CAS hint."""
+    """Resolve a NIST VT-2005 (or sibling UD-2017 InChIKey) profile by SMILES or formula-verified CAS hint."""
     if vt_dir is None or not smiles:
         return None
     cas_hint = (cas_by_smiles or {}).get(smiles)
@@ -832,6 +833,17 @@ def _verified_vt_profile(
         vt_base = prof.formula.split("-", 1)[0].upper()
         if mol_formula != vt_base:
             return None
+    if prof is None:
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is not None:
+            inchikey = Chem.MolToInchiKey(mol)
+            if inchikey:
+                prof = cosmo_sac.ud_profile_for_inchikey(
+                    inchikey,
+                    vt2005_dir=vt_dir,
+                    cas_hint=str(cas_hint or ""),
+                    formula_hint=rdMolDescriptors.CalcMolFormula(mol),
+                )
     return prof
 
 
@@ -917,38 +929,253 @@ _HOPKINS_2012_CWR_PARAMS: dict[str, tuple[float, float]] = {
 }
 
 
-def compute_recipe_osmotic_metrics(row: Mapping[str, Any]) -> tuple[float, float, str]:
-    """Compute exact stoichiometric osmolality (Osm/kg H2O), penetrating molality, and stepwise loading tier."""
+# Literature membrane solute permeabilities Ps (cm/min at 22-25 C) and pure-component densities (kg/L)
+# for the Kleinhans (Cryobiology 1998, 37:271-289) Two-Parameter (2P) coupled water + CPA transport ODEs
+# (Paynter et al., Cryobiology 1999; Woods et al., Cryobiology 2000; Gilmore et al., Biol. Reprod. 1995).
+_RAW_MEMBRANE_PS_AND_DENSITY: dict[str, tuple[float, float]] = {
+    "NC=O": (5.2e-3, 1.133),
+    "CNC=O": (4.8e-3, 1.003),
+    "CN(C)C=O": (4.6e-3, 0.944),
+    "CC(N)=O": (3.6e-3, 1.159),
+    "CC(=O)N(C)C": (3.8e-3, 0.937),
+    "CO": (6.5e-3, 0.792),
+    "CCO": (5.8e-3, 0.789),
+    "CC(O)CO": (2.3e-3, 1.036),
+    "OCCO": (2.1e-3, 1.113),
+    "CS(C)=O": (1.7e-3, 1.100),
+    "OCCCO": (1.5e-3, 1.053),
+    "CC(O)C(C)O": (1.8e-3, 1.002),
+    "CCC(O)CO": (1.9e-3, 1.006),
+    "COCC(O)CO": (1.4e-3, 1.068),
+    "OCCOCCO": (1.1e-3, 1.118),
+    "OCCOCCOCCO": (0.75e-3, 1.125),
+    "COCCO": (3.4e-3, 0.965),
+    "NC(N)=O": (1.3e-3, 1.320),
+    "O=C1CCCN1": (2.4e-3, 1.120),
+    "CN1CCCC1=O": (3.1e-3, 1.028),
+    "O=S1(=O)CCCC1": (1.6e-3, 1.261),
+    "OCC(O)CO": (0.32e-3, 1.261),
+}
+_MEMBRANE_PS_AND_DENSITY: dict[str, tuple[float, float]] = {}
+for _ps_k, _ps_v in _RAW_MEMBRANE_PS_AND_DENSITY.items():
+    _m_ps = Chem.MolFromSmiles(_ps_k)
+    if _m_ps is not None:
+        _MEMBRANE_PS_AND_DENSITY[Chem.MolToSmiles(_m_ps, canonical=True)] = _ps_v
+    _MEMBRANE_PS_AND_DENSITY[_ps_k] = _ps_v
+
+
+def _solute_ps_and_density(smiles: str, is_penetrating_slot: bool) -> tuple[float, float]:
+    """Return (Ps in cm/min, pure density in kg/L) for a solute in the Kleinhans 2P cell model."""
+    clean = str(smiles or "").strip()
+    if not clean:
+        return (0.0, 1.000)
+    mol = Chem.MolFromSmiles(clean)
+    can = Chem.MolToSmiles(mol, canonical=True) if mol is not None else clean
+    mw, logp, tpsa, _ = _solute_descriptors(can)
+    if not is_penetrating_slot or mw > 180.0 or tpsa >= 95.0:
+        return (0.0, 1.540 if mw >= 180.0 else 1.250)
+    if can in _MEMBRANE_PS_AND_DENSITY:
+        return _MEMBRANE_PS_AND_DENSITY[can]
+    # Overton size/polarity scaling for novel small neutral penetrating solutes
+    ps_est = 4.2e-3 * math.exp(-0.018 * max(mw - 45.0, 0.0)) * math.exp(
+        -0.012 * max(tpsa - 20.0, 0.0) + 0.18 * min(max(logp, -2.5), 1.5)
+    )
+    return (float(np.clip(ps_est, 0.18e-3, 6.5e-3)), 1.080)
+
+
+def _step_kleinhans_2p_stage(
+    w_init: float,
+    ns_init: list[float],
+    m_ext_pen: Sequence[float],
+    m_ext_nonpen_total: float,
+    ks_eff_per_s: Sequence[float],
+    vbar_l_mol: Sequence[float],
+    duration_s: float = 180.0,
+    dt_s: float = 1.0,
+) -> tuple[float, list[float], float, float]:
+    """Advance nondilute Kleinhans (1998) 2P water + multi-solute molal ODEs via A-stable backward Euler."""
+    # Reference human somatic cell at 25 C: V0 = 1800 um^3, Vb = 0.30*V0, Vw0 = 1260 um^3, A = 715.75 um^2,
+    # Lp = 0.65 um/(min*atm), R*T = 24.465 L*atm/mol, M_iso = 0.290 Osm/kg H2O.
+    kw_per_s = (0.65 * 715.75 * 24.465 / 1260.0) / 60.0
+    m_iso = 0.290
+    m_ext = float(m_ext_nonpen_total) + float(sum(m_ext_pen))
+    w = float(w_init)
+    ns = list(ns_init)
+    n_sol = len(ns)
+    vmin = 10.0
+    vmax = 0.0
+    n_steps = max(1, int(round(duration_s / dt_s)))
+    for _ in range(n_steps):
+        m_in_moles = m_iso + sum(ns)
+        b_coef = dt_s * kw_per_s * m_ext - w
+        w = 0.5 * (-b_coef + math.sqrt(b_coef * b_coef + 4.0 * dt_s * kw_per_s * m_in_moles))
+        cpa_vol = 0.0
+        for j in range(n_sol):
+            ks_j = ks_eff_per_s[j]
+            if ks_j > 0.0:
+                alpha = math.exp(-(ks_j * dt_s) / max(w, 1e-6))
+                ns[j] = alpha * ns[j] + (1.0 - alpha) * w * m_ext_pen[j]
+            cpa_vol += vbar_l_mol[j] * ns[j]
+        v_ratio = 0.30 + 0.70 * (w + cpa_vol)
+        if v_ratio < vmin:
+            vmin = v_ratio
+        if v_ratio > vmax:
+            vmax = v_ratio
+    return w, ns, vmin, vmax
+
+
+def simulate_cell_osmotic_excursion(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Simulate 1-step, 2-step, and 3-step CPA loading plus sucrose-buffered washout via nondilute Kleinhans (1998) 2P ODEs."""
     water_pct = max(float(row.get("water_pct") or 0.0), 1.0)
     slots = (
         ("penetrating_cpa_smiles", "penetrating_cpa_pct", True),
         ("amide_modulator_smiles", "amide_modulator_pct", True),
         ("extracellular_sugar_smiles", "extracellular_sugar_pct", False),
     )
-    pen_molality = 0.0
+    w_vol_l_100g = water_pct / 1000.0
+    sol_vol_l_100g = w_vol_l_100g
+    raw_items: list[tuple[float, float, float, float, bool]] = []  # (moles_100g, ps_cm_min, rho, mw, is_pen_slot)
     total_osmolality = 0.0
-    for smi_col, pct_col, is_penetrating in slots:
+    pen_molality = 0.0
+
+    for smi_col, pct_col, is_pen_slot in slots:
         pct = float(row.get(pct_col) or 0.0)
         if pct <= 1e-6:
             continue
         smi = str(row.get(smi_col) or "").strip()
         mw = max(_solute_descriptors(smi)[0], 18.0)
-        molality = (1000.0 * pct) / (mw * water_pct)
+        ps_cm_min, rho = _solute_ps_and_density(smi, is_pen_slot)
+        moles_100g = pct / mw
+        molality = moles_100g / w_vol_l_100g
         total_osmolality += molality
-        if is_penetrating:
+        if is_pen_slot:
             pen_molality += molality
+        sol_vol_l_100g += (pct / max(rho, 0.6)) / 1000.0
+        raw_items.append((moles_100g, ps_cm_min, rho, mw, is_pen_slot))
 
-    if pen_molality <= 4.0:
-        protocol = "1-step"
-    elif pen_molality <= 7.5:
-        protocol = "2-step"
+    if not raw_items:
+        return {
+            "osmolality_osm_kg": 0.0,
+            "penetrating_molality_mol_kg": 0.0,
+            "cell_vmin_1step_ratio": 1.0,
+            "cell_vmin_2step_ratio": 1.0,
+            "cell_vmin_3step_ratio": 1.0,
+            "cell_vmin_protocol_ratio": 1.0,
+            "cell_vmax_washout_ratio": 1.0,
+            "recommended_protocol": "1-step",
+            "osmotic_safety_verdict": "safe",
+        }
+
+    # Surface-to-water-volume ratio A / Vw0 = 7.1575e-6 cm^2 / 1.260e-9 cm^3 = 5680.56 cm^-1.
+    # Extracellular water volume fraction fw_full = V_water / V_solution ensures consistent molal chemical-potential
+    # balance across both sides of the membrane with 1x isotonic carrier salts (M_salt_ext = M_iso / fw_step),
+    # so equilibrated cell volume returns to 1.00 * V0 in pure penetrating CPA solutions (Elmoazzen et al., 2009).
+    a_over_vw0_cm = 5680.56
+    m_iso = 0.290
+    fw_full = max(w_vol_l_100g / max(sol_vol_l_100g, 1e-6), 0.15)
+    m_pen_full: list[float] = []
+    ks_molar_list: list[float] = []
+    vb_list: list[float] = []
+    m_nonpen_full = 0.0
+
+    for moles_100g, ps_cm_min, rho, mw, _is_pen in raw_items:
+        m_mol_kg = moles_100g / w_vol_l_100g
+        if ps_cm_min > 0.0:
+            ks_s = (ps_cm_min * a_over_vw0_cm) / 60.0
+            vbar = mw / (1000.0 * max(rho, 0.6))
+            m_pen_full.append(m_mol_kg)
+            ks_molar_list.append(ks_s)
+            vb_list.append(vbar)
+        else:
+            m_nonpen_full += m_mol_kg
+
+    def _run_fraction_step(
+        w_start: float,
+        ns_start: list[float],
+        frac: float,
+        extra_sucrose_molal: float,
+        duration_s: float,
+    ) -> tuple[float, list[float], float, float]:
+        fw_step = max(1.0 - frac * (1.0 - fw_full), 0.15)
+        scale_molal = frac * (fw_full / fw_step)
+        mp_step = [m_val * scale_molal for m_val in m_pen_full]
+        m_nonpen_tot = (m_iso / fw_step) + m_nonpen_full * scale_molal + extra_sucrose_molal
+        ks_eff = [ks_val * fw_step for ks_val in ks_molar_list]
+        return _step_kleinhans_2p_stage(
+            w_start, ns_start, mp_step, m_nonpen_tot, ks_eff, vb_list, duration_s, 1.0
+        )
+
+    zeros = [0.0] * len(m_pen_full)
+
+    # 1. Direct 1-step exposure
+    w1, c1, vmin1, _ = _run_fraction_step(1.0, list(zeros), 1.0, 0.0, 180.0)
+    # 2. 2-step exposure (45% -> 100% by volume in isotonic carrier)
+    w2, c2 = 1.0, list(zeros)
+    vmin2 = 1.0
+    for frac in (0.45, 1.0):
+        w2, c2, vm, _ = _run_fraction_step(w2, c2, frac, 0.0, 150.0)
+        vmin2 = min(vmin2, vm)
+    # 3. 3-step ramp exposure (25% -> 55% -> 100% by volume in isotonic carrier)
+    w3, c3 = 1.0, list(zeros)
+    vmin3 = 1.0
+    for frac in (0.25, 0.55, 1.0):
+        w3, c3, vm, _ = _run_fraction_step(w3, c3, frac, 0.0, 150.0)
+        vmin3 = min(vmin3, vm)
+
+    # Combine penetrating molality bounds (4.0 / 7.5 mol/kg) with Kleinhans 2P critical shrinkage (0.55..0.58 V0)
+    # so loading_protocol, cell_vmin_protocol_ratio, and washout Vmax always evaluate the identical protocol.
+    if vmin1 >= 0.58 and pen_molality <= 4.0:
+        rec_prot = "1-step"
+        w_end, c_end, vmin_prot = w1, c1, vmin1
+        wash_schedule: tuple[tuple[float, float], ...] = ((0.40, 0.0), (0.0, 0.0))
+    elif vmin2 >= 0.55 and pen_molality <= 7.5:
+        rec_prot = "2-step"
+        w_end, c_end, vmin_prot = w2, c2, vmin2
+        wash_schedule = ((0.35, 0.35), (0.0, 0.0))
     else:
-        protocol = "3-step ramp"
-    return round(total_osmolality, 2), round(pen_molality, 2), protocol
+        rec_prot = "3-step ramp"
+        w_end, c_end, vmin_prot = w3, c3, vmin3
+        wash_schedule = ((0.50, 0.50), (0.20, 0.35), (0.0, 0.0))
+
+    # Simulate post-thaw washout swelling transient (with sucrose osmotic counter-buffer on multi-step protocols)
+    vmax_wash = 1.0
+    w_cur, c_cur = w_end, list(c_end)
+    for frac, suc_buf_molal in wash_schedule:
+        w_cur, c_cur, _, vx = _run_fraction_step(w_cur, c_cur, frac, suc_buf_molal, 150.0)
+        vmax_wash = max(vmax_wash, vx)
+
+    if rec_prot == "1-step" and vmin1 >= 0.58 and vmax_wash <= 1.35:
+        verdict = "safe"
+    elif vmin_prot >= 0.55 and vmax_wash <= 1.35:
+        verdict = "ramp_protects"
+    else:
+        verdict = "osmotic_stress_risk"
+
+    return {
+        "osmolality_osm_kg": round(total_osmolality, 2),
+        "penetrating_molality_mol_kg": round(pen_molality, 2),
+        "cell_vmin_1step_ratio": round(min(vmin1, 1.0), 3),
+        "cell_vmin_2step_ratio": round(min(vmin2, 1.0), 3),
+        "cell_vmin_3step_ratio": round(min(vmin3, 1.0), 3),
+        "cell_vmin_protocol_ratio": round(min(vmin_prot, 1.0), 3),
+        "cell_vmax_washout_ratio": round(max(vmax_wash, 1.0), 3),
+        "recommended_protocol": rec_prot,
+        "osmotic_safety_verdict": verdict,
+    }
+
+
+def compute_recipe_osmotic_metrics(row: Mapping[str, Any]) -> tuple[float, float, str]:
+    """Compute stoichiometric osmolality (Osm/kg H2O), penetrating molality, and Kleinhans 2P loading tier."""
+    excursion = simulate_cell_osmotic_excursion(row)
+    return (
+        float(excursion["osmolality_osm_kg"]),
+        float(excursion["penetrating_molality_mol_kg"]),
+        str(excursion["recommended_protocol"]),
+    )
 
 
 def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, str]:
-    """Estimate critical warming rate (deg C/min) and devitrification risk via Hopkins et al. 2012 Table 1 OLS scaling."""
+    """Estimate critical warming rate (deg C/min) and devitrification risk via Hopkins 2012 OLS + Gordon-Taylor Tg synergy."""
     slots = (
         ("penetrating_cpa_smiles", "penetrating_cpa_pct", "penetrating"),
         ("amide_modulator_smiles", "amide_modulator_pct", "amide"),
@@ -959,6 +1186,8 @@ def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, 
     weighted_alpha = 0.0
     used_amide_calibration = False
     used_class_analog = False
+    active_moles: list[float] = []
+    rheo_slots: list[tuple[str, float]] = []
     for smi_col, pct_col, kind in slots:
         pct = float(row.get(pct_col) or 0.0)
         if pct <= 1e-6:
@@ -980,6 +1209,10 @@ def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, 
         tot_wt += pct
         weighted_ln_q0 += pct * ln_q0
         weighted_alpha += pct * alpha
+        mw = max(_solute_descriptors(smi)[0], 18.0)
+        active_moles.append(pct / mw)
+        if smi:
+            rheo_slots.append((smi, pct))
 
     if tot_wt <= 1e-6:
         return 1.0e9, "high", "Pure water baseline (Hopkins et al., Cryobiology 2012)"
@@ -987,7 +1220,23 @@ def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, 
     c_mass_frac = min(max(tot_wt / 100.0, 0.0), 0.95)
     mean_ln_q0 = weighted_ln_q0 / tot_wt
     mean_alpha = weighted_alpha / tot_wt
-    ln_q_k_s = min(max(mean_ln_q0 - mean_alpha * c_mass_frac, math.log(0.1 / 60.0)), math.log(1.0e9 / 60.0))
+
+    # Multi-solute cocktails (2+ active solutes) exhibit non-additive devitrification suppression from
+    # solute-mixing water-network frustration and Gordon-Taylor Tg elevation (Baudot & Odagescu, Cryobiology 2004).
+    # Binary single-solute rows (len(active_moles) == 1) retain exact Hopkins et al. 2012 Table 1 OLS parity.
+    synergy_shift = 0.0
+    if len(active_moles) >= 2:
+        m_tot = sum(active_moles)
+        s_mix = -sum((m_i / m_tot) * math.log(max(m_i / m_tot, 1e-9)) for m_i in active_moles if m_i > 0.0)
+        wat_pct = float(row.get("water_pct") if row.get("water_pct") is not None else max(100.0 - tot_wt, 0.0))
+        tg_mix_c = float(compute_mixture_rheology_and_tg(rheo_slots, wat_pct)["est_tg_c"])
+        tg_boost = max(0.0, (tg_mix_c - (-128.5)) * 0.10)
+        synergy_shift = min(1.85, 0.72 * s_mix + tg_boost) * c_mass_frac
+
+    ln_q_k_s = min(
+        max(mean_ln_q0 - mean_alpha * c_mass_frac - synergy_shift, math.log(0.1 / 60.0)),
+        math.log(1.0e9 / 60.0),
+    )
     cwr_c_min = round(60.0 * math.exp(ln_q_k_s), 1)
 
     if cwr_c_min <= 1000.0:
@@ -998,10 +1247,10 @@ def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, 
         risk = "high"
     if used_amide_calibration and used_class_analog:
         note = (
-            "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide (LIT_027) and class-analog scaling; model estimate"
+            "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide (LIT_027), Gordon-Taylor Tg synergy, and class-analog scaling; model estimate"
         )
     elif used_amide_calibration:
-        note = "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide calibration (LIT_027); model estimate"
+        note = "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide calibration (LIT_027) and multi-solute Tg synergy; model estimate"
     elif used_class_analog:
         note = "Hopkins et al., Cryobiology 2012 Table 1 OLS with diol/saccharide class-analog scaling; model estimate"
     else:
@@ -1466,7 +1715,18 @@ def run_active_learning_plate(
         dom_note = pool_domain_notes[pool_i]
         lng_253_val = pool_lng253[pool_i]
         lng_253_src = pool_lng_src[pool_i]
-        osm_val, pen_mol_val, load_prot = compute_recipe_osmotic_metrics(base)
+        excursion_eval = simulate_cell_osmotic_excursion(base)
+        osm_val = float(excursion_eval["osmolality_osm_kg"])
+        pen_mol_val = float(excursion_eval["penetrating_molality_mol_kg"])
+        load_prot = str(excursion_eval["recommended_protocol"])
+        rheo_eval = compute_mixture_rheology_and_tg(
+            [
+                (str(base["penetrating_cpa_smiles"]), pen_pct),
+                (str(base["amide_modulator_smiles"]), am_pct),
+                (str(base["extracellular_sugar_smiles"]), sug_pct),
+            ],
+            wat_pct,
+        )
         cwr_est, devit_risk, cwr_note = pool_cwr_eval[pool_i]
         ge_rt_val = _mixture_excess_gibbs_253k(
             base, vt_dir_for_plate, water_vt_for_plate, cas_by_smiles=cas_by_smiles
@@ -1506,6 +1766,14 @@ def run_active_learning_plate(
             est_cwr_c_min=cwr_est,
             devitrification_risk=devit_risk,  # type: ignore[arg-type]
             cwr_method_note=cwr_note,
+            est_tg_c=rheo_eval["est_tg_c"],
+            est_viscosity_298k_mpas=rheo_eval["est_viscosity_298k_mpas"],
+            est_viscosity_253k_mpas=rheo_eval["est_viscosity_253k_mpas"],
+            viscosity_tier=rheo_eval["viscosity_tier"],
+            cell_vmin_1step_ratio=excursion_eval["cell_vmin_1step_ratio"],
+            cell_vmin_protocol_ratio=excursion_eval["cell_vmin_protocol_ratio"],
+            cell_vmax_washout_ratio=excursion_eval["cell_vmax_washout_ratio"],
+            osmotic_safety_verdict=excursion_eval["osmotic_safety_verdict"],
             acquisition_score=score_val,
             active_learning_score=score_val,
             data_origin=DataOrigin.model_prediction.value,
@@ -1535,6 +1803,13 @@ def run_active_learning_plate(
         "ternary_ge_rt_253k",
         "osmolality_osm_kg",
         "loading_protocol",
+        "cell_vmin_protocol_ratio",
+        "cell_vmax_washout_ratio",
+        "osmotic_safety_verdict",
+        "est_tg_c",
+        "est_viscosity_298k_mpas",
+        "est_viscosity_253k_mpas",
+        "viscosity_tier",
         "est_cwr_c_min",
         "devitrification_risk",
         "pred_viability_pct",
@@ -1789,7 +2064,14 @@ def score_custom_formulation(
 
     training_domain = build_training_domain(training_rows)
     in_dom, dom_note = assess_well_domain(custom_row, training_domain)
-    osm_val, pen_mol_val, load_prot = compute_recipe_osmotic_metrics(custom_row)
+    excursion_eval = simulate_cell_osmotic_excursion(custom_row)
+    osm_val = float(excursion_eval["osmolality_osm_kg"])
+    pen_mol_val = float(excursion_eval["penetrating_molality_mol_kg"])
+    load_prot = str(excursion_eval["recommended_protocol"])
+    rheo_eval = compute_mixture_rheology_and_tg(
+        [(pen_smi, pen_pct), (am_smi, am_pct), (sug_smi, sug_pct)],
+        wat_pct,
+    )
 
     vt_dir = cosmo_sac.resolve_vt2005_dir()
     water_vt = cosmo_sac.profile_for_smiles("O", vt_dir) if vt_dir is not None else None
@@ -1830,6 +2112,14 @@ def score_custom_formulation(
         est_cwr_c_min=cwr_est,
         devitrification_risk=devit_risk,  # type: ignore[arg-type]
         cwr_method_note=cwr_note,
+        est_tg_c=rheo_eval["est_tg_c"],
+        est_viscosity_298k_mpas=rheo_eval["est_viscosity_298k_mpas"],
+        est_viscosity_253k_mpas=rheo_eval["est_viscosity_253k_mpas"],
+        viscosity_tier=rheo_eval["viscosity_tier"],
+        cell_vmin_1step_ratio=excursion_eval["cell_vmin_1step_ratio"],
+        cell_vmin_protocol_ratio=excursion_eval["cell_vmin_protocol_ratio"],
+        cell_vmax_washout_ratio=excursion_eval["cell_vmax_washout_ratio"],
+        osmotic_safety_verdict=excursion_eval["osmotic_safety_verdict"],
         acquisition_score=round(float(raw_ucb), 4),
         active_learning_score=round(float(raw_ucb), 4),
         data_origin=DataOrigin.model_prediction.value,

@@ -275,11 +275,34 @@ class Stage3PrepRequest(BaseModel):
 
     candidates: list[dict[str, Any]] | None = None
     run_gmx_solvate: bool = False
+    run_gmx_em: bool = True
     box_nm: float = Field(default=3.0, ge=2.0, le=8.0)
 
 
+class Stage3CocktailMDRequest(BaseModel):
+    """Parameters for Stage 3 multi-solute concentrated 100.0 wt% cocktail GROMACS simulation."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    penetrating_cpa_name: str = Field(default="Dimethyl sulfoxide", max_length=120)
+    penetrating_cpa_smiles: str = Field(default="", max_length=500)
+    penetrating_cpa_pct: float = Field(default=24.0, ge=0.0, le=100.0)
+    amide_modulator_name: str = Field(default="Formamide", max_length=120)
+    amide_modulator_smiles: str = Field(default="", max_length=500)
+    amide_modulator_pct: float = Field(default=14.0, ge=0.0, le=100.0)
+    extracellular_sugar_name: str = Field(default="D-(+)-Trehalose", max_length=120)
+    extracellular_sugar_smiles: str = Field(default="", max_length=500)
+    extracellular_sugar_pct: float = Field(default=6.0, ge=0.0, le=100.0)
+    water_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    box_nm: float = Field(default=2.4, ge=2.0, le=4.5)
+    temp_k: float = Field(default=253.15, ge=180.0, le=340.0)
+    npt_steps: int = Field(default=100, ge=0, le=2500)
+    run_gmx_md: bool = True
+    candidates: list[dict[str, Any]] | None = None
+
+
 class Stage3ConformerRecord(BaseModel):
-    """3D conformer, force-field relaxation, and GROMACS solvation record."""
+    """3D conformer, force-field relaxation, rheology/Tg, and GROMACS solvation/EM record."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -299,6 +322,26 @@ class Stage3ConformerRecord(BaseModel):
     water_molecules_in_box: int = Field(ge=0)
     shell_provenance: Literal["display_placement_not_md", "gromacs_solvate"]
     shell_waters_provenance: Literal["display_placement_not_md", "gromacs_solvate"]
+    gmx_em_executed: bool = False
+    gmx_em_steps: int | None = None
+    gmx_em_converged: bool | None = None
+    gmx_em_potential_kj_mol: float | None = None
+    gmx_em_fmax_kj_mol_nm: float | None = None
+    gmx_solute_water_coul_kj_mol: float | None = None
+    gmx_solute_water_lj_kj_mol: float | None = None
+    gmx_solute_water_interaction_kj_mol: float | None = None
+    gmx_box_density_g_l: float | None = None
+    gmx_terminal_log: str = ""
+    hbond_contacts_2p9a: int = Field(default=0, ge=0)
+    first_shell_waters_3p6a: int = Field(default=0, ge=0)
+    pure_state_298k: Literal["liquid", "crystalline_solid"] = "liquid"
+    pure_viscosity_298k_mpas: float | None = None
+    aq_viscosity_40wt_298k_mpas: float | None = None
+    aq_viscosity_40wt_253k_mpas: float | None = None
+    viscosity_tier: Literal["low", "moderate", "high", "very_high"] = "low"
+    tg_pure_c: float | None = None
+    tg_40wt_c: float | None = None
+    rheology_source: str = ""
     gro_filename: str
     gro_content: str
     mdp_filename: str
@@ -445,6 +488,14 @@ class PlateWellRecommendation(BaseModel):
     est_cwr_c_min: float | None = Field(default=None, gt=0.0)
     devitrification_risk: Literal["low", "moderate", "high"] = "moderate"
     cwr_method_note: str | None = None
+    est_tg_c: float | None = None
+    est_viscosity_298k_mpas: float | None = Field(default=None, gt=0.0)
+    est_viscosity_253k_mpas: float | None = Field(default=None, gt=0.0)
+    viscosity_tier: Literal["low", "moderate", "high", "very_high"] = "low"
+    cell_vmin_1step_ratio: float | None = Field(default=None, gt=0.0, le=1.5)
+    cell_vmin_protocol_ratio: float | None = Field(default=None, gt=0.0, le=1.5)
+    cell_vmax_washout_ratio: float | None = Field(default=None, gt=0.0, le=3.5)
+    osmotic_safety_verdict: Literal["safe", "ramp_protects", "osmotic_stress_risk"] = "safe"
     acquisition_score: float
     active_learning_score: float
 

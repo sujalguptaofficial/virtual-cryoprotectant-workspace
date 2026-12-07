@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
 import os
 import re
@@ -358,6 +359,92 @@ def profile_for_smiles(
     try:
         return _load_profile_cached(str(base), cas)
     except (KeyError, FileNotFoundError, ValueError):
+        return None
+
+
+def resolve_ud_sigma_dir(vt2005_dir: Path | str | None = None) -> Path | None:
+    """Locate a sibling University of Delaware (Fingerhut et al. 2017) Mullins-averaged UD/sigma folder."""
+    base = resolve_vt2005_dir(vt2005_dir)
+    if base is None:
+        return None
+    candidate = base.parent / "UD" / "sigma"
+    if candidate.is_dir() and any(candidate.glob("*.sigma")):
+        return candidate.resolve()
+    return None
+
+
+@lru_cache(maxsize=256)
+def _parse_ud_sigma_file_cached(
+    sigma_path_str: str,
+    mtime_ns: int,
+    inchikey: str,
+    name_hint: str,
+    cas_hint: str,
+    formula_hint: str,
+) -> SigmaProfile:
+    _ = mtime_ns
+    sigma_path = Path(sigma_path_str)
+    text = sigma_path.read_text(encoding="utf-8")
+    meta_name = name_hint or inchikey
+    v_cosmo: float | None = None
+    for line in text.splitlines()[:6]:
+        stripped = line.strip()
+        if stripped.startswith("# meta:"):
+            raw_json = stripped.split("# meta:", 1)[1].strip()
+            meta_obj = json.loads(raw_json)
+            if isinstance(meta_obj, dict):
+                if meta_obj.get("name"):
+                    meta_name = str(meta_obj["name"])
+                vol_raw = meta_obj.get("volume [A^3]")
+                if vol_raw is not None and math.isfinite(float(vol_raw)) and float(vol_raw) > 0.0:
+                    v_cosmo = float(vol_raw)
+            break
+    if v_cosmo is None:
+        v_cosmo = extract_header_vcosmo_a3(text)
+    if v_cosmo is None:
+        raise ValueError(f"UD sigma profile {sigma_path.name} is missing cavity volume metadata.")
+    sigma_arr, area_arr = parse_vt2005_profile_text(text)
+    return SigmaProfile(
+        name=meta_name,
+        cas=cas_hint or inchikey,
+        vt2005_index=0,
+        formula=formula_hint,
+        v_cosmo_a3=v_cosmo,
+        sigma=sigma_arr,
+        area_a2=area_arr,
+        profile_source=f"{sigma_path.name} (UD-2017)",
+    )
+
+
+def ud_profile_for_inchikey(
+    inchikey: str,
+    vt2005_dir: Path | str | None = None,
+    *,
+    name_hint: str = "",
+    cas_hint: str = "",
+    formula_hint: str = "",
+) -> SigmaProfile | None:
+    """Resolve a Mullins-averaged 51-point DMol3 sigma profile by InChIKey from sibling profiles/UD/sigma."""
+    clean_ik = str(inchikey or "").strip().upper()
+    if not re.match(r"^[A-Z]{14}-[A-Z]{10}-[A-Z]$", clean_ik):
+        return None
+    ud_dir = resolve_ud_sigma_dir(vt2005_dir)
+    if ud_dir is None:
+        return None
+    target = ud_dir / f"{clean_ik}.sigma"
+    if not target.is_file():
+        return None
+    try:
+        st = target.stat()
+        return _parse_ud_sigma_file_cached(
+            str(target),
+            st.st_mtime_ns,
+            clean_ik,
+            name_hint,
+            cas_hint,
+            formula_hint,
+        )
+    except (OSError, ValueError, json.JSONDecodeError):
         return None
 
 

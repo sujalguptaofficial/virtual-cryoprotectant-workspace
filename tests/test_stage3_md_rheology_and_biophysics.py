@@ -1,0 +1,511 @@
+# Copyright 2026 Sujal Gupta
+# SPDX-License-Identifier: AGPL-3.0-only (see LICENSE)
+
+"""Verification suite for Stage 3/4 rheology, Gordon-Taylor Tg, live GROMACS PME EM & 253.15 K cocktail NPT, Kleinhans 2P cell volume, and UD-2017 COSMO-SAC."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.conftest import EXTERNAL_LOCAL_PATH_HEX, REPO_ROOT, VT2005_SIBLING_DIR, decode_hex_tokens, make_isolated_app
+from vcw import cosmo_sac
+from vcw.pipeline_al import (
+    compute_recipe_osmotic_metrics,
+    estimate_critical_warming_rate,
+    simulate_cell_osmotic_excursion,
+)
+from vcw.pipeline_chem import (
+    compute_mixture_rheology_and_tg,
+    compute_solute_rheology_and_tg,
+    evaluate_solvation_stage,
+)
+
+
+def test_pure_and_aqueous_rheology_and_gordon_taylor_tg_literature_benchmarks() -> None:
+    # 1. Supercooled pure water baseline (Dehaoui, Issenmann & Caupin, PNAS 2015: 0.89 mPa.s at 25 C, 4.33 mPa.s at -20 C)
+    pure_w = compute_mixture_rheology_and_tg([], 100.0)
+    assert pure_w["est_viscosity_298k_mpas"] == 0.89
+    assert abs(pure_w["est_viscosity_253k_mpas"] - 4.33) <= 0.15
+    assert abs(pure_w["est_tg_c"] - (-137.2)) <= 0.2
+    assert pure_w["viscosity_tier"] == "low"
+
+    # 2. Aqueous DMSO 1:2 H-bond complex viscosity maximum (Cowie & Toporowski 1961: 50 wt% > pure DMSO & pure water)
+    dmso_sol = compute_solute_rheology_and_tg("CS(C)=O")
+    dmso_50 = compute_mixture_rheology_and_tg([("CS(C)=O", 50.0)], 50.0)
+    assert dmso_sol["pure_viscosity_298k_mpas"] == 1.99
+    assert dmso_50["est_viscosity_298k_mpas"] > dmso_sol["pure_viscosity_298k_mpas"]
+    assert dmso_50["est_viscosity_298k_mpas"] == 3.75
+
+    # 3. Chemical viscosity tier ordering: Formamide (low) < DMSO (moderate) < Propylene glycol (high) < Glycerol (very_high)
+    form_sol = compute_solute_rheology_and_tg("NC=O")
+    pg_sol = compute_solute_rheology_and_tg("CC(O)CO")
+    gly_sol = compute_solute_rheology_and_tg("OCC(O)CO")
+    assert form_sol["viscosity_tier"] == "low"
+    assert dmso_sol["viscosity_tier"] == "moderate"
+    assert pg_sol["viscosity_tier"] == "high"
+    assert gly_sol["viscosity_tier"] == "very_high"
+    assert gly_sol["pure_viscosity_298k_mpas"] == 934.0
+
+    # 4. Crystalline disaccharides report pure_viscosity_298k_mpas=None and match Chen et al. (2000) Gordon-Taylor Tg
+    tre_smi = "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O"
+    tre_sol = compute_solute_rheology_and_tg(tre_smi)
+    assert tre_sol["pure_state_298k"] == "crystalline_solid"
+    assert tre_sol["pure_viscosity_298k_mpas"] is None
+    assert abs(tre_sol["tg_40wt_c"] - (-106.0)) <= 4.5
+    tre_80 = compute_mixture_rheology_and_tg([(tre_smi, 80.0)], 20.0)
+    assert abs(tre_80["est_tg_c"] - (-28.0)) <= 4.5
+
+    # 5. Multi-component organ vitrification benchmarks (Baudot & Odagescu, Cryobiology 2004: VS55 Tg = -123 C, DP6 Tg = -129 C)
+    vs55 = compute_mixture_rheology_and_tg([("CS(C)=O", 24.2), ("NC=O", 14.0), ("CC(O)CO", 16.8)], 45.0)
+    dp6 = compute_mixture_rheology_and_tg([("CS(C)=O", 23.4), ("CC(O)CO", 18.0)], 58.6)
+    assert abs(vs55["est_tg_c"] - (-123.0)) <= 4.0
+    assert abs(dp6["est_tg_c"] - (-129.0)) <= 2.5
+    assert vs55["est_viscosity_253k_mpas"] > vs55["est_viscosity_298k_mpas"] * 4.0
+
+    # 6. Unseen chemical structure falls back deterministically via RDKit H-bond/MW estimators
+    novel = compute_solute_rheology_and_tg("OCC(OC)CO")
+    assert novel["aq_viscosity_40wt_298k_mpas"] > 1.2
+    assert -150.0 <= novel["tg_pure_c"] <= 100.0
+
+
+def test_stage3_live_gromacs_pme_em_interaction_energy_and_sanitized_terminal_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gmx_bin = shutil.which("gmx") or ("/opt/homebrew/bin/gmx" if Path("/opt/homebrew/bin/gmx").is_file() else None)
+    if gmx_bin is None:
+        pytest.skip("gmx executable not installed")
+
+    ctx = make_isolated_app(tmp_path, monkeypatch)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+
+    cands = [
+        {"catalog_id": "C1", "chemical_name": "Dimethyl sulfoxide", "canonical_smiles": "CS(C)=O"},
+        {"catalog_id": "C2", "chemical_name": "Formamide", "canonical_smiles": "NC=O"},
+        {"catalog_id": "C3", "chemical_name": "Glycerol", "canonical_smiles": "OCC(O)CO"},
+        {
+            "catalog_id": "C4",
+            "chemical_name": "D-(+)-Trehalose",
+            "canonical_smiles": "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
+        },
+    ]
+    res = client.post("/api/pipeline/stage3", json={"candidates": cands, "run_gmx_solvate": True})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["summary"]["gmx_em_count"] == 4
+    by_id = {r["catalog_id"]: r for r in body["records"]}
+
+    forbidden_paths = decode_hex_tokens(EXTERNAL_LOCAL_PATH_HEX)
+    for cid, rec in by_id.items():
+        assert rec["gmx_solvated"] is True
+        assert rec["gmx_em_converged"] is True
+        assert rec["gmx_em_potential_kj_mol"] is not None and rec["gmx_em_potential_kj_mol"] < -20000.0
+        assert rec["gmx_solute_water_interaction_kj_mol"] is not None and rec["gmx_solute_water_interaction_kj_mol"] < -20.0
+        assert rec["gmx_solute_water_coul_kj_mol"] is not None
+        assert rec["gmx_solute_water_lj_kj_mol"] is not None
+        assert rec["gmx_box_density_g_l"] is not None and 900.0 <= rec["gmx_box_density_g_l"] <= 1150.0
+        log_txt = rec["gmx_terminal_log"]
+        assert isinstance(log_txt, str) and len(log_txt) > 300
+        assert "Steepest Descents" in log_txt
+        assert "Coul-SR" in log_txt and "-SOL" in log_txt
+        # Exact parity between gmx solvate solvent count in uncut log and retained periodic 4-site waters
+        m_sol = re.search(r"Number of solvent molecules:\s*(\d+)", log_txt)
+        assert m_sol is not None and int(m_sol.group(1)) == rec["water_molecules_in_box"]
+        for tok in forbidden_paths:
+            assert tok not in log_txt.lower(), f"Host path leaked in {cid} GROMACS log"
+        assert "/private/var/" not in log_txt
+
+    # Octa-hydroxyl D-(+)-Trehalose binds the TIP4P/Ice shell more strongly than single-acceptor DMSO or Formamide
+    assert by_id["C4"]["gmx_solute_water_interaction_kj_mol"] < by_id["C1"]["gmx_solute_water_interaction_kj_mol"]
+    assert by_id["C4"]["gmx_solute_water_interaction_kj_mol"] < by_id["C2"]["gmx_solute_water_interaction_kj_mol"]
+
+
+def test_stage3_concentrated_cocktail_253k_npt_edge_cases_and_remote_tunnel_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = make_isolated_app(tmp_path, monkeypatch, share_mode=True)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+
+    forbidden_paths = decode_hex_tokens(EXTERNAL_LOCAL_PATH_HEX)
+    gmx_bin = shutil.which("gmx") or ("/opt/homebrew/bin/gmx" if Path("/opt/homebrew/bin/gmx").is_file() else None)
+    if gmx_bin is not None:
+        # 1. Default UI box_nm=2.6 preset must pack bulky D-(+)-Trehalose first so sugar count > 0 and wt% matches
+        r_md = client.post(
+            "/api/pipeline/stage3/cocktail-md",
+            json={
+                "penetrating_cpa_name": "Dimethyl sulfoxide",
+                "penetrating_cpa_smiles": "CS(C)=O",
+                "penetrating_cpa_pct": 24.0,
+                "amide_modulator_name": "Formamide",
+                "amide_modulator_smiles": "NC=O",
+                "amide_modulator_pct": 14.0,
+                "extracellular_sugar_name": "D-(+)-Trehalose",
+                "extracellular_sugar_pct": 6.0,
+                "water_pct": 56.0,
+                "box_nm": 2.6,
+                "temp_k": 233.15,
+                "npt_steps": 100,
+                "run_gmx_md": True,
+            },
+        )
+        assert r_md.status_code == 200
+        md = r_md.json()
+        assert md["status"] == "gmx_md_completed"
+        assert md["gmx_md_executed"] is True
+        assert md["temperature_k"] == 233.15
+        assert md["molecule_counts"]["D-(+)-Trehalose"] >= 2
+        assert abs(md["actual_box_wt_pct"]["D-(+)-Trehalose"] - 6.0) <= 2.5
+        assert abs(md["actual_box_wt_pct"]["TIP4P/Ice H2O"] - 56.0) <= 4.0
+        assert md["total_solute_molecules"] >= 15
+        assert md["water_molecules_in_box"] >= 80
+        assert md["npt_density_kg_m3"] is not None and 880.0 <= md["npt_density_kg_m3"] <= 1300.0
+        assert md["npt_temperature_k"] is not None and 200.0 <= md["npt_temperature_k"] <= 265.0
+        assert md["viewer_3d"]["is_cocktail"] is True
+        for tok in forbidden_paths:
+            assert tok not in md["gmx_terminal_log"].lower()
+
+        # 2. Extreme steric crowding: 75 wt% D-Raffinose in a 2.0 nm box scales water stoichiometrically rather than diluting
+        raff_smi = "OC[C@H]1O[C@H](OC[C@H]2O[C@H](O[C@]3(CO)O[C@H](CO)[C@@H](O)[C@@H]3O)[C@H](O)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@H]1O"
+        r_crowd = client.post(
+            "/api/pipeline/stage3/cocktail-md",
+            json={
+                "penetrating_cpa_name": "None",
+                "penetrating_cpa_pct": 0.0,
+                "amide_modulator_name": "None",
+                "amide_modulator_pct": 0.0,
+                "extracellular_sugar_name": "D-Raffinose",
+                "extracellular_sugar_smiles": raff_smi,
+                "extracellular_sugar_pct": 75.0,
+                "water_pct": 25.0,
+                "box_nm": 2.0,
+                "npt_steps": 60,
+                "run_gmx_md": True,
+            },
+        )
+        assert r_crowd.status_code == 200
+        md_crowd = r_crowd.json()
+        assert md_crowd["status"] == "gmx_md_completed"
+        assert md_crowd["molecule_counts"]["D-Raffinose"] >= 5
+        assert md_crowd["actual_box_wt_pct"]["D-Raffinose"] >= 68.0
+
+    # Boundary & validation errors: mass-balance mismatch, zero solutes, duplicate solute, invalid SMILES
+    assert (
+        client.post(
+            "/api/pipeline/stage3/cocktail-md",
+            json={"penetrating_cpa_name": "DMSO", "penetrating_cpa_pct": 65.0, "amide_modulator_name": "Formamide", "amide_modulator_pct": 50.0, "water_pct": 10.0, "run_gmx_md": False},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/pipeline/stage3/cocktail-md",
+            json={"penetrating_cpa_pct": 0.0, "amide_modulator_pct": 0.0, "extracellular_sugar_pct": 0.0, "water_pct": 100.0, "run_gmx_md": False},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/pipeline/stage3/cocktail-md",
+            json={"penetrating_cpa_name": "Formamide", "penetrating_cpa_smiles": "NC=O", "penetrating_cpa_pct": 20.0, "amide_modulator_name": "Formamide", "amide_modulator_smiles": "NC=O", "amide_modulator_pct": 15.0, "run_gmx_md": False},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/pipeline/stage3/cocktail-md",
+            json={"penetrating_cpa_name": "Bad", "penetrating_cpa_smiles": "(((", "penetrating_cpa_pct": 25.0, "run_gmx_md": False},
+        ).status_code
+        == 422
+    )
+
+    # Remote tunnel (--share): live GROMACS cocktail MD is blocked with 403 MD_LOCAL_ONLY, while pre-MD lattice works cleanly
+    tunnel_client = TestClient(ctx.app, base_url="https://demo.trycloudflare.com")
+    tunnel_hdrs = {
+        "X-Forwarded-For": "203.0.113.55",
+        "X-Forwarded-Proto": "https",
+        "Host": "demo.trycloudflare.com",
+        "Origin": "https://demo.trycloudflare.com",
+    }
+    r_remote_block = tunnel_client.post(
+        "/api/pipeline/stage3/cocktail-md",
+        json={"penetrating_cpa_name": "Dimethyl sulfoxide", "penetrating_cpa_pct": 30.0, "run_gmx_md": True},
+        headers=tunnel_hdrs,
+    )
+    assert r_remote_block.status_code == 403
+    assert r_remote_block.json()["detail"] == "MD_LOCAL_ONLY"
+
+    r_remote_lattice = tunnel_client.post(
+        "/api/pipeline/stage3/cocktail-md",
+        json={"penetrating_cpa_name": "Dimethyl sulfoxide", "penetrating_cpa_pct": 30.0, "amide_modulator_name": "Formamide", "amide_modulator_pct": 15.0, "run_gmx_md": False},
+        headers=tunnel_hdrs,
+    )
+    assert r_remote_lattice.status_code == 200
+    assert r_remote_lattice.json()["status"] == "pre_md_box_prepared"
+    for tok in forbidden_paths:
+        assert tok not in r_remote_lattice.text.lower()
+
+
+def test_kleinhans_2p_cell_osmotic_excursion_and_ud2017_inchikey_solvation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Pure water boundary condition
+    ex_w = simulate_cell_osmotic_excursion({"water_pct": 100.0})
+    assert ex_w["cell_vmin_1step_ratio"] == 1.0
+    assert ex_w["cell_vmin_protocol_ratio"] == 1.0
+    assert ex_w["cell_vmax_washout_ratio"] == 1.0
+    assert ex_w["osmotic_safety_verdict"] == "safe"
+
+    # 2. 10 wt% DMSO slow-freeze cryomedium is safe for direct 1-step loading
+    dmso_10 = {"penetrating_cpa_smiles": "CS(C)=O", "penetrating_cpa_pct": 10.0, "water_pct": 90.0}
+    ex_d10 = simulate_cell_osmotic_excursion(dmso_10)
+    _, _, prot_d10 = compute_recipe_osmotic_metrics(dmso_10)
+    assert prot_d10 == "1-step"
+    assert ex_d10["cell_vmin_1step_ratio"] >= 0.58
+    assert ex_d10["cell_vmax_washout_ratio"] <= 1.35
+    assert ex_d10["osmotic_safety_verdict"] == "safe"
+
+    # 3. Slow-permeating 35 wt% Glycerol (Ps = 0.32e-3 cm/min) shrinks harder in 2-step (< 0.55) and escalates to 3-step ramp
+    gly_35 = {"penetrating_cpa_smiles": "OCC(O)CO", "penetrating_cpa_pct": 35.0, "water_pct": 65.0}
+    eg_25 = {"penetrating_cpa_smiles": "OCCO", "penetrating_cpa_pct": 25.0, "water_pct": 75.0}
+    ex_gly = simulate_cell_osmotic_excursion(gly_35)
+    _, pen_m_gly, prot_gly = compute_recipe_osmotic_metrics(gly_35)
+    _, _, prot_eg = compute_recipe_osmotic_metrics(eg_25)
+    assert pen_m_gly < 7.5  # Old naive molality cutoff would have stopped at 2-step
+    assert ex_gly["cell_vmin_2step_ratio"] < 0.55
+    assert prot_gly == "3-step ramp"
+    assert prot_eg == "2-step"
+
+    # Concentrated multi-solute recipe keeps recommended_protocol, loading_protocol, and cell_vmin_protocol_ratio synced
+    tre_glass_row = {
+        "penetrating_cpa_smiles": "CS(C)=O",
+        "penetrating_cpa_pct": 24.0,
+        "amide_modulator_smiles": "NC=O",
+        "amide_modulator_pct": 14.0,
+        "extracellular_sugar_smiles": "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
+        "extracellular_sugar_pct": 6.0,
+        "water_pct": 56.0,
+    }
+    ex_tg = simulate_cell_osmotic_excursion(tre_glass_row)
+    _, _, prot_tg = compute_recipe_osmotic_metrics(tre_glass_row)
+    assert prot_tg == "3-step ramp"
+    assert ex_tg["recommended_protocol"] == prot_tg
+    assert ex_tg["cell_vmin_protocol_ratio"] == ex_tg["cell_vmin_3step_ratio"]
+
+    # 4. Multi-solute Trehalose-stabilized cocktail reduces CWR relative to unstabilized 39 wt% mix and additive log-linear baseline
+    import math
+
+    tre_smi = "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O"
+    cwr_quat, _, _ = estimate_critical_warming_rate(
+        {
+            "penetrating_cpa_smiles": "CS(C)=O",
+            "penetrating_cpa_pct": 26.0,
+            "amide_modulator_smiles": "NC=O",
+            "amide_modulator_pct": 13.0,
+            "extracellular_sugar_smiles": tre_smi,
+            "extracellular_sugar_pct": 8.0,
+            "water_pct": 53.0,
+        }
+    )
+    cwr_base_39, _, _ = estimate_critical_warming_rate(
+        {
+            "penetrating_cpa_smiles": "CS(C)=O",
+            "penetrating_cpa_pct": 26.0,
+            "amide_modulator_smiles": "NC=O",
+            "amide_modulator_pct": 13.0,
+            "water_pct": 61.0,
+        }
+    )
+    # Purely additive log-linear Hopkins prediction without multi-solute entropic + Gordon-Taylor Tg synergy:
+    mean_ln_q0 = (26.0 * 51.3459 + 13.0 * 36.4 + 8.0 * 54.8618) / 47.0
+    mean_alpha = (26.0 * 104.51 + 13.0 * 50.0 + 8.0 * 77.26) / 47.0
+    additive_cwr = 60.0 * math.exp(mean_ln_q0 - mean_alpha * 0.47)
+    assert cwr_quat < cwr_base_39
+    assert cwr_quat < additive_cwr * 0.75
+
+    # 5. UD-2017 InChIKey COSMO-SAC profile resolves Urea (PC_018) when UD/sigma is installed alongside VT-2005
+    ud_dir = cosmo_sac.resolve_ud_sigma_dir(VT2005_SIBLING_DIR) if VT2005_SIBLING_DIR.is_dir() else None
+    if ud_dir is not None:
+        monkeypatch.setenv("VCW_VT2005_DIR", str(VT2005_SIBLING_DIR))
+        s2_ud = evaluate_solvation_stage(
+            [
+                {"catalog_id": "PC_018", "chemical_name": "Urea", "canonical_smiles": "NC(N)=O"},
+                {
+                    "catalog_id": "PC_023",
+                    "chemical_name": "Sucrose",
+                    "canonical_smiles": "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
+                },
+            ]
+        )
+        rec_by_id = {r["catalog_id"]: r for r in s2_ud["records"]}
+        assert rec_by_id["PC_018"]["cosmo_sac_ln_gamma_253k"] is not None
+        assert "XSQUKJJJFZCRTK-UHFFFAOYSA-N.sigma" in (rec_by_id["PC_018"]["profile_source"] or "")
+        # Non-volatile Sucrose has neither VT-2005 nor UD-2017 gas-phase profile, so it stays honestly pending_external_qc
+        assert rec_by_id["PC_023"]["status"] == "pending_external_qc"
+        assert rec_by_id["PC_023"]["cosmo_sac_ln_gamma_253k"] is None
+        assert "CPCM" in rec_by_id["PC_023"]["orca_inp_content"]
+
+
+def test_frontend_stage3_cocktail_and_viscosity_vm_flow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        pytest.skip("node not installed")
+
+    ctx = make_isolated_app(tmp_path, monkeypatch)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+
+    r_static = client.get("/static/app.js")
+    assert r_static.status_code == 200
+    assert "no-cache" in r_static.headers.get("Cache-Control", "")
+
+    demo = client.get("/api/demo-data").json()
+    sys_status = client.get("/api/system/status").json()
+    s1 = client.post("/api/pipeline/stage1", json={"csv_text": demo["demo_vendor_catalog_csv"]}).json()
+    s2 = client.post("/api/pipeline/stage2", json={"candidates": s1["candidates"]}).json()
+    s3 = client.post("/api/pipeline/stage3", json={"candidates": s1["candidates"][:3], "run_gmx_solvate": False}).json()
+    # Inject representative PME Coul-SR and LJ-SR terms on record 0 to verify frontend tooltip field binding
+    s3["records"][0]["gmx_solute_water_interaction_kj_mol"] = -47.4
+    s3["records"][0]["gmx_solute_water_coul_kj_mol"] = -31.2
+    s3["records"][0]["gmx_solute_water_lj_kj_mol"] = -16.2
+    s3["records"][0]["gmx_em_potential_kj_mol"] = -48905.7
+    ck = client.post(
+        "/api/pipeline/stage3/cocktail-md",
+        json={
+            "penetrating_cpa_name": "Dimethyl sulfoxide",
+            "penetrating_cpa_pct": 24.0,
+            "amide_modulator_name": "Formamide",
+            "amide_modulator_pct": 14.0,
+            "extracellular_sugar_name": "D-(+)-Trehalose",
+            "extracellular_sugar_pct": 6.0,
+            "run_gmx_md": False,
+        },
+    ).json()
+    s4 = client.post("/api/pipeline/stage4", json={"candidates": s1["candidates"], "solvation_records": s2["records"]}).json()
+
+    payload_file = tmp_path / "s3_vm_payloads.json"
+    payload_file.write_text(
+        json.dumps({"sys_status": sys_status, "demo": demo, "s1": s1, "s2": s2, "s3": s3, "ck": ck, "s4": s4}),
+        encoding="utf-8",
+    )
+
+    vm_script = """
+    const fs = require("fs");
+    const vm = require("vm");
+    const payloads = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+    const html = fs.readFileSync("vcw/static/index.html", "utf8");
+    const js = fs.readFileSync("vcw/static/app.js", "utf8");
+    const elements = {};
+    const listeners = {};
+    function makeEl(id) {
+      return {
+        id, value: "", textContent: "", innerHTML: "", className: "", title: "",
+        hidden: id.endsWith("-modal") || id === "code-drawer",
+        disabled: false, checked: false, files: [], style: {}, attrs: {}, children: [],
+        get firstChild() { return this.children[0] || null; },
+        classList: { _s: new Set(), add(c){this._s.add(c);}, remove(c){this._s.delete(c);}, toggle(c,f){if(f===undefined){this._s.has(c)?this._s.delete(c):this._s.add(c);}else if(f)this._s.add(c);else this._s.delete(c);}, contains(c){return this._s.has(c);} },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        getAttribute(k) { return this.attrs[k] || ""; },
+        removeAttribute(k) { delete this.attrs[k]; },
+        appendChild(ch) { this.children.push(ch); return ch; },
+        removeChild(ch) { const i = this.children.indexOf(ch); if (i >= 0) this.children.splice(i, 1); return ch; },
+        remove() {},
+        click() { const fn = listeners[this.id + ":click"]; if (fn) return fn({ preventDefault(){}, stopPropagation(){}, target: this }); },
+        addEventListener(ev, fn) { listeners[this.id + ":" + ev] = fn; },
+        getBoundingClientRect() { return { left: 0, top: 0, width: 880, height: 380 }; },
+        setPointerCapture() {},
+        getContext() {
+          const noop = () => {};
+          return {
+            setTransform: noop, clearRect: noop, fillRect: noop, beginPath: noop, moveTo: noop,
+            lineTo: noop, stroke: noop, fill: noop, arc: noop, save: noop, restore: noop,
+            translate: noop, rotate: noop, setLineDash: noop, fillText: noop, closePath: noop,
+            createRadialGradient: () => ({ addColorStop: noop })
+          };
+        }
+      };
+    }
+    for (const m of html.matchAll(/\\bid="([^"]+)"/g)) elements[m[1]] = makeEl(m[1]);
+    elements["s1-max-pen-mw"].value = "180.0";
+    elements["s1-max-logp"].value = "0.5";
+    elements["s1-min-hbonds"].value = "1";
+    elements["s1-max-extra-mw"].value = "600.0";
+    elements["s3-ck-cpa-pct"].value = "24.0";
+    elements["s3-ck-amide-pct"].value = "14.0";
+    elements["s3-ck-sugar-pct"].value = "6.0";
+    const viscMetricBtn = makeEl("metric-visc");
+    viscMetricBtn.setAttribute("data-plate-metric", "viscosity");
+
+    const sandbox = {
+      console, Math, Number, String, Boolean, Array, Object, Promise, Error, Set, Map, JSON, parseFloat, parseInt, isFinite,
+      setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {}, requestAnimationFrame: () => 1,
+      DOMParser: function() { return { parseFromString: () => ({ querySelector: () => null, querySelectorAll: () => [] }) }; },
+      XMLSerializer: function() { return { serializeToString: () => "<svg/>" }; },
+      FormData: function(){}, Blob: function(){}, URL: { createObjectURL: () => "blob:1", revokeObjectURL: () => {} },
+      navigator: { clipboard: { writeText: async () => {} } },
+      fetch: async (url) => {
+        let data = {};
+        if (url.includes("/api/system/status")) data = payloads.sys_status;
+        else if (url.includes("/api/demo-data")) data = payloads.demo;
+        else if (url.includes("/api/pipeline/stage1")) data = payloads.s1;
+        else if (url.includes("/api/pipeline/stage2")) data = payloads.s2;
+        else if (url.includes("/api/pipeline/stage3/cocktail-md")) data = payloads.ck;
+        else if (url.includes("/api/pipeline/stage3")) data = payloads.s3;
+        else if (url.includes("/api/pipeline/stage4")) data = payloads.s4;
+        return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data };
+      },
+      document: {
+        readyState: "complete", hidden: false, documentElement: makeEl("html"), body: makeEl("body"),
+        getElementById(id) { if (!elements[id]) elements[id] = makeEl(id); return elements[id]; },
+        createElement: (t) => makeEl(t), createElementNS: (_ns, t) => makeEl(t),
+        querySelector: () => null,
+        querySelectorAll: (sel) => sel === "[data-plate-metric]" ? [viscMetricBtn] : [],
+        addEventListener: () => {}
+      },
+      window: { devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900, scrollTo: () => {}, matchMedia: () => ({ matches: true }), addEventListener: () => {} }
+    };
+    vm.runInNewContext(js, sandbox);
+    (async () => {
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      await elements["btn-run-stage1"].click();
+      await elements["btn-run-stage3"].click();
+      if (!elements["stage3-table-body"].innerHTML.includes("mPa.s")) process.exit(11);
+      if (!elements["stage3-table-body"].innerHTML.includes("Coul-SR = -31.2 kJ/mol, LJ-SR = -16.2 kJ/mol")) process.exit(20);
+      if (!elements["s3-m-visc"].textContent.includes("mPa.s")) process.exit(12);
+
+      // Inspector tab switching shows .itp force field content
+      listeners["s3-inspector-tabs:click"]({ target: { closest: () => ({ getAttribute: () => "itp" }) } });
+      if (!elements["s3-gmx-log-pre"].textContent.includes("[ atoms ]")) process.exit(13);
+
+      // Concentrated cocktail simulation populates recipe viscosity, Tg, molecule counts, and 3D cocktail view
+      await elements["btn-run-cocktail-md"].click();
+      if (!elements["s3-ck-visc"].textContent.includes("mPa.s")) process.exit(14);
+      if (!elements["s3-ck-tg"].textContent.includes("C")) process.exit(15);
+      if (!elements["s3-viewer-title"].textContent.includes("253.15 K concentrated cocktail")) process.exit(16);
+
+      // Stage 4 renders cell volume 2P bounds, viscosity & Tg, and supports Viscosity plate color mode
+      await elements["btn-run-stage4"].click();
+      if (!elements["pred-cellvol"].innerHTML.includes("V0")) process.exit(17);
+      if (!elements["pred-viscosity"].innerHTML.includes("mPa.s")) process.exit(18);
+      viscMetricBtn.click();
+      if (!elements["plate-scale-caption"].textContent.includes("dynamic viscosity")) process.exit(19);
+    })().catch((e) => { console.error(e); process.exit(1); });
+    """
+    runner_file = tmp_path / "s3_vm_runner.js"
+    runner_file.write_text(vm_script, encoding="utf-8")
+    proc = subprocess.run(
+        [node_bin, str(runner_file), str(payload_file)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Stage 3/4 viscosity & cocktail VM test failed ({proc.returncode}):\n{proc.stderr}"

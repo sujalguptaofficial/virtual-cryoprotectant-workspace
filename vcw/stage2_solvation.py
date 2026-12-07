@@ -767,6 +767,16 @@ def evaluate_solvation_stage(
                 vt_base_formula = vt_prof.formula.split("-", 1)[0].upper()
                 if mol_formula.upper() != vt_base_formula:
                     vt_prof = None
+            if vt_prof is None and vt2005_dir is not None:
+                mol_ik = Chem.MolToInchiKey(mol)
+                if mol_ik:
+                    vt_prof = cosmo_sac.ud_profile_for_inchikey(
+                        mol_ik,
+                        vt2005_dir,
+                        name_hint=chem_name,
+                        cas_hint=cas_hint or "",
+                        formula_hint=rdMolDescriptors.CalcMolFormula(mol),
+                    )
             if vt_prof is not None:
                 resolved_vt_by_smiles[canonical_smiles] = vt_prof
             sac_block: dict[str, Any] = {
@@ -798,7 +808,10 @@ def evaluate_solvation_stage(
             elif water_vt is None:
                 sac_block["reason"] = "No VT-2005 water sigma profile is available as the solvent."
             else:
-                sac_block["reason"] = "No VT-2005 sigma profile is available for this structure."
+                sac_block["reason"] = (
+                    "Absent from NIST VT-2005 (1,432 compounds) and UD-2017 (2,261 compounds) DMol3 databases "
+                    "(common for non-volatile disaccharides and specialty cryoprotectant ether-diols; export the ORCA 6 .inp deck to compute its quantum surface)."
+                )
 
             if run_orca and orca_bin and canonical_smiles not in orca_profiles:
                 try:

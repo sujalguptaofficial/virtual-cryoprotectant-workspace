@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="author" content="Sujal Gupta">
-  <meta name="description" content="Virtual Cryoprotectant Workspace by Sujal Gupta. RDKit catalog curation, COSMO-SAC and openCOSMO-RS solvation thermodynamics, pre-MD 3D GROMACS box generation, and 96-well formulation recipe design.">
+  <meta name="description" content="Virtual Cryoprotectant Workspace by Sujal Gupta. RDKit catalog curation, COSMO-SAC and openCOSMO-RS solvation thermodynamics, sub-zero rheology, live 4-site TIP4P/Ice GROMACS simulation, and Kleinhans 2P 96-well formulation design.">
   <title>Virtual Cryoprotectant Workspace | Sujal Gupta</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%23141619'/%3E%3Cpolygon points='18,4 30,11 30,25 18,32 6,25 6,11' fill='none' stroke='%23dfb456' stroke-width='2.2'/%3E%3Ccircle cx='18' cy='18' r='4.3' fill='%2310b981'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,SOFT,WONK,wght@9..144,50,0,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=1.9.0">
+  <link rel="stylesheet" href="/static/styles.css?v=1.9.1">
 </head>
 <body data-locked="true">
   <canvas id="cryo-ambient-canvas" aria-hidden="true"></canvas>
@@ -65,7 +65,7 @@
         </button>
         <button type="button" class="stage-tab" role="tab" aria-selected="false" aria-controls="panel-stage3" id="tab-stage3" data-tab="stage3">
           <span class="stage-step" id="step-label-stage3">Stage 03</span>
-          <span class="stage-name">Pre-MD 3D and GROMACS box</span>
+          <span class="stage-name">3D conformer, viscosity &amp; GROMACS</span>
         </button>
         <button type="button" class="stage-tab" role="tab" aria-selected="false" aria-controls="panel-stage4" id="tab-stage4" data-tab="stage4">
           <span class="stage-step" id="step-label-stage4">Stage 04</span>
@@ -383,9 +383,9 @@
         <section id="panel-stage3" class="stage-panel" role="tabpanel" aria-labelledby="tab-stage3" hidden>
           <div class="panel-header">
             <div>
-              <div class="eyebrow-pill"><span>03: Pre-MD conformer, ligand .itp, and TIP4P/Ice box</span></div>
-              <h2 class="panel-title">Stage 3: pre-MD 3D conformer, ligand .itp topology, and TIP4P/Ice box</h2>
-              <p class="panel-subtitle">Embed 3D conformers with <code>ETKDGv3</code>, relax bond strain under <code>MMFF94</code> (or <code>UFF</code>), and export automated ligand force-field <code>.itp</code> + system <code>.top</code> topologies paired with 4-site <code>TIP4P/Ice</code> cryogenic water (<code>Abascal et al. 2005, Tm = 272.2 K</code>), <code>3.0 nm</code> <code>.gro</code> coordinates, and <code>253.15 K</code> <code>.mdp</code> inputs ready for <code>gmx grompp</code> + <code>gmx mdrun</code>.</p>
+              <div class="eyebrow-pill"><span>03: 3D conformer, rheology &amp; Tg, and live GROMACS TIP4P/Ice</span></div>
+              <h2 class="panel-title">Stage 3: 3D conformer, viscosity &amp; Tg, and live GROMACS TIP4P/Ice solvation</h2>
+              <p class="panel-subtitle">Embed 3D conformers with <code>ETKDGv3</code>, build <code>MMFF94</code>/<code>UFF</code> ligand <code>.itp</code> + <code>.top</code> topologies in 4-site <code>TIP4P/Ice</code> cryogenic water (<code>Abascal et al. 2005, Tm = 272.2 K</code>), run live GROMACS Steepest-Descent PME energy minimization + solute-water (<code>Coul-SR + LJ-SR</code>) interaction analysis, compare pure and aqueous viscosity + Gordon-Taylor <code>Tg</code> across every candidate, and simulate concentrated <code>100.0 wt%</code> multi-solute recipes at <code>253.15 K</code> (<code>-20 C</code>).</p>
             </div>
             <div class="panel-header-actions">
               <button type="button" class="btn btn-outline btn-code-preview" data-code-module="stage3">
@@ -402,7 +402,7 @@
           <div class="card stage-controls-card">
             <div class="toolbar-row">
               <div class="toolbar-group">
-                <button type="button" id="btn-run-stage3" class="btn btn-primary btn-pill">Prepare 3D conformers and .gro box</button>
+                <button type="button" id="btn-run-stage3" class="btn btn-primary btn-pill">Run Stage 3 GROMACS &amp; viscosity</button>
                 <button type="button" id="btn-next-stage4" class="btn btn-stage-next btn-pill" disabled>
                   <span id="label-next-stage4">Move to Stage 4</span>
                   <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -425,8 +425,8 @@
             <div class="card viewer3d-card">
               <div class="viewer3d-header">
                 <div>
-                  <h3 class="card-section-title" id="s3-viewer-title">Pre-MD 3D conformer and initial solvent shell</h3>
-                  <p class="chart-caption">Static pre-MD structure check (drag to rotate, scroll to zoom). Dashed teal lines mark polar donor/acceptor contacts under <code>2.9 A</code> in the initial placement.</p>
+                  <h3 class="card-section-title" id="s3-viewer-title">3D conformer and TIP4P/Ice hydration shell</h3>
+                  <p class="chart-caption" id="s3-viewer-caption">Drag to rotate, scroll to zoom. Dashed teal lines mark polar solute-water hydrogen-bond contacts under <code>2.9 A</code> after GROMACS Steepest-Descent relaxation.</p>
                   <div class="chart-prov-row" id="s3-viewer-provenance"></div>
                 </div>
                 <span class="pill-count mono accent-teal" id="s3-hbond-count">0 H-bonds &lt; 2.9 A</span>
@@ -439,7 +439,7 @@
               <div class="viewer3d-controls">
                 <div class="slider-control">
                   <label for="s3-shell-radius">Solvent shell radius: <strong class="mono" id="s3-shell-radius-val">4.2 A</strong></label>
-                  <input type="range" id="s3-shell-radius" min="0" max="7.5" step="0.1" value="4.2">
+                  <input type="range" id="s3-shell-radius" min="0" max="12.0" step="0.1" value="4.2">
                 </div>
                 <label class="checkbox-inline" for="s3-autospin">
                   <input type="checkbox" id="s3-autospin" checked>
@@ -456,8 +456,8 @@
             <div class="card energy-export-card">
               <div class="card-header-split">
                 <div>
-                  <h3 class="card-section-title">Selected box metrics and GROMACS exports</h3>
-                  <p class="helper-note" id="s3-selected-meta">Select a prepared solute to export coordinate and NPT equilibration files.</p>
+                  <h3 class="card-section-title">Selected chemical rheology, GROMACS energies, and exports</h3>
+                  <p class="helper-note" id="s3-selected-meta">Select any compound row below to inspect its viscosity, Gordon-Taylor Tg, GROMACS CPA-water interaction energy, and full terminal log.</p>
                 </div>
                 <div class="inline-actions">
                   <button type="button" id="btn-download-gro" class="btn btn-outline btn-sm" disabled>Download .gro</button>
@@ -468,6 +468,22 @@
               </div>
 
               <div class="mini-metrics-grid" id="s3-mini-metrics">
+                <div class="mini-metric">
+                  <span class="mini-label">40 wt% viscosity (25 / -20 C)</span>
+                  <span class="mini-val mono" id="s3-m-visc">-</span>
+                </div>
+                <div class="mini-metric">
+                  <span class="mini-label">Pure visc (25 C) &amp; Tg</span>
+                  <span class="mini-val mono" id="s3-m-tg">-</span>
+                </div>
+                <div class="mini-metric">
+                  <span class="mini-label">CPA-H2O E_int (PME)</span>
+                  <span class="mini-val mono" id="s3-m-eint">-</span>
+                </div>
+                <div class="mini-metric">
+                  <span class="mini-label">Box H2O &amp; density</span>
+                  <span class="mini-val mono" id="s3-m-density">-</span>
+                </div>
                 <div class="mini-metric">
                   <span class="mini-label">Force field</span>
                   <span class="mini-val mono" id="s3-m-ff">-</span>
@@ -481,35 +497,134 @@
                   <span class="mini-val mono" id="s3-m-box">3.0 x 3.0 x 3.0 nm</span>
                 </div>
                 <div class="mini-metric">
-                  <span class="mini-label">Solvent source</span>
+                  <span class="mini-label">Solvent engine</span>
                   <span class="mini-val mono" id="s3-m-src">-</span>
                 </div>
               </div>
 
-              <h4 class="subtable-heading">Conformer energy relaxation (<code>Initial -&gt; Minimized kcal/mol</code>)</h4>
+              <h4 class="subtable-heading">Chemical viscosity, Gordon-Taylor <code>Tg</code>, and live GROMACS hydration comparison (click any row to inspect)</h4>
               <div class="table-scroll">
                 <table class="data-table data-table-compact">
                   <thead>
                     <tr>
                       <th>Compound</th>
-                      <th>Field</th>
-                      <th>Initial</th>
-                      <th>Min.</th>
-                      <th>Delta E</th>
-                      <th>Rg (A)</th>
+                      <th>Viscosity tier</th>
+                      <th>Pure (25 C)</th>
+                      <th>40 wt% (25 / -20 C)</th>
+                      <th>Tg (pure / 40%)</th>
+                      <th>CPA-H2O E_int</th>
+                      <th>MMFF Delta E</th>
                       <th>Box H2O</th>
-                      <th>Solvent</th>
+                      <th>Engine</th>
                     </tr>
                   </thead>
                   <tbody id="stage3-table-body">
                     <tr>
-                      <td colspan="8" class="empty-cell">Run Stage 3 to compute pre-MD 3D conformers and energies.</td>
+                      <td colspan="9" class="empty-cell">Click <strong>Run Stage 3 GROMACS &amp; viscosity</strong> to compare chemical viscosities, Gordon-Taylor Tg, and live GROMACS hydration energies.</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
             </div>
           </div>
+
+          <div class="card" id="stage3-cocktail-card">
+            <div class="card-header-split">
+              <div>
+                <h3 class="card-section-title">Concentrated <code>100.0 wt%</code> multi-solute recipe simulator (viscosity, <code>Tg</code>, and <code>253.15 K</code> GROMACS NPT)</h3>
+                <p class="helper-note" id="s3-cocktail-caption">Single-molecule solvation shows dilute hydration, whereas real vitrification happens in <code>40 to 58 wt%</code> multi-solute mixtures. Pick a preset or enter any <code>100.0 wt%</code> recipe below to compute recipe viscosity (<code>25 C</code> and <code>-20 C</code>), multi-component Gordon-Taylor <code>Tg</code>, and pack a stoichiometric multi-molecule <code>TIP4P/Ice</code> box for live <code>253.15 K</code> GROMACS Steepest-Descent + NPT equilibration.</p>
+              </div>
+              <div class="inline-actions">
+                <button type="button" id="btn-run-cocktail-md" class="btn btn-primary btn-sm">Simulate recipe in GROMACS (253 K)</button>
+                <button type="button" id="btn-view-cocktail-3d" class="btn btn-outline btn-sm" disabled>View cocktail in 3D</button>
+                <button type="button" id="btn-dl-cocktail-gro" class="btn btn-ghost btn-xs" disabled>Cocktail .gro</button>
+                <button type="button" id="btn-dl-cocktail-top" class="btn btn-ghost btn-xs" disabled>Cocktail .top</button>
+              </div>
+            </div>
+
+            <div class="cocktail-builder-grid">
+              <div class="form-field">
+                <label for="s3-cocktail-preset">Recipe preset</label>
+                <select id="s3-cocktail-preset" class="select-input">
+                  <option value="trehalose_glass">Trehalose-stabilized glass (24% DMSO + 14% Formamide + 6% Trehalose)</option>
+                  <option value="amide_low_visc">Low-viscosity amide mix (30% Ethylene glycol + 18% Formamide)</option>
+                  <option value="high_visc_syrup">High-viscosity polyol syrup (42% Glycerol + 10% Sucrose)</option>
+                  <option value="stage4_active">Active Stage 4 well / custom pour</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="s3-ck-cpa-select">Penetrating CPA &amp; wt%</label>
+                <div class="inline-input-row cocktail-slot-row">
+                  <select id="s3-ck-cpa-select" class="select-input"></select>
+                  <input type="number" id="s3-ck-cpa-pct" min="0" max="85" step="0.5" value="24.0" class="mono cocktail-pct-input" aria-label="Cocktail penetrating CPA wt%">
+                </div>
+              </div>
+              <div class="form-field">
+                <label for="s3-ck-amide-select">Amide modulator &amp; wt%</label>
+                <div class="inline-input-row cocktail-slot-row">
+                  <select id="s3-ck-amide-select" class="select-input"></select>
+                  <input type="number" id="s3-ck-amide-pct" min="0" max="65" step="0.5" value="14.0" class="mono cocktail-pct-input" aria-label="Cocktail amide modulator wt%">
+                </div>
+              </div>
+              <div class="form-field">
+                <label for="s3-ck-sugar-select">Extracellular sugar &amp; wt% (<span class="mono" id="s3-ck-water-lbl">Water 56.0%</span>)</label>
+                <div class="inline-input-row cocktail-slot-row">
+                  <select id="s3-ck-sugar-select" class="select-input"></select>
+                  <input type="number" id="s3-ck-sugar-pct" min="0" max="75" step="0.5" value="6.0" class="mono cocktail-pct-input" aria-label="Cocktail extracellular sugar wt%">
+                </div>
+              </div>
+            </div>
+
+            <div class="mini-metrics-grid cocktail-metrics-grid" id="s3-cocktail-metrics">
+              <div class="mini-metric">
+                <span class="mini-label">Recipe viscosity tier</span>
+                <span class="mini-val" id="s3-ck-tier">-</span>
+              </div>
+              <div class="mini-metric">
+                <span class="mini-label">Recipe viscosity (25 / -20 C)</span>
+                <span class="mini-val mono" id="s3-ck-visc">-</span>
+              </div>
+              <div class="mini-metric">
+                <span class="mini-label">Mixture Gordon-Taylor Tg</span>
+                <span class="mini-val mono" id="s3-ck-tg">-</span>
+              </div>
+              <div class="mini-metric">
+                <span class="mini-label">253.15 K NPT density</span>
+                <span class="mini-val mono" id="s3-ck-density">-</span>
+              </div>
+              <div class="mini-metric">
+                <span class="mini-label">Packed box molecules</span>
+                <span class="mini-val mono" id="s3-ck-counts">-</span>
+              </div>
+              <div class="mini-metric">
+                <span class="mini-label">GROMACS 253 K E_pot &amp; T</span>
+                <span class="mini-val mono" id="s3-ck-epot">-</span>
+              </div>
+            </div>
+          </div>
+
+          <details id="stage3-gmx-log-details" class="card audit-details" open>
+            <summary class="audit-summary">
+              <span id="s3-log-title">Uncut GROMACS console output &amp; topology file inspector</span>
+              <div class="audit-summary-right">
+                <span class="pill-count mono" id="s3-log-badge">Waiting for Stage 3 run</span>
+              </div>
+            </summary>
+            <div class="s3-inspector-bar">
+              <div class="segmented-group seg-sm" id="s3-inspector-tabs" role="tablist" aria-label="Stage 3 GROMACS output tabs">
+                <button type="button" class="seg-btn is-active" data-s3-tab="log">GROMACS terminal log</button>
+                <button type="button" class="seg-btn" data-s3-tab="gro">.gro coordinates</button>
+                <button type="button" class="seg-btn" data-s3-tab="itp">.itp ligand force field</button>
+                <button type="button" class="seg-btn" data-s3-tab="top">.top system topology</button>
+                <button type="button" class="seg-btn" data-s3-tab="mdp">.mdp 253.15 K deck</button>
+              </div>
+              <div class="inline-actions">
+                <span class="muted-meta" id="s3-copy-feedback"></span>
+                <button type="button" id="btn-copy-s3-log" class="btn btn-outline btn-xs">Copy active view</button>
+              </div>
+            </div>
+            <pre id="s3-gmx-log-pre" class="code-pre s3-terminal-pre">Run Stage 3 above to inspect the complete uncut GROMACS solvation (gmx solvate), compilation (gmx grompp), Steepest-Descent PME energy minimization (gmx mdrun), and solute-water energy decomposition (gmx energy) console output.</pre>
+          </details>
         </section>
 
         <!-- STAGE 4 -->
@@ -591,6 +706,7 @@
                   <button type="button" class="seg-btn is-active" data-plate-metric="cooling_state">Cooling preview</button>
                   <button type="button" class="seg-btn" data-plate-metric="glass_prob">Glass prob</button>
                   <button type="button" class="seg-btn" data-plate-metric="cwr_risk">Warming CWR</button>
+                  <button type="button" class="seg-btn" data-plate-metric="viscosity">Viscosity</button>
                   <button type="button" class="seg-btn" data-plate-metric="uncertainty">Uncertainty</button>
                   <button type="button" class="seg-btn" data-plate-metric="viability">Viability</button>
                 </div>
@@ -744,6 +860,14 @@
                       <strong class="mono" id="pred-osmolality">-</strong>
                     </div>
                     <div class="pred-line">
+                      <span>Cell volume (2P Vmin / Vmax)</span>
+                      <strong class="mono" id="pred-cellvol">-</strong>
+                    </div>
+                    <div class="pred-line">
+                      <span>Viscosity (25 / -20 C) &amp; Tg</span>
+                      <strong class="mono" id="pred-viscosity">-</strong>
+                    </div>
+                    <div class="pred-line">
                       <span>Est. CWR (warming)</span>
                       <strong class="mono" id="pred-cwr">-</strong>
                     </div>
@@ -764,6 +888,7 @@
                   <span class="field-label">Interactive custom pour mixer (<code>Water %</code> auto-balances to <code>100.0%</code>)</span>
                   <div class="inline-actions">
                     <button type="button" id="btn-score-custom-pour" class="btn btn-primary btn-xs">Score custom mix</button>
+                    <button type="button" id="btn-send-to-stage3-md" class="btn btn-outline btn-xs">Simulate in Stage 3 GROMACS</button>
                     <button type="button" id="btn-reset-well-pour" class="btn btn-ghost btn-xs">Restore well recipe</button>
                   </div>
                 </div>
@@ -829,7 +954,8 @@
                     <th>Extracellular sugar (wt%)</th>
                     <th>Water (wt%)</th>
                     <th>ln(gamma, 253 K)</th>
-                    <th>Osmolality</th>
+                    <th>Viscosity / Tg</th>
+                    <th>Osmolality &amp; 2P</th>
                     <th>Est. CWR (C/min)</th>
                     <th>Predicted state</th>
                     <th>P(glass)</th>
@@ -837,7 +963,7 @@
                 </thead>
                 <tbody id="stage4-recipes-tbody">
                   <tr>
-                    <td colspan="11" class="empty-cell">Click <strong>Generate 96-well recipes</strong> above to build the formulation schedule.</td>
+                    <td colspan="12" class="empty-cell">Click <strong>Generate 96-well recipes</strong> above to build the formulation schedule.</td>
                   </tr>
                 </tbody>
               </table>
@@ -1015,6 +1141,6 @@
     </aside>
   </div>
 
-  <script src="/static/app.js?v=1.9.0" defer></script>
+  <script src="/static/app.js?v=1.9.1" defer></script>
 </body>
 </html>

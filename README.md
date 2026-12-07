@@ -1,29 +1,31 @@
 # Virtual Cryoprotectant Workspace
 
-Author: [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`)  
-License: GNU Affero General Public License v3.0 (`AGPL-3.0-only`, see `LICENSE`)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-0f766e.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-1f2937.svg)](pyproject.toml)
+[![Runtime: Local-First 127.0.0.1](https://img.shields.io/badge/Runtime-Local--First%20127.0.0.1-b45309.svg)](run_workspace.py)
+[![Engines: RDKit | COSMO-SAC | GROMACS | LightGBM](https://img.shields.io/badge/Engines-RDKit%20%7C%20COSMO--SAC%20%7C%20GROMACS%20%7C%20LightGBM-374151.svg)](NOTICE)
 
-Virtual Cryoprotectant Workspace (`VCW`) is a local-first computational cryobiology workbench for aqueous cryoprotectant discovery, continuum solvation thermodynamics, pre-MD 3D box preparation, and 96-well formulation synthesis. All chemical structures and assay CSVs execute locally on `127.0.0.1` with zero cloud uploads and zero login prompts. Executing each stage unlocks a progression button (`Move to Stage 2`, `Move to Stage 3`, and `Move to Stage 4`) that carries curated structures and solvation records forward into the next stage.
+Author: [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`)  
+License: GNU Affero General Public License v3.0 (`AGPL-3.0-only`, see `LICENSE` and `NOTICE`)
+
+Virtual Cryoprotectant Workspace (`VCW`) is a local-first computational cryobiology workbench for aqueous cryoprotectant discovery, continuum solvation thermodynamics, sub-zero rheology and `TIP4P/Ice` molecular dynamics, and 96-well formulation synthesis. All chemical structures, quantum profiles, GROMACS boxes, and assay CSVs execute locally on `127.0.0.1` with zero cloud uploads and zero login gates.
 
 ## Quickstart and automatic preflight verification
 
-Requires Python `3.11+` (`uv` recommended). On first launch, `/api/system/preflight` runs a one-time check of all required Python packages (`RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`), stage modules, and reference datasets before unlocking the workspace. If any required file or package is later deleted or removed, the diagnostic modal identifies the missing files and provides copy-paste terminal recovery commands.
-
-macOS or Linux / WSL2:
+Requires Python `3.11+` (`uv` recommended). On first launch, `/api/system/preflight` verifies required Python packages (`RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`), stage scripts, and reference datasets before unlocking the UI, and provides copy-paste terminal recovery commands if any file is later removed.
 
 ```bash
+# macOS or Linux / WSL2
 git clone <repository-url> virtual-cryoprotectant-workspace
 cd virtual-cryoprotectant-workspace
 uv sync --extra dev
-./start_mac.command      # macOS
-./start_linux.sh         # Linux / WSL2
-# or directly:
+./start_mac.command      # macOS (or ./start_linux.sh on Linux / WSL2)
+# Direct server launch:
 .venv/bin/python run_workspace.py --host 127.0.0.1 --port 8765
 ```
 
-Windows (`PowerShell` or `Command Prompt`):
-
 ```powershell
+# Windows (PowerShell or Command Prompt)
 git clone <repository-url> virtual-cryoprotectant-workspace
 cd virtual-cryoprotectant-workspace
 uv sync --extra dev
@@ -34,63 +36,71 @@ uv sync --extra dev
 
 ### Stage 1: catalog curation (`vcw/stage1_curation.py`)
 
-`curate_catalog_csv` parses vendor CSV catalogs in `RDKit`, deduplicates structures by canonical `SMILES` and `InChIKey`, and quarantines malformed strings, disconnected salts or mixtures (`SALT_OR_MIXTURE`), charged or open-shell species, `PAINS` alerts, peroxides (`[OX2][OX2]`), epoxides (`C1OC1`), acyl halides (`[CX3](=O)[F,Cl,Br,I]`), free aldehydes, anhydrides, and isocyanates. Unreactive amides such as formamide (`NC=O`) and acetamide (`CC(N)=O`) pass cleanly. Survivors are split into `penetrating_solute` (low-MW polar solutes) and `extracellular_protectant` (disaccharides such as `D-(+)-Trehalose` and `Sucrose`) and rendered as 2D `RDKit` coordinates.
+`curate_catalog_csv` normalizes vendor CSV catalogs in `RDKit`, deduplicates structures by canonical `SMILES` and stereochemical `InChIKey`, and quarantines malformed strings, salts or mixtures (`SALT_OR_MIXTURE`), charged or radical species, `PAINS` alerts, peroxides, epoxides, acyl halides, free aldehydes, anhydrides, and isocyanates. Unreactive amides (`Formamide`, `Acetamide`) pass cleanly. Retained molecules are split into `penetrating_solute` and `extracellular_protectant` (`D-(+)-Trehalose`, `Sucrose`, `D-Raffinose`).
 
-### Stage 2: sigma-profile and solvation (`vcw/stage2_solvation.py`)
+### Stage 2: sigma-profile and ternary solvation (`vcw/stage2_solvation.py`)
 
-`evaluate_solvation_stage` computes solute screening-charge histograms `P(sigma)` and aqueous activity coefficients `ln(gamma)` at solute mole fraction `x = 0.20` (`298.15 K` and `253.15 K`) from quantum-chemical surface profiles:
+`evaluate_solvation_stage` computes screening-charge histograms `P(sigma)`, binary aqueous activity coefficients `ln(gamma)` at `x = 0.20` (`298.15 K` and `253.15 K`), and `50 wt%` ternary `CPA + amide + water` complexation (`Delta ln(gamma_CPA)`, water activity `a_w`, excess Gibbs energy `G^E / RT` at `253.15 K`):
 
-1. `COSMO-SAC` (`vcw/cosmo_sac.py`): pure-Python implementation of Lin and Sandler (2002) calibrated to the `VT-2005` constants (Mullins et al., *Ind. Eng. Chem. Res.* 2006). Because `VT-2005` DMol3 `.cosmo` profiles carry separate upstream academic terms (NIST/BioVia), no `VT-2005` files are bundled in this repository; `start_mac.command` / `start_linux.sh` / `start_windows.bat` or the in-app **Install guide** fetch them into `~/.vcw_local/COSMOSAC/profiles/VT2005` (or set `VCW_VT2005_DIR`).
-2. `openCOSMO-RS` (optional): when `opencosmorspy` (`LGPL-3.0`, optional) is installed and real `ORCA` `.orcacosmo` files are supplied (via `~/.vcw_local/openCOSMO-RS_py/tests/COSMO_ORCA`, `VCW_ORCACOSMO_DIR`, or Stage 2 upload, including water mapped to `O`), `VCW` computes `openCOSMORS24a` `ln(gamma)` side by side with `COSMO-SAC`.
-3. Ternary vitrification cocktails (`50 wt%` total solute at `253.15 K`): evaluates `30 wt%` penetrating solute + `20 wt%` amide modulator + `50 wt%` water to quantify cross-solute hydrogen-bond stabilization (`Delta ln(gamma_CPA)`), water activity `a_w`, and excess Gibbs energy `G^E / RT`.
-4. Uncached structures (`pending_external_qc`): molecules without a cached surface profile leave `P(sigma)` and `ln(gamma)` blank and generate an `ORCA 6` `BP86 def2-TZVPD CPCM` `.inp` input deck.
+1. `COSMO-SAC` (`vcw/cosmo_sac.py`): pure-Python Lin and Sandler (2002) solver resolving NIST `VT-2005` (`1,432` CAS entries, Mullins et al. 2006) and sibling University of Delaware `UD-2017` (`2,261` `InChIKey` entries, Fingerhut et al. 2017) DMol3 `.cosmo`/`.sigma` profiles from `~/.vcw_local/COSMOSAC` or `VCW_VT2005_DIR`.
+2. `openCOSMO-RS` (optional): computes `openCOSMORS24a` `ln(gamma)` when `opencosmorspy` and real `ORCA` `.orcacosmo` profiles (`~/.vcw_local/openCOSMO-RS_py/tests/COSMO_ORCA`, `VCW_ORCACOSMO_DIR`, or browser upload including water mapped to `O`) are present.
+3. Uncached structures (`pending_external_qc`): molecules without a cached quantum surface profile (such as non-volatile disaccharides absent from gas-phase databases) leave `ln(gamma)` blank rather than fabricating values, and export an `ORCA 6` `BP86 def2-TZVPD CPCM` `.inp` calculation deck.
 
-### Stage 3: pre-MD 3D conformer, ligand `.itp`, and `TIP4P/Ice` box (`vcw/stage3_gromacs.py`)
+### Stage 3: 3D conformers, viscosity & `Tg`, and live GROMACS `TIP4P/Ice` (`vcw/stage3_gromacs.py`)
 
-`prepare_3d_solvation_stage` embeds 3D coordinates with `ETKDGv3`, relaxes intramolecular geometry under `MMFF94` (or `UFF`), and exports automated small-molecule `.itp` and system `.top` GROMACS topologies paired with 4-site `TIP4P/Ice` cryogenic water (Abascal et al., *J. Chem. Phys.* 2005, `Tm = 272.2 K`), a `3.0 x 3.0 x 3.0 nm` `.gro` box, and a `253.15 K` NPT `.mdp` file ready for `gmx grompp` and `gmx mdrun`. When `gmx` is detected on the host machine, explicit 4-site `TIP4P/Ice` water coordinates are packed automatically with `gmx solvate` (`gromacs_solvate`). Otherwise, the 3D viewer places non-overlapping rigid water molecules geometrically (`display_placement_not_md`) strictly for pre-MD steric inspection.
+1. Single-solute hydration & PME minimization (`prepare_3d_solvation_stage`): embeds `ETKDGv3` conformers, generates `MMFF94`/`UFF` ligand `.itp` + `.top` topologies in 4-site `TIP4P/Ice` cryogenic water (Abascal et al. 2005, `Tm = 272.2 K`), runs live `gmx solvate`, `gmx grompp`, Steepest-Descent PME `gmx mdrun`, and `gmx energy` (`Coul-SR` + `LJ-SR` solute-water interaction `kJ/mol`), and exposes the complete path-sanitized GROMACS console log in the UI.
+2. Pure & aqueous rheology + Gordon-Taylor `Tg` (`compute_solute_rheology_and_tg`, `compute_mixture_rheology_and_tg`): compares pure (`25 C`) and standardized `40 wt%` aqueous viscosity (`25 C` and `-20 C` via `Tg`-anchored Vogel-Fulcher-Tammann scaling) plus multi-component Couchman-Karasz / Gordon-Taylor glass-transition temperature `Tg` across every candidate and recipe.
+3. Concentrated `100.0 wt%` multi-solute recipe MD (`simulate_cocktail_md_box`): packs stoichiometric multi-molecule `CPA + amide + sugar + TIP4P/Ice` periodic boxes via `gmx insert-molecules` + `gmx solvate` and executes live `253.15 K` (`-20 C`) Steepest-Descent + NPT equilibration (`V-rescale` + `C-rescale`).
 
-### Stage 4: 96-well recipe generator, osmolality, and CWR screening (`vcw/pipeline_al.py`)
+### Stage 4: 96-well recipe synthesis, Kleinhans `2P` biophysics, and `CWR` (`vcw/pipeline_al.py`)
 
-`run_active_learning_plate` combines curated Stage 1 solutes and verified Stage 2 sub-zero solvation affinity (`ln(gamma, 253.15 K)` when available) into 96 diverse `100.0 +/- 0.1 wt%` formulations (`A1..H12`: 72 multi-component vitrification candidates in `A1..F12`, 12 boundary haze titration wells in `G1..G12`, 4 single-solute positive glass benchmarks in `H1..H4`, and 8 single-solute ice dilution controls in `H5..H12`). Each recipe reports stoichiometric osmolality (`Osm/kg H2O`), stepwise osmotic loading tiers (`1-step`, `2-step`, `3-step ramp`), and estimated critical warming rate (`CWR`, `deg C/min`) via log-linear ordinary least-squares fits to Hopkins et al. (*Cryobiology* 2012, Table 1, `PMC3500404`). Stage 4 places the interactive 96-well microplate and graduated volumetric cryovial directly beneath the plate controls, includes a custom `100.0 wt%` formulation scorer (`score_custom_formulation`), and displays all 30 published reference rows (`Hopkins et al. 2012`, `Sampaio-Pinto et al. 2021`, `Ehrlich et al. 2020`). Uploading a measured plate CSV re-fits the `LightGBM` ensemble and activates optional cell-viability gating.
+`run_active_learning_plate` synthesizes 96 mass-balanced `100.0 +/- 0.1 wt%` formulations (`A1..F12` multi-solute candidates, `G1..G12` haze boundary titration, `H1..H4` positive glass controls, `H5..H12` ice controls) using a 5-seed bootstrap `LightGBM` ensemble paired with Stage 2 `ln(gamma, 253.15 K)`, mixture viscosity and Gordon-Taylor `Tg`, Hopkins et al. (*Cryobiology* 2012, Table 1, `PMC3500404`) critical warming rate (`CWR`) scaling with multi-solute `Tg` synergy, and an unconditionally A-stable Kleinhans (*Cryobiology* 1998) Two-Parameter (`2P`) coupled cell-water + permeable-CPA ODE solver (`Vmin / V0` shrinkage and `Vmax / V0` washout swelling).
+
+## Architecture and external profile licensing
+
+Following clean open-source distribution practice, all application code is licensed under `AGPL-3.0-only`, while third-party quantum profile databases and optional binaries stay outside the repository in `~/.vcw_local/`:
+
+| Component | Location | License / Terms | Role |
+| :--- | :--- | :--- | :--- |
+| `vcw/` core, `COSMO-SAC`, `2P` solver, Web UI | Bundled in repository | `AGPL-3.0-only` (NIST math in `NOTICE`) | Stages 1 to 4 server, physics kernels, and UI |
+| `RDKit`, `LightGBM`, `FastAPI`, `SciPy` | Installed via `uv sync` | `BSD-3-Clause` / `MIT` | Cheminformatics, tree ensembles, and HTTP API |
+| `VT-2005` & `UD-2017` `.cosmo` / `.sigma` | External (`~/.vcw_local/COSMOSAC` or `VCW_VT2005_DIR`) | Upstream academic non-commercial (NIST) | Stage 2 & Stage 4 `COSMO-SAC` sigma profiles |
+| `opencosmorspy` + `ORCA` `.orcacosmo` | Optional (`--extra cosmors`, `VCW_ORCACOSMO_DIR`) | `LGPL-3.0` / `ORCA` EULA | Stage 2 `openCOSMORS24a` activity coefficients |
+| `GROMACS` (`gmx`) | Optional host binary (`brew` / `apt` / `winget`) | `LGPL-2.1` | Stage 3 `TIP4P/Ice` solvation, PME EM, and `253 K` NPT |
+
+```text
+virtual-cryoprotectant-workspace/
+|-- vcw/                  # FastAPI app, schemas, stage1..3 modules, cosmo_sac, pipeline_al, static UI
+|-- data/                 # Cited literature vitrification seed, Hopkins 2012 CWR, PubChem & demo catalogs
+|-- tests/                # Full pytest + Node VM verification suite (science honesty, parity, security)
+|-- .github/              # CI workflow, CONTRIBUTING.md, and SECURITY.md
+|-- run_workspace.py      # Local 127.0.0.1 launcher and --share tunnel guard
+`-- CITATION.cff          # Machine-readable citation metadata (alongside LICENSE and NOTICE)
+```
 
 ## Copy-paste optional engine installation
 
-Click **Install guide** in the top bar (or paste directly into your terminal; returning to your browser tab updates engine badges automatically):
-
 ```bash
-# NIST VT-2005 sigma profiles for COSMO-SAC
-mkdir -p "$HOME/.vcw_local" && rm -rf "$HOME/.vcw_local/COSMOSAC" && git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git "$HOME/.vcw_local/COSMOSAC" && git -C "$HOME/.vcw_local/COSMOSAC" sparse-checkout set profiles/VT2005
+# NIST VT-2005 + University of Delaware UD-2017 sigma profiles for COSMO-SAC
+mkdir -p "$HOME/.vcw_local" && rm -rf "$HOME/.vcw_local/COSMOSAC" && git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git "$HOME/.vcw_local/COSMOSAC" && git -C "$HOME/.vcw_local/COSMOSAC" sparse-checkout set profiles/VT2005 profiles/UD
 
 # openCOSMO-RS solver + TU Hamburg ORCA .orcacosmo reference profiles
 uv sync --extra cosmors --inexact && mkdir -p "$HOME/.vcw_local" && rm -rf "$HOME/.vcw_local/openCOSMO-RS_py" && git clone --depth 1 --filter=blob:none --sparse https://github.com/TUHH-TVT/openCOSMO-RS_py.git "$HOME/.vcw_local/openCOSMO-RS_py" && git -C "$HOME/.vcw_local/openCOSMO-RS_py" sparse-checkout set tests/COSMO_ORCA
 ```
 
-Custom profile directories can also be supplied via `VCW_VT2005_DIR` and `VCW_ORCACOSMO_DIR`.
-
 ## Tunnel sharing (`--share`)
-
-To share a running local instance temporarily over a reverse tunnel:
 
 ```bash
 .venv/bin/python run_workspace.py --share --port 8765
-# In a second terminal:
 cloudflared tunnel --url http://127.0.0.1:8765
 ```
 
-`--share` binds strictly to `127.0.0.1`. Remote tunnel visitors access the four-stage workspace directly without a login screen, cannot open a local terminal or run local `ORCA` binaries (`HTTP 403`), and never see host filesystem paths.
+`--share` binds strictly to `127.0.0.1`. Remote tunnel visitors cannot launch a host terminal, execute local `ORCA` binaries, or trigger heavy `GROMACS` cocktail MD (`HTTP 403`), and all host filesystem paths are scrubbed.
 
 ## Known limitations
 
-Stage 3 prepares 3D conformers, `MMFF94`/`UFF` ligand `.itp` + `.top` topologies, and 4-site `TIP4P/Ice` `.gro` / `.mdp` inputs in milliseconds; it does not execute multi-nanosecond `gmx mdrun` trajectories inside the HTTP server, and production free-energy studies may replace `MMFF94` partial charges with `AM1-BCC` / `OpenFF Sage` charges. When `gmx` is not installed locally, Stage 3 viewer waters are static geometric placements for steric inspection only.
+Stage 3 executes fast Steepest-Descent PME energy minimization and short picosecond `253.15 K` NPT equilibration (`< 1 s`) rather than microsecond glass-relaxation trajectories, and uses automated `MMFF94`/`UFF` partial charges rather than `RESP` or `OpenFF Sage` free-energy charges. Stage 2 continuum models evaluate equilibrium solvation rather than crystal-growth kinetics. Stage 4 multi-solute glass probabilities, `Tg`-synergy `CWR` estimates, and reference-cell (`Lp = 0.65 um/(min*atm)`) `2P` volume bounds remain pre-lab model estimates (`in_training_domain = false`) until calibrated against assay plates and cell-specific `Lp`/`Ps` parameters for your target biology.
 
-In Stage 2, binary and ternary continuum solvation models capture thermodynamic H-bond affinity rather than glass-transition viscosity kinetics. In Stage 4, pre-lab multi-component glass and analytical `CWR` estimates extrapolate from binary `wt%` literature data (`in_training_domain = false`) until measured 96-well assay plates from your target tissue or cell model are uploaded.
+## Verification and licensing
 
-## Verification
-
-```bash
-.venv/bin/pytest -v
-```
-
-## Licensing
-
-Copyright (c) 2026 [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`). Distributed under the **GNU Affero General Public License v3.0** (`AGPL-3.0-only`, see `LICENSE` and `NOTICE`). For separate commercial licensing of closed-source or proprietary network deployments, contact `sujalguptaofficial@gmail.com`.
+Run `.venv/bin/pytest -v` to execute the full test suite. Copyright (c) 2026 [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`). Distributed under the **GNU Affero General Public License v3.0** (`AGPL-3.0-only`, see `LICENSE` and `NOTICE`). For separate commercial licensing of proprietary deployments outside `AGPL-3.0`, contact `sujalguptaofficial@gmail.com`.

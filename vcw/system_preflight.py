@@ -295,13 +295,13 @@ def build_engine_install_commands(workspace_root: Path = WORKSPACE_ROOT, localho
         'mkdir -p "$HOME/.vcw_local" && '
         'rm -rf "$HOME/.vcw_local/COSMOSAC" && '
         f'git clone --depth 1 --filter=blob:none --sparse {COSMOSAC_GIT_URL} "$HOME/.vcw_local/COSMOSAC" && '
-        'git -C "$HOME/.vcw_local/COSMOSAC" sparse-checkout set profiles/VT2005'
+        'git -C "$HOME/.vcw_local/COSMOSAC" sparse-checkout set profiles/VT2005 profiles/UD'
     )
     vt_win = (
         'New-Item -ItemType Directory -Force "$HOME\\.vcw_local" | Out-Null; '
         'if (Test-Path "$HOME\\.vcw_local\\COSMOSAC") { Remove-Item -Recurse -Force "$HOME\\.vcw_local\\COSMOSAC" }; '
         f'git clone --depth 1 --filter=blob:none --sparse {COSMOSAC_GIT_URL} "$HOME\\.vcw_local\\COSMOSAC"; '
-        'git -C "$HOME\\.vcw_local\\COSMOSAC" sparse-checkout set profiles/VT2005'
+        'git -C "$HOME\\.vcw_local\\COSMOSAC" sparse-checkout set profiles/VT2005 profiles/UD'
     )
 
     orca_prof_posix = (

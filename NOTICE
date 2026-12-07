@@ -66,12 +66,14 @@ Python dependencies (installed by the package manager, not bundled)
 Optional external tools (not bundled and not redistributed)
 ------------------------------------------------------------------------
 
-- VT-2005 sigma profile database (Mullins et al., Ind. Eng. Chem. Res.
-  2006, 45, 4389; https://doi.org/10.1021/ie060370h). The NIST COSMOSAC
-  repository states that its profiles/VT2005 and profiles/UD files are
-  covered by licenses less permissive than the NIST code license, limited
-  to academic, non-commercial use. They are not included in this
-  repository. Users who download their own copy can point the workspace at it.
+- VT-2005 and UD-2017 sigma profile databases (Mullins et al., Ind. Eng.
+  Chem. Res. 2006, 45, 4389, https://doi.org/10.1021/ie060370h; Fingerhut et
+  al., Ind. Eng. Chem. Res. 2017, 56, 9860,
+  https://doi.org/10.1021/acs.iecr.7b01360). The NIST COSMOSAC repository
+  states that its profiles/VT2005 and profiles/UD files are covered by
+  licenses less permissive than the NIST code license, limited to academic,
+  non-commercial use. They are not included in this repository. Users who
+  download their own copy can point the workspace at it.
 
 - opencosmorspy (LGPL-3.0, https://github.com/TUHH-TVT/openCOSMO-RS_py).
   An optional Python package compatible with AGPL-3.0 that the user may

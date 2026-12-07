@@ -42,7 +42,12 @@ from vcw.stage3_gromacs import (
     _find_gmx_binary,
     _format_solute_gro,
     _solvate_with_gromacs,
+    classify_chemical_viscosity_tier,
+    classify_mixture_viscosity_tier,
+    compute_mixture_rheology_and_tg,
+    compute_solute_rheology_and_tg,
     prepare_3d_solvation_stage,
+    simulate_cocktail_md_box,
 )
 
 __all__ = [
@@ -74,9 +79,14 @@ __all__ = [
     "_solvate_with_gromacs",
     "_surface_area_split",
     "build_orca_command",
+    "classify_chemical_viscosity_tier",
+    "classify_mixture_viscosity_tier",
+    "compute_mixture_rheology_and_tg",
+    "compute_solute_rheology_and_tg",
     "curate_catalog_csv",
     "evaluate_solvation_stage",
     "prepare_3d_solvation_stage",
     "probe_orcacosmo_status",
     "resolve_orcacosmo_dir",
+    "simulate_cocktail_md_box",
 ]

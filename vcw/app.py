@@ -31,6 +31,7 @@ try:
     from vcw.schemas import (
         Stage1FilterRequest,
         Stage2SolvationRequest,
+        Stage3CocktailMDRequest,
         Stage3PrepRequest,
         Stage4ActiveLearningRequest,
         Stage4CustomMixRequest,
@@ -61,7 +62,26 @@ except (ModuleNotFoundError, ImportError):
         model_config = ConfigDict(extra="ignore")
         candidates: list[dict[str, Any]] | None = None
         run_gmx_solvate: bool = False
+        run_gmx_em: bool = True
         box_nm: float = Field(default=3.0, ge=2.0, le=8.0)
+
+    class Stage3CocktailMDRequest(BaseModel):  # type: ignore[no-redef]
+        model_config = ConfigDict(extra="ignore")
+        penetrating_cpa_name: str = Field(default="Dimethyl sulfoxide", max_length=120)
+        penetrating_cpa_smiles: str = Field(default="CS(C)=O", max_length=500)
+        penetrating_cpa_pct: float = Field(default=24.0, ge=0.0, le=100.0)
+        amide_modulator_name: str = Field(default="Formamide", max_length=120)
+        amide_modulator_smiles: str = Field(default="NC=O", max_length=500)
+        amide_modulator_pct: float = Field(default=14.0, ge=0.0, le=100.0)
+        extracellular_sugar_name: str = Field(default="D-(+)-Trehalose", max_length=120)
+        extracellular_sugar_smiles: str = Field(default="", max_length=500)
+        extracellular_sugar_pct: float = Field(default=6.0, ge=0.0, le=100.0)
+        water_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+        box_nm: float = Field(default=2.4, ge=2.0, le=4.5)
+        temp_k: float = Field(default=253.15, ge=180.0, le=340.0)
+        npt_steps: int = Field(default=100, ge=0, le=2500)
+        run_gmx_md: bool = True
+        candidates: list[dict[str, Any]] | None = None
 
     class Stage4ActiveLearningRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
@@ -753,7 +773,10 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                 validate_same_origin_request(request)
             except VCWAPIError as exc:
                 return JSONResponse(status_code=exc.status_code, content=exc.payload, headers=exc.headers or None)
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @app.exception_handler(VCWAPIError)
     async def _handle_vcw_error(_request: Request, exc: VCWAPIError) -> JSONResponse:
@@ -986,7 +1009,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                     "available": gmx_bin is not None,
                     "binary": gmx_bin if localhost else None,
                     "required": False,
-                    "role": "Explicit 4-site TIP4P/Ice box solvation and .itp/.top preparation via gmx solvate (Stage 3)",
+                    "role": "Explicit 4-site TIP4P/Ice solvation, Steepest-Descent PME minimization, and 253.15 K cocktail NPT (Stage 3)",
                     "install_hint": cmds["gromacs"]["install_mac"],
                     **cmds["gromacs"],
                 },
@@ -1197,7 +1220,12 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
         )
         kwargs = _accepted_kwargs(
             prepare_3d_solvation_stage,
-            {"candidates": candidates, "run_gmx_solvate": payload.run_gmx_solvate, "box_nm": payload.box_nm},
+            {
+                "candidates": candidates,
+                "run_gmx_solvate": payload.run_gmx_solvate,
+                "run_gmx_em": bool(payload.run_gmx_em and localhost),
+                "box_nm": payload.box_nm,
+            },
         )
         out = await execute_diagnosed_stage(
             request,
@@ -1213,6 +1241,58 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
         ]
         if deleted_gmx:
             out["deleted_engine_alert"] = deleted_gmx
+        if not localhost:
+            out["gmx_binary"] = None
+        return out
+
+    @app.post("/api/pipeline/stage3/cocktail-md")
+    async def pipeline_stage3_cocktail_md(
+        request: Request,
+        payload: Stage3CocktailMDRequest = Body(default_factory=Stage3CocktailMDRequest),
+    ) -> dict[str, Any]:
+        validate_same_origin_request(request)
+        localhost = is_trusted_local_request(request)
+        if payload.run_gmx_md and not localhost:
+            raise VCWAPIError(
+                403,
+                "MD_LOCAL_ONLY",
+                "Running live GROMACS cocktail molecular dynamics is allowed only from a browser on the machine running the workspace.",
+            )
+        monitor = get_monitor()
+        simulate_cocktail_md_box = _require_stage_callable(
+            "vcw.stage3_gromacs",
+            "simulate_cocktail_md_box",
+            ("rdkit", "numpy"),
+            localhost=localhost,
+            monitor=monitor,
+        )
+        md_kwargs = _accepted_kwargs(
+            simulate_cocktail_md_box,
+            {
+                "penetrating_cpa_name": payload.penetrating_cpa_name,
+                "penetrating_cpa_smiles": payload.penetrating_cpa_smiles,
+                "penetrating_cpa_pct": payload.penetrating_cpa_pct,
+                "amide_modulator_name": payload.amide_modulator_name,
+                "amide_modulator_smiles": payload.amide_modulator_smiles,
+                "amide_modulator_pct": payload.amide_modulator_pct,
+                "extracellular_sugar_name": payload.extracellular_sugar_name,
+                "extracellular_sugar_smiles": payload.extracellular_sugar_smiles,
+                "extracellular_sugar_pct": payload.extracellular_sugar_pct,
+                "water_pct": payload.water_pct,
+                "box_nm": payload.box_nm,
+                "temp_k": payload.temp_k,
+                "npt_steps": payload.npt_steps,
+                "run_gmx_md": bool(payload.run_gmx_md and localhost),
+                "candidates": payload.candidates,
+            },
+        )
+        out = await execute_diagnosed_stage(
+            request,
+            "Stage 3 concentrated multi-solute GROMACS cocktail simulation",
+            ("vcw/stage3_gromacs.py",),
+            simulate_cocktail_md_box,
+            md_kwargs,
+        )
         if not localhost:
             out["gmx_binary"] = None
         return out

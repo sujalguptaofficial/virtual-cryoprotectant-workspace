@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+title: "Virtual Cryoprotectant Workspace"
+message: "If you use Virtual Cryoprotectant Workspace in research or software, please cite it using the metadata below."
+type: software
+authors:
+  - given-names: "Sujal"
+    family-names: "Gupta"
+    email: "sujalguptaofficial@gmail.com"
+    website: "https://sujalgupta.vercel.app"
+version: "1.9.0"
+date-released: "2026-12-07"
+license: "AGPL-3.0-only"
+url: "https://sujalgupta.vercel.app"
+abstract: >-
+  Local-first computational cryobiology workbench combining RDKit structure curation,
+  COSMO-SAC and openCOSMO-RS sub-zero continuum solvation, pure and aqueous mixture
+  rheology with multi-component Gordon-Taylor Tg, live 4-site TIP4P/Ice GROMACS energy
+  minimization and 253.15 K multi-solute cocktail simulations, Kleinhans Two-Parameter
+  cell-volume osmotic transport ODEs, and LightGBM 96-well formulation design.
+keywords:
+  - cryobiology
+  - cryoprotectant
+  - vitrification
+  - cosmo-sac
+  - gromacs
+  - tip4p-ice
+  - active-learning
