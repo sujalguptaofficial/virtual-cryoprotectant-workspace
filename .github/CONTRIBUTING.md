@@ -12,9 +12,9 @@ Contributions that strengthen physical chemistry rigor, dataset provenance, or c
 ## Local development and verification
 
 ```bash
-uv sync --extra dev
+uv sync --extra dev --extra cosmors
 node --check vcw/static/app.js
-.venv/bin/pytest -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/pytest -v
 ```
 
 All pull requests must pass the full pytest and Node VM verification suite without weakening existing tests, and must comply with the GNU Affero General Public License v3.0 (`AGPL-3.0-only`).

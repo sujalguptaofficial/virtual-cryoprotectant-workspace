@@ -68,10 +68,10 @@ except (ModuleNotFoundError, ImportError):
     class Stage3CocktailMDRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
         penetrating_cpa_name: str = Field(default="Dimethyl sulfoxide", max_length=120)
-        penetrating_cpa_smiles: str = Field(default="CS(C)=O", max_length=500)
+        penetrating_cpa_smiles: str = Field(default="", max_length=500)
         penetrating_cpa_pct: float = Field(default=24.0, ge=0.0, le=100.0)
         amide_modulator_name: str = Field(default="Formamide", max_length=120)
-        amide_modulator_smiles: str = Field(default="NC=O", max_length=500)
+        amide_modulator_smiles: str = Field(default="", max_length=500)
         amide_modulator_pct: float = Field(default=14.0, ge=0.0, le=100.0)
         extracellular_sugar_name: str = Field(default="D-(+)-Trehalose", max_length=120)
         extracellular_sugar_smiles: str = Field(default="", max_length=500)
@@ -575,6 +575,28 @@ def validate_uploaded_orcacosmo(
     return cleaned
 
 
+def _windows_install_roots(home_dir: Path) -> list[Path]:
+    roots: list[Path] = []
+    seen: set[str] = set()
+    raw_dirs: list[Path] = []
+    for env_key in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            raw_dirs.append(Path(val))
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        raw_dirs.append(Path(local_app) / "Programs")
+    raw_dirs.append(home_dir / "AppData" / "Local" / "Programs")
+    if os.name == "nt":
+        raw_dirs.extend([Path("C:/Program Files"), Path("C:/Program Files (x86)"), Path("C:/")])
+    for root in raw_dirs:
+        key = str(root)
+        if key not in seen and root.is_dir():
+            seen.add(key)
+            roots.append(root)
+    return roots
+
+
 def _find_gmx_executable() -> str | None:
     for cmd_name in ("gmx", "gmx_mpi"):
         found = shutil.which(cmd_name)
@@ -601,14 +623,15 @@ def _find_gmx_executable() -> str | None:
             Path("/usr/bin/gmx_mpi"),
             home_dir / "miniforge3" / "bin" / "gmx",
             home_dir / "miniconda3" / "bin" / "gmx",
-            Path("C:/Program Files/GROMACS/bin/gmx.exe"),
-            Path("C:/GROMACS/bin/gmx.exe"),
         ]
     )
     apps_dir = Path("/Applications")
     if apps_dir.is_dir():
-        for app_gmx in sorted(apps_dir.glob("GROMACS*")):
+        for app_gmx in sorted(apps_dir.glob("GROMACS*"), reverse=True):
             candidates.append(app_gmx / "bin" / "gmx")
+    for win_root in _windows_install_roots(home_dir):
+        for win_gmx in sorted(win_root.glob("GROMACS*"), reverse=True):
+            candidates.extend([win_gmx / "bin" / "gmx.exe", win_gmx / "gmx.exe"])
     for cand in candidates:
         if cand.is_file():
             return str(cand)
@@ -633,14 +656,15 @@ def _find_orca_executable() -> str | None:
             home_dir / "Library" / "orca" / "orca",
             home_dir / "miniforge3" / "bin" / "orca",
             home_dir / "miniconda3" / "bin" / "orca",
-            Path("C:/orca/orca.exe"),
-            Path("C:/Program Files/ORCA/orca.exe"),
         ]
     )
     apps_dir = Path("/Applications")
     if apps_dir.is_dir():
-        for app_orca in sorted(apps_dir.glob("ORCA*")):
+        for app_orca in sorted(apps_dir.glob("ORCA*"), reverse=True):
             candidates.extend([app_orca / "orca", app_orca / "bin" / "orca"])
+    for win_root in _windows_install_roots(home_dir):
+        for win_orca in sorted(win_root.glob("ORCA*"), reverse=True) + sorted(win_root.glob("orca*"), reverse=True):
+            candidates.extend([win_orca / "orca.exe", win_orca / "bin" / "orca.exe"])
     for cand in candidates:
         if cand.is_file():
             return str(cand)
@@ -909,8 +933,11 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                     runtime_dir=monitor.runtime_dir,
                 ) from exc
             if report.get("missing_packages"):
+                dep_exc: BaseException = (
+                    exc if isinstance(exc, (ImportError, OSError)) else ImportError(report["missing_packages"][0])
+                )
                 raise _missing_dependency_error(
-                    ImportError(report["missing_packages"][0]),
+                    dep_exc,
                     fallback_module=report["missing_packages"][0],
                     localhost=localhost,
                     preflight_report=report,
@@ -975,6 +1002,16 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
         orca_bin = live["orca_bin"]
         orca_dir_visible = orca_probe["orcacosmo_dir"] if localhost else None
         orca_mode = "binary_ready" if orca_bin is not None else "inp_deck_export"
+        req_pkg_cmds: dict[str, dict[str, str]] = {}
+        for item in preflight.get("missing_required", []):
+            if item.get("kind") == "package" and isinstance(item.get("name"), str):
+                req_pkg_cmds[item["name"].lower()] = {
+                    "install_mac": str(item.get("install_mac") or cmds["core"]["install_mac"]),
+                    "install_linux": str(item.get("install_linux") or cmds["core"]["install_linux"]),
+                    "install_windows": str(item.get("install_windows") or cmds["core"]["install_windows"]),
+                }
+        rdkit_cmds = req_pkg_cmds.get("rdkit", cmds["core"])
+        lgb_cmds = req_pkg_cmds.get("lightgbm", cmds["core"])
 
         return {
             "status": "ok",
@@ -1008,16 +1045,16 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                     "version": live["rdkit_ver"],
                     "required": True,
                     "role": "2D structure curation, SMARTS quarantine, and 3D MMFF94 conformers (Stages 1 to 3)",
-                    "install_hint": cmds["core"]["install_mac"],
-                    **cmds["core"],
+                    "install_hint": rdkit_cmds["install_mac"],
+                    **rdkit_cmds,
                 },
                 "lightgbm": {
                     "available": live["lgb_ok"],
                     "version": live["lgb_ver"],
                     "required": True,
                     "role": "Bootstrap active-learning ensemble for 96-well plate design (Stage 4)",
-                    "install_hint": cmds["core"]["install_mac"],
-                    **cmds["core"],
+                    "install_hint": lgb_cmds["install_mac"],
+                    **lgb_cmds,
                 },
                 "cosmo_sac_vt2005": {
                     "available": vt2005_dir is not None,

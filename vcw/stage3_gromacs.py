@@ -473,14 +473,30 @@ def _find_gmx_binary() -> str | None:
             Path("/usr/bin/gmx_mpi"),
             home / "miniforge3" / "bin" / "gmx",
             home / "miniconda3" / "bin" / "gmx",
-            Path("C:/Program Files/GROMACS/bin/gmx.exe"),
-            Path("C:/GROMACS/bin/gmx.exe"),
         ]
     )
     apps_dir = Path("/Applications")
     if apps_dir.is_dir():
-        for app_gmx in sorted(apps_dir.glob("GROMACS*")):
+        for app_gmx in sorted(apps_dir.glob("GROMACS*"), reverse=True):
             fallbacks.append(app_gmx / "bin" / "gmx")
+    win_roots: list[Path] = []
+    for env_key in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
+        env_val = os.environ.get(env_key, "").strip()
+        if env_val:
+            win_roots.append(Path(env_val))
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        win_roots.append(Path(local_app) / "Programs")
+    win_roots.append(home / "AppData" / "Local" / "Programs")
+    if os.name == "nt":
+        win_roots.extend([Path("C:/Program Files"), Path("C:/Program Files (x86)"), Path("C:/")])
+    seen_roots: set[str] = set()
+    for win_root in win_roots:
+        r_key = str(win_root)
+        if r_key not in seen_roots and win_root.is_dir():
+            seen_roots.add(r_key)
+            for win_gmx in sorted(win_root.glob("GROMACS*"), reverse=True):
+                fallbacks.extend([win_gmx / "bin" / "gmx.exe", win_gmx / "gmx.exe"])
     for fallback in fallbacks:
         if fallback.is_file():
             return str(fallback)

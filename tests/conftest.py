@@ -14,9 +14,20 @@ from fastapi import FastAPI
 from vcw.app import create_app
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-COSMORS_SIBLING_REPO = REPO_ROOT.parent / "openCOSMO-RS_py"
+_USER_VCW_LOCAL = Path.home() / ".vcw_local"
+_SANDBOX_COSMORS_REPO = REPO_ROOT.parent / "openCOSMO-RS_py"
+COSMORS_SIBLING_REPO = (
+    _SANDBOX_COSMORS_REPO
+    if (_SANDBOX_COSMORS_REPO / "tests" / "COSMO_ORCA").is_dir()
+    else (_USER_VCW_LOCAL / "openCOSMO-RS_py")
+)
 ORCA_TEST_PROFILES_DIR = COSMORS_SIBLING_REPO / "tests" / "COSMO_ORCA"
-COSMOSAC_SIBLING_REPO = REPO_ROOT.parent / "COSMOSAC"
+_SANDBOX_COSMOSAC_REPO = REPO_ROOT.parent / "COSMOSAC"
+COSMOSAC_SIBLING_REPO = (
+    _SANDBOX_COSMOSAC_REPO
+    if (_SANDBOX_COSMOSAC_REPO / "profiles" / "VT2005").is_dir()
+    else (_USER_VCW_LOCAL / "COSMOSAC")
+)
 VT2005_SIBLING_DIR = COSMOSAC_SIBLING_REPO / "profiles" / "VT2005"
 
 # Hex-encoded workstation path prefixes ("/users/", "c:\users\") kept indirect so this file itself never matches

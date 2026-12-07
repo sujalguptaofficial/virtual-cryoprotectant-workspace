@@ -57,14 +57,30 @@ def _find_orca_binary() -> str | None:
             home / "Library" / "orca" / "orca",
             home / "miniforge3" / "bin" / "orca",
             home / "miniconda3" / "bin" / "orca",
-            Path("C:/orca/orca.exe"),
-            Path("C:/Program Files/ORCA/orca.exe"),
         ]
     )
     apps_dir = Path("/Applications")
     if apps_dir.is_dir():
-        for app_orca in sorted(apps_dir.glob("ORCA*")):
+        for app_orca in sorted(apps_dir.glob("ORCA*"), reverse=True):
             candidates.extend([app_orca / "orca", app_orca / "bin" / "orca"])
+    win_roots: list[Path] = []
+    for env_key in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
+        env_val = os.environ.get(env_key, "").strip()
+        if env_val:
+            win_roots.append(Path(env_val))
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        win_roots.append(Path(local_app) / "Programs")
+    win_roots.append(home / "AppData" / "Local" / "Programs")
+    if os.name == "nt":
+        win_roots.extend([Path("C:/Program Files"), Path("C:/Program Files (x86)"), Path("C:/")])
+    seen_roots: set[str] = set()
+    for win_root in win_roots:
+        r_key = str(win_root)
+        if r_key not in seen_roots and win_root.is_dir():
+            seen_roots.add(r_key)
+            for win_orca in sorted(win_root.glob("ORCA*"), reverse=True) + sorted(win_root.glob("orca*"), reverse=True):
+                candidates.extend([win_orca / "orca.exe", win_orca / "bin" / "orca.exe"])
     for path in candidates:
         if path.is_file():
             return str(path)

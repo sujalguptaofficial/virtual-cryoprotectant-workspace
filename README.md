@@ -42,7 +42,7 @@ Running the command above automatically sets up and verifies every requirement b
 
 ### Stage 1: catalog curation (`vcw/stage1_curation.py`)
 
-`curate_catalog_csv` normalizes vendor CSV catalogs in `RDKit`, deduplicates structures by canonical `SMILES` and stereochemical `InChIKey`, and quarantines malformed strings, salts or mixtures (`SALT_OR_MIXTURE`), charged or radical species, `PAINS` alerts, peroxides, epoxides, acyl halides, free aldehydes, anhydrides, and isocyanates. Unreactive amides (`Formamide`, `Acetamide`) pass cleanly. Retained molecules are split into `penetrating_solute` and `extracellular_protectant` (`D-(+)-Trehalose`, `Sucrose`, `D-Raffinose`).
+`curate_catalog_csv` normalizes vendor CSV catalogs in `RDKit`, deduplicates structures by canonical `SMILES` and stereochemical `InChIKey`, and quarantines malformed strings, salts or mixtures (`SALT_OR_MIXTURE`), charged or radical species, `PAINS` alerts, peroxides, epoxides, acyl halides, free aldehydes, anhydrides, and isocyanates. Unreactive amides (`Formamide`, `Acetamide`) pass cleanly. Retained molecules are split into `penetrating_solute` and `extracellular_protectant` (`D-(+)-Trehalose`, `Sucrose`, `D-Sorbitol`, `D-Raffinose`).
 
 ### Stage 2: sigma-profile and ternary solvation (`vcw/stage2_solvation.py`)
 
@@ -92,7 +92,7 @@ uv run vcw --share --port 8765
 cloudflared tunnel --url http://127.0.0.1:8765
 ```
 
-`--share` binds strictly to `127.0.0.1`. Remote tunnel visitors cannot launch a host terminal, execute local `ORCA` binaries, or trigger heavy `GROMACS` cocktail MD (`HTTP 403`), and all host filesystem paths are scrubbed.
+`--share` binds strictly to `127.0.0.1`. Remote tunnel visitors cannot launch a host terminal, execute local `ORCA` binaries, or run live `GROMACS` processes, and all host filesystem paths are scrubbed.
 
 ## Known limitations
 

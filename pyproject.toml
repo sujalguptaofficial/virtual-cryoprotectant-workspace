@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "virtual-cryoprotectant-workspace"
 version = "1.9.0"
 description = "Computational chemistry, continuum solvation, 3D hydration, and active-learning microplate formulation workbench for cryoprotectant discovery."
+readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "AGPL-3.0-only" }
 authors = [
@@ -23,6 +24,10 @@ dependencies = [
     "scipy>=1.13.0",
     "pandas>=2.2.0",
 ]
+
+[project.urls]
+Homepage = "https://sujalgupta.vercel.app"
+Repository = "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace"
 
 [project.optional-dependencies]
 cosmors = [

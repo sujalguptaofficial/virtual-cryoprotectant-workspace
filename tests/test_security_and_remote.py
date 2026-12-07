@@ -577,12 +577,19 @@ from vcw.app import create_app
 from fastapi.testclient import TestClient
 with tempfile.TemporaryDirectory() as td:
     assert "LightGBM" not in run_workspace.detect_verified_engines()
+    mon = run_workspace.PreflightMonitor(runtime_dir=Path(td) / "rt_banner")
+    banner_txt = run_workspace.format_preflight_banner(mon)
+    assert "libomp" in banner_txt or "libgomp1" in banner_txt or "uv sync" in banner_txt
     client = TestClient(create_app(runtime_dir=Path(td) / "rt"), base_url="http://127.0.0.1:8765")
     st = client.get("/api/system/status")
     assert st.status_code == 200
     body = st.json()
     assert body["lightgbm_available"] is False
     assert body["preflight"]["ready_to_work"] is False
+    assert "brew install libomp" in body["preflight"]["install_mac"]
+    assert "libgomp1" in body["preflight"]["install_linux"]
+    assert "brew install libomp" in body["engines"]["lightgbm"]["install_mac"]
+    assert "libgomp1" in body["engines"]["lightgbm"]["install_linux"]
     req_items = body["preflight"]["missing_required"]
     assert any("libomp" in it["install_mac"] and "libgomp1" in it["install_linux"] for it in req_items)
     s4 = client.post("/api/pipeline/stage4", json={})
@@ -602,6 +609,26 @@ with tempfile.TemporaryDirectory() as td:
         check=False,
     )
     assert proc.returncode == 0, f"OpenMP OSError 503 probe failed:\n{proc.stdout}\n{proc.stderr}"
+
+    # 1b. Versioned Windows ProgramFiles directories (e.g., GROMACS 2024.4 / ORCA 6.0.1) are discovered when not on PATH
+    win_pf = tmp_path / "MockProgramFiles"
+    gmx_exe = win_pf / "GROMACS 2024.4" / "bin" / "gmx.exe"
+    orca_exe = win_pf / "ORCA 6.0.1" / "orca.exe"
+    gmx_exe.parent.mkdir(parents=True)
+    orca_exe.parent.mkdir(parents=True)
+    gmx_exe.write_text("stub", encoding="utf-8")
+    orca_exe.write_text("stub", encoding="utf-8")
+    with monkeypatch.context() as mp_win:
+        mp_win.setenv("ProgramFiles", str(win_pf))
+        mp_win.setenv("CONDA_PREFIX", "")
+        mp_win.setattr(vcw_app_mod.shutil, "which", lambda _cmd: None)
+        mp_win.setattr(stage3_gromacs.shutil, "which", lambda _cmd: None)
+        mp_win.setattr(stage2_solvation.shutil, "which", lambda _cmd: None)
+        mp_win.setattr(vcw_app_mod.Path, "is_file", lambda p: str(p) in {str(gmx_exe), str(orca_exe)})
+        assert vcw_app_mod._find_gmx_executable() == str(gmx_exe)
+        assert stage3_gromacs._find_gmx_binary() == str(gmx_exe)
+        assert vcw_app_mod._find_orca_executable() == str(orca_exe)
+        assert stage2_solvation._find_orca_binary() == str(orca_exe)
 
     # 2. Remote --share tunnel requests must never trigger host gmx solvate or gmx mdrun on Stage 3
     ctx = make_isolated_app(tmp_path, monkeypatch)

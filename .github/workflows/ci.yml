@@ -29,13 +29,17 @@ jobs:
 
       - name: Ensure OpenMP runtime for LightGBM (macOS)
         if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: brew list libomp >/dev/null 2>&1 || brew install libomp
 
-      - name: Fetch external COSMO-SAC VT-2005 and UD-2017 profiles outside repo
+      - name: Fetch external COSMO-SAC VT-2005, UD-2017, and ORCA profiles outside repo
         run: |
           mkdir -p "$HOME/.vcw_local"
           git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git "$HOME/.vcw_local/COSMOSAC"
           git -C "$HOME/.vcw_local/COSMOSAC" sparse-checkout set profiles/VT2005 profiles/UD
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/TUHH-TVT/openCOSMO-RS_py.git "$HOME/.vcw_local/openCOSMO-RS_py"
+          git -C "$HOME/.vcw_local/openCOSMO-RS_py" sparse-checkout set tests/COSMO_ORCA
 
       - name: Set up Node.js for frontend VM verification
         uses: actions/setup-node@v4
@@ -47,11 +51,15 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Sync dependencies
-        run: uv sync --extra dev
+      - name: Verify lockfile and sync dependencies
+        run: |
+          uv lock --check
+          uv sync --extra dev --extra cosmors
 
-      - name: Check frontend JavaScript syntax
-        run: node --check vcw/static/app.js
+      - name: Check launcher shell and frontend JavaScript syntax
+        run: |
+          bash -n install.sh start_mac.command start_linux.sh
+          node --check vcw/static/app.js
 
       - name: Run full verification suite
-        run: .venv/bin/pytest -v
+        run: PYTHONDONTWRITEBYTECODE=1 .venv/bin/pytest -v

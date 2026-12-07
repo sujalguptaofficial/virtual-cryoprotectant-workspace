@@ -267,7 +267,10 @@ def test_stage2_autodetects_sibling_orcacosmo_and_computes_dual_acetamide_lngamm
 
     monkeypatch.delenv("VCW_ORCACOSMO_DIR", raising=False)
     monkeypatch.delenv("VCW_DISABLE_ORCA_AUTODETECT", raising=False)
-    monkeypatch.setattr(stage2_solvation, "DEFAULT_USER_ORCACOSMO_DIR", tmp_path / "isolated_user_orca")
+    if ORCA_TEST_PROFILES_DIR.resolve() == stage2_solvation.DEFAULT_SANDBOX_ORCACOSMO_DIR.resolve():
+        monkeypatch.setattr(stage2_solvation, "DEFAULT_USER_ORCACOSMO_DIR", tmp_path / "isolated_user_orca")
+    else:
+        monkeypatch.setattr(stage2_solvation, "DEFAULT_SANDBOX_ORCACOSMO_DIR", tmp_path / "isolated_sandbox_orca")
     if VT2005_SIBLING_DIR.is_dir():
         monkeypatch.delenv("VCW_VT2005_DIR", raising=False)
 

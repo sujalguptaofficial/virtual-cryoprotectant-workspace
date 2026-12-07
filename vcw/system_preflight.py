@@ -754,7 +754,9 @@ class PreflightMonitor:
             }
         )
 
-        recovery_cmds = self._combine_recovery_commands(deleted_files, missing_packages, localhost)
+        recovery_cmds = self._combine_recovery_commands(
+            deleted_files, missing_packages, missing_required, localhost
+        )
         summary_msg = self._build_summary_message(ready, deleted_files, missing_packages, deleted_optional)
 
         return {
@@ -778,9 +780,20 @@ class PreflightMonitor:
         self,
         deleted_files: list[str],
         missing_packages: list[str],
+        missing_required: list[dict[str, Any]],
         localhost: bool,
     ) -> dict[str, str]:
-        core_cmds = build_engine_install_commands(self.workspace_root, localhost)["core"]
+        core_cmds = dict(build_engine_install_commands(self.workspace_root, localhost)["core"])
+        needs_openmp = any(
+            item.get("kind") == "package"
+            and ("libomp" in str(item.get("install_mac", "")) or "libgomp1" in str(item.get("install_linux", "")))
+            for item in missing_required
+        )
+        if needs_openmp:
+            core_cmds["install_mac"] = f"brew install libomp && {core_cmds['install_mac']}"
+            core_cmds["install_linux"] = (
+                f"sudo apt-get update && sudo apt-get install -y libgomp1 && {core_cmds['install_linux']}"
+            )
         if deleted_files and missing_packages:
             file_cmds = build_file_restore_commands(
                 deleted_files, self.workspace_root, localhost, runtime_dir=self.runtime_dir
@@ -795,7 +808,7 @@ class PreflightMonitor:
                 deleted_files, self.workspace_root, localhost, runtime_dir=self.runtime_dir
             )
         if missing_packages:
-            return dict(core_cmds)
+            return core_cmds
         return {"install_mac": "", "install_linux": "", "install_windows": ""}
 
     @staticmethod
