@@ -4,6 +4,7 @@
 
   const MAX_ORCA_FILES = 20;
   const MAX_ORCA_FILE_BYTES = 2 * 1024 * 1024;
+  const NOTIFICATION_AUTO_DISMISS_MS = 4000;
 
   const STAGE_SCRIPT_META = {
     stage1: {
@@ -54,6 +55,8 @@
       hopkinsCwrCsv: "",
       literatureVitrificationCsv: ""
     },
+    userCatalogUploaded: false,
+    userPlateUploaded: false,
     activeTab: "stage1",
     pipelineBusy: false,
     customMixBusy: false,
@@ -211,7 +214,18 @@
     }, 800);
   }
 
+  let bannerAutoDismissTimer = null;
+  let demoToastAutoDismissTimer = null;
+
+  function clearBannerTimer() {
+    if (bannerAutoDismissTimer !== null) {
+      clearTimeout(bannerAutoDismissTimer);
+      bannerAutoDismissTimer = null;
+    }
+  }
+
   function showBanner(message, kind) {
+    clearBannerTimer();
     const banner = $("status-banner");
     if (!banner) return;
     const textEl = $("status-banner-text");
@@ -234,6 +248,125 @@
       banner.textContent = message;
     }
     banner.className = "status-banner" + (kind === "error" ? " is-error" : kind === "ok" ? " is-ok" : "");
+    bannerAutoDismissTimer = setTimeout(function () {
+      bannerAutoDismissTimer = null;
+      const closeBtn = $("btn-status-close");
+      if (closeBtn && typeof closeBtn.click === "function") {
+        closeBtn.click();
+      } else {
+        showBanner("", "");
+      }
+    }, NOTIFICATION_AUTO_DISMISS_MS);
+  }
+
+  function clearDemoToastTimer() {
+    if (demoToastAutoDismissTimer !== null) {
+      clearTimeout(demoToastAutoDismissTimer);
+      demoToastAutoDismissTimer = null;
+    }
+  }
+
+  function hideDemoSampleToast() {
+    clearDemoToastTimer();
+    const toast = $("demo-sample-toast");
+    if (!toast) return;
+    toast.hidden = true;
+    const textEl = $("demo-sample-toast-text");
+    if (textEl) textEl.textContent = "";
+  }
+
+  function systemFileManagerLabel() {
+    const osLbl = String((state.systemStatus && state.systemStatus.osLabel) || "").toLowerCase();
+    if (osLbl.indexOf("mac") !== -1) return "Finder";
+    if (osLbl.indexOf("win") !== -1) return "File Explorer";
+    if (osLbl.indexOf("linux") !== -1) return "your file manager";
+    const navPlat = String((typeof navigator !== "undefined" && navigator.platform) || "").toLowerCase();
+    if (navPlat.indexOf("mac") !== -1) return "Finder";
+    if (navPlat.indexOf("win") !== -1) return "File Explorer";
+    return "your file manager";
+  }
+
+  function isUsingBuiltInDemoCatalog() {
+    if (state.userCatalogUploaded) return false;
+    const inputEl = $("stage1-csv-input");
+    const cur = String((inputEl && inputEl.value) || "").trim();
+    if (!cur) return true;
+    const demo1 = String(state.demoData.vendorCatalogCsv || "").trim();
+    const demo2 = String(state.demoData.pubchemBenchmarkCsv || "").trim();
+    if (demo1 && cur === demo1) return true;
+    if (demo2 && cur === demo2) return true;
+    return false;
+  }
+
+  function activeBuiltInCatalogPath() {
+    const inputEl = $("stage1-csv-input");
+    const cur = String((inputEl && inputEl.value) || "").trim();
+    const pubchem = String(state.demoData.pubchemBenchmarkCsv || "").trim();
+    if (cur && pubchem && cur === pubchem) {
+      return "data/pubchem_cryo_benchmark.csv";
+    }
+    return "data/demo_vendor_catalog.csv";
+  }
+
+  function showDemoSampleToast(message) {
+    clearDemoToastTimer();
+    const toast = $("demo-sample-toast");
+    if (!toast) return;
+    if (!message) {
+      hideDemoSampleToast();
+      return;
+    }
+    const textEl = $("demo-sample-toast-text");
+    if (textEl) {
+      textEl.textContent = message;
+    } else {
+      toast.textContent = message;
+    }
+    toast.hidden = false;
+    demoToastAutoDismissTimer = setTimeout(function () {
+      demoToastAutoDismissTimer = null;
+      const closeBtn = $("btn-demo-toast-close");
+      if (closeBtn && typeof closeBtn.click === "function") {
+        closeBtn.click();
+      } else {
+        hideDemoSampleToast();
+      }
+    }, NOTIFICATION_AUTO_DISMISS_MS);
+  }
+
+  function notifyDemoSampleExecution(stageLabel, samplePathOverride) {
+    const samplePath = samplePathOverride || activeBuiltInCatalogPath();
+    const fmLabel = systemFileManagerLabel();
+    const stageTxt = stageLabel ? (" for " + stageLabel) : "";
+    showDemoSampleToast(
+      "As you have not uploaded a CSV file, the built-in demo sample (" +
+        samplePath +
+        ") is being executed" +
+        stageTxt +
+        ". You can find this sample dataset in the workspace data folder in " +
+        fmLabel +
+        "."
+    );
+  }
+
+  function syncFixedHeaderOffset() {
+    const hdr = $("top-header");
+    if (!hdr || typeof hdr.getBoundingClientRect !== "function") return;
+    const rect = hdr.getBoundingClientRect();
+    if (!rect || !Number.isFinite(rect.height) || rect.height < 36 || rect.height > 240) return;
+    const narrow = typeof window !== "undefined" && window.innerWidth && window.innerWidth <= 640;
+    const topGap = narrow ? 8 : 12;
+    const bottomGap = narrow ? 12 : 16;
+    const totalPx = Math.ceil(rect.height + topGap + bottomGap);
+    const shieldPx = Math.ceil(topGap + rect.height * 0.5);
+    if (
+      document.documentElement &&
+      document.documentElement.style &&
+      typeof document.documentElement.style.setProperty === "function"
+    ) {
+      document.documentElement.style.setProperty("--header-fixed-offset", totalPx + "px");
+      document.documentElement.style.setProperty("--header-shield-height", shieldPx + "px");
+    }
   }
 
   function setDismissibleBox(boxEl, textEl, message, baseClass, isOk) {
@@ -262,6 +395,11 @@
   const MODAL_IDS = ["preflight-modal", "engine-modal", "orca-modal", "code-drawer"];
 
   function openModal(id) {
+    if (id !== "preflight-modal" && state.preflight && state.preflight.readyToWork === false) {
+      const pf = $("preflight-modal");
+      if (pf) pf.hidden = false;
+      return;
+    }
     for (let i = 0; i < MODAL_IDS.length; i++) {
       if (MODAL_IDS[i] !== id) {
         const other = $(MODAL_IDS[i]);
@@ -278,6 +416,10 @@
     }
     const el = $(id);
     if (el) el.hidden = true;
+    if (state.preflight && state.preflight.readyToWork === false) {
+      const pf = $("preflight-modal");
+      if (pf) pf.hidden = false;
+    }
   }
 
   /* Ambient background: subtle hexagonal water lattice relaxing into amorphous glass near the pointer */
@@ -727,10 +869,10 @@
       writeStoredPreflightOk(true);
       setWorkspaceLocked(false);
       if (closeBtn) closeBtn.hidden = false;
-      if (titleEl) titleEl.textContent = "All required files and packages verified";
+      if (titleEl) titleEl.textContent = "System check, runtime engines, and install guide";
       if (subEl) {
         subEl.textContent =
-          "This check runs automatically once on first launch and diagnoses missing files automatically if an error ever occurs.";
+          "Required workspace files and packages are verified automatically, and live runtime engines with copy-paste setup commands are listed below.";
       }
       setDismissibleBox(
         alertBox,
@@ -772,6 +914,11 @@
           );
         }).join("");
       }
+    }
+
+    const pfEnginesGrid = $("preflight-engines-grid");
+    if (pfEnginesGrid) {
+      pfEnginesGrid.innerHTML = renderEngineGuideCardsHtml(options.focusEngine || "");
     }
 
     openModal("preflight-modal");
@@ -837,6 +984,70 @@
     }
   ];
 
+  function renderEngineGuideCardsHtml(focusKey) {
+    return DEFAULT_ENGINE_CARDS.map(function (card) {
+      const srv = (state.enginesDetail && state.enginesDetail[card.key]) || {};
+      const req = srv.required !== undefined ? Boolean(srv.required) : card.required;
+      let avail = srv.available !== undefined ? Boolean(srv.available) : false;
+      if (card.key === "rdkit") avail = state.systemStatus.rdkitAvailable;
+      if (card.key === "lightgbm") avail = state.systemStatus.lightgbmAvailable;
+      if (card.key === "cosmo_sac_vt2005") avail = state.systemStatus.vt2005Available;
+      if (card.key === "opencosmors") avail = state.systemStatus.opencosmorsAvailable && state.systemStatus.waterOrcacosmoAvailable;
+      if (card.key === "gromacs") avail = state.systemStatus.gmxAvailable;
+      if (card.key === "orca") avail = state.systemStatus.orcaAvailable;
+
+      let statusBadge = "";
+      if (card.key === "orca" && !avail) {
+        statusBadge = '<span class="prov-badge prov-orca">.inp deck export ready</span>';
+      } else if (card.key === "opencosmors" && state.systemStatus.opencosmorsAvailable && !state.systemStatus.waterOrcacosmoAvailable) {
+        statusBadge = '<span class="prov-badge prov-lit">Solver ready (add .orcacosmo)</span>';
+      } else if (avail) {
+        statusBadge = '<span class="prov-badge prov-cosmosac">Detected</span>';
+      } else if (req) {
+        statusBadge = '<span class="prov-badge prov-alert">Install required</span>';
+      } else {
+        statusBadge = '<span class="prov-badge prov-lit">Optional</span>';
+      }
+
+      const tierTag = req ? "Auto-detected (required)" : "Auto-detected (optional)";
+      const roleTxt = srv.role || card.role;
+      const macCmd = (srv.install_mac || srv.install_hint || card.install_mac).trim();
+      const linuxCmd = (srv.install_linux || card.install_linux || macCmd).trim();
+      const winCmd = (srv.install_windows || card.install_windows).trim();
+      const canCopy = !card.isNoteOnly && macCmd.indexOf("Optional:") !== 0;
+      const highlight = focusKey && String(focusKey).toLowerCase().indexOf(card.key.split("_")[0]) !== -1
+        ? " is-highlighted"
+        : "";
+
+      return (
+        '<div class="engine-guide-card' + highlight + '" data-engine-card="' + esc(card.key) + '">' +
+          '<div class="engine-card-top">' +
+            "<strong>" + esc(card.title) + "</strong>" +
+            statusBadge +
+          "</div>" +
+          '<div class="muted-meta">' + esc(tierTag) + "</div>" +
+          '<p class="helper-note">' + esc(roleTxt) + "</p>" +
+          renderOsCommandBoxes({ install_mac: macCmd, install_linux: linuxCmd, install_windows: winCmd }, canCopy) +
+        "</div>"
+      );
+    }).join("");
+  }
+
+  function focusEngineCardInPreflight(focusKey) {
+    const pfGrid = $("preflight-engines-grid");
+    if (!pfGrid) return;
+    pfGrid.innerHTML = renderEngineGuideCardsHtml(focusKey || "");
+    if (!focusKey || typeof pfGrid.querySelector !== "function") return;
+    const cardEl = pfGrid.querySelector(".engine-guide-card.is-highlighted");
+    if (cardEl && typeof cardEl.scrollIntoView === "function") {
+      try {
+        cardEl.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "nearest" });
+      } catch (_e) {
+        cardEl.scrollIntoView(true);
+      }
+    }
+  }
+
   function openEngineModal(focusKey, depErrorPayload) {
     const alertBox = $("engine-modal-alert");
     const alertText = $("engine-modal-alert-text");
@@ -857,52 +1068,7 @@
 
     const grid = $("engine-guide-grid");
     if (grid) {
-      grid.innerHTML = DEFAULT_ENGINE_CARDS.map(function (card) {
-        const srv = (state.enginesDetail && state.enginesDetail[card.key]) || {};
-        const req = srv.required !== undefined ? Boolean(srv.required) : card.required;
-        let avail = srv.available !== undefined ? Boolean(srv.available) : false;
-        if (card.key === "rdkit") avail = state.systemStatus.rdkitAvailable;
-        if (card.key === "lightgbm") avail = state.systemStatus.lightgbmAvailable;
-        if (card.key === "cosmo_sac_vt2005") avail = state.systemStatus.vt2005Available;
-        if (card.key === "opencosmors") avail = state.systemStatus.opencosmorsAvailable && state.systemStatus.waterOrcacosmoAvailable;
-        if (card.key === "gromacs") avail = state.systemStatus.gmxAvailable;
-        if (card.key === "orca") avail = state.systemStatus.orcaAvailable;
-
-        let statusBadge = "";
-        if (card.key === "orca" && !avail) {
-          statusBadge = '<span class="prov-badge prov-orca">.inp deck export ready</span>';
-        } else if (card.key === "opencosmors" && state.systemStatus.opencosmorsAvailable && !state.systemStatus.waterOrcacosmoAvailable) {
-          statusBadge = '<span class="prov-badge prov-lit">Solver ready (add .orcacosmo)</span>';
-        } else if (avail) {
-          statusBadge = '<span class="prov-badge prov-cosmosac">Detected</span>';
-        } else if (req) {
-          statusBadge = '<span class="prov-badge prov-alert">Install required</span>';
-        } else {
-          statusBadge = '<span class="prov-badge prov-lit">Optional</span>';
-        }
-
-        const tierTag = req ? "Auto-detected (required)" : "Auto-detected (optional)";
-        const roleTxt = srv.role || card.role;
-        const macCmd = (srv.install_mac || srv.install_hint || card.install_mac).trim();
-        const linuxCmd = (srv.install_linux || card.install_linux || macCmd).trim();
-        const winCmd = (srv.install_windows || card.install_windows).trim();
-        const canCopy = !card.isNoteOnly && macCmd.indexOf("Optional:") !== 0;
-        const highlight = focusKey && String(focusKey).toLowerCase().indexOf(card.key.split("_")[0]) !== -1
-          ? " is-highlighted"
-          : "";
-
-        return (
-          '<div class="engine-guide-card' + highlight + '">' +
-            '<div class="engine-card-top">' +
-              "<strong>" + esc(card.title) + "</strong>" +
-              statusBadge +
-            "</div>" +
-            '<div class="muted-meta">' + esc(tierTag) + "</div>" +
-            '<p class="helper-note">' + esc(roleTxt) + "</p>" +
-            renderOsCommandBoxes({ install_mac: macCmd, install_linux: linuxCmd, install_windows: winCmd }, canCopy) +
-          "</div>"
-        );
-      }).join("");
+      grid.innerHTML = renderEngineGuideCardsHtml(focusKey);
     }
     openModal("engine-modal");
     scheduleModalAutoRefresh();
@@ -1014,10 +1180,15 @@
         }
       }
 
+      const pfOpen = $("preflight-modal");
+      if (pfOpen && !pfOpen.hidden && $("preflight-engines-grid")) {
+        $("preflight-engines-grid").innerHTML = renderEngineGuideCardsHtml("");
+      }
       const engModal = $("engine-modal");
       if (engModal && !engModal.hidden && (options.fromRecheck || options.fromFocus)) {
         openEngineModal("", null);
       }
+      syncFixedHeaderOffset();
       return data;
     } catch (err) {
       if (err.status === undefined) {
@@ -1351,15 +1522,26 @@
   }
 
   /* Stage 1: catalog curation */
-  async function executeStage1() {
-    const csvText = $("stage1-csv-input").value.trim();
+  async function executeStage1(opts) {
+    if (state.pipelineBusy || state.customMixBusy) return false;
+    const options = opts && typeof opts === "object" && !opts.target ? opts : {};
+    let csvText = $("stage1-csv-input").value.trim();
     if (!csvText) {
-      showBanner("Paste catalog rows or click Load 22-compound demo catalog first.", "error");
-      return false;
+      state.userCatalogUploaded = false;
+      if (!state.demoData.vendorCatalogCsv) {
+        await loadDemoDataBundle(false);
+      }
+      if (state.demoData.vendorCatalogCsv) {
+        $("stage1-csv-input").value = state.demoData.vendorCatalogCsv;
+        csvText = state.demoData.vendorCatalogCsv.trim();
+      }
+    }
+    if (!options.fromDownstreamStage && isUsingBuiltInDemoCatalog()) {
+      notifyDemoSampleExecution("Stage 1");
     }
     const sig = currentStage1Signature();
     const payload = {
-      csv_text: csvText,
+      csv_text: csvText || null,
       max_penetrating_mw: parseNumericField("s1-max-pen-mw", 180.0, false),
       max_penetrating_logp: parseNumericField("s1-max-logp", 0.5, false),
       min_h_bonds: parseNumericField("s1-min-hbonds", 1, true),
@@ -1604,6 +1786,9 @@
         "error"
       );
       return false;
+    }
+    if (isUsingBuiltInDemoCatalog()) {
+      notifyDemoSampleExecution("Stage 2");
     }
     if (!(await ensureFreshStage1ForButton("btn-run-stage2", "Execute Stage 2 solvation"))) return false;
     const activeRunId = state.stage1RunId;
@@ -2118,6 +2303,9 @@
 
   async function executeStage3() {
     if (state.pipelineBusy) return false;
+    if (isUsingBuiltInDemoCatalog()) {
+      notifyDemoSampleExecution("Stage 3");
+    }
     if (!(await ensureFreshStage1ForButton("btn-run-stage3", "Run Stage 3 GROMACS & viscosity"))) return false;
     const activeRunId = state.stage1RunId;
     const activeS3Sig = currentStage3Signature();
@@ -2637,6 +2825,11 @@
       sugName = "None";
       if ($("s3-ck-sugar-select")) $("s3-ck-sugar-select").value = "None";
     }
+    if (isUsingBuiltInDemoCatalog()) {
+      notifyDemoSampleExecution("Stage 3 GROMACS");
+    } else if (!isStage1SignatureFresh()) {
+      if (!(await ensureFreshStage1ForButton("btn-run-cocktail-md", "Simulate recipe in GROMACS (253 K)"))) return false;
+    }
 
     const btn = $("btn-run-cocktail-md");
     state.cocktailBusy = true;
@@ -2644,6 +2837,7 @@
       btn.disabled = true;
       btn.textContent = "Simulating 253 K NPT...";
     }
+    showBanner("", "");
     try {
       const canRunMd = Boolean(state.systemStatus.isLocalhost && state.systemStatus.gmxAvailable);
       const res = await apiFetch("/api/pipeline/stage3/cocktail-md", {
@@ -2966,12 +3160,37 @@
   async function executeStage4() {
     if (state.pipelineBusy) return false;
     let uploadedCsv = null;
+    let notifiedDemo = false;
     if (state.stage4Mode === "upload") {
       uploadedCsv = $("s4-plate-csv-input").value.trim();
       if (!uploadedCsv) {
-        showBanner("Paste or upload a lab plate CSV, or switch to Pre-lab recipe synthesis.", "error");
-        return false;
+        state.userPlateUploaded = false;
+        if (!state.demoData.samplePlateCsv) {
+          await loadDemoDataBundle(false);
+        }
+        if (state.demoData.samplePlateCsv) {
+          $("s4-plate-csv-input").value = state.demoData.samplePlateCsv;
+          uploadedCsv = state.demoData.samplePlateCsv.trim();
+          notifyDemoSampleExecution("Stage 4", "data/sample_96well_upload.csv");
+          notifiedDemo = true;
+        } else {
+          showBanner("Paste or upload a lab plate CSV, or switch to Pre-lab recipe synthesis.", "error");
+          return false;
+        }
+      } else if (!state.userPlateUploaded) {
+        const sampleTrim = String(state.demoData.samplePlateCsv || "").trim();
+        const hopkinsTrim = String(state.demoData.hopkinsCwrCsv || "").trim();
+        if (sampleTrim && uploadedCsv === sampleTrim) {
+          notifyDemoSampleExecution("Stage 4", "data/sample_96well_upload.csv");
+          notifiedDemo = true;
+        } else if (hopkinsTrim && uploadedCsv === hopkinsTrim) {
+          notifyDemoSampleExecution("Stage 4", "data/hopkins2012_cwr_benchmark.csv");
+          notifiedDemo = true;
+        }
       }
+    }
+    if (!notifiedDemo && isUsingBuiltInDemoCatalog()) {
+      notifyDemoSampleExecution("Stage 4");
     }
     if (!(await ensureFreshStage1ForButton("btn-run-stage4", "Generate 96-well recipes"))) return false;
     const activeRunId = state.stage1RunId;
@@ -3009,7 +3228,7 @@
         btn.disabled = true;
         btn.textContent = "Curating Stage 1...";
       }
-      const ok1 = await executeStage1();
+      const ok1 = await executeStage1({ fromDownstreamStage: true });
       if (!ok1) {
         if (btn) {
           btn.disabled = false;
@@ -4235,11 +4454,30 @@
     if (cpaPct <= 0) cpaName = "None";
     if (amidePct <= 0) amideName = "None";
     if (sugarPct <= 0) sugarName = "None";
-
     let uploadedCsv = null;
+    let notifiedDemo = false;
     if (state.stage4Mode === "upload") {
-      const rawUp = $("s4-plate-csv-input").value.trim();
+      let rawUp = $("s4-plate-csv-input").value.trim();
+      if (!rawUp) {
+        state.userPlateUploaded = false;
+        if (!state.demoData.samplePlateCsv) {
+          await loadDemoDataBundle(false);
+        }
+        if (state.demoData.samplePlateCsv) {
+          $("s4-plate-csv-input").value = state.demoData.samplePlateCsv;
+          rawUp = state.demoData.samplePlateCsv.trim();
+          notifyDemoSampleExecution("Stage 4", "data/sample_96well_upload.csv");
+          notifiedDemo = true;
+        }
+      }
       if (rawUp) uploadedCsv = rawUp;
+    }
+    if (!notifiedDemo) {
+      if (isUsingBuiltInDemoCatalog()) {
+        notifyDemoSampleExecution("Stage 4");
+      } else if (!isStage1SignatureFresh()) {
+        if (!(await ensureFreshStage1ForButton("btn-score-custom-pour", "Score custom mix"))) return;
+      }
     }
     const stage2Recs = isStage2Ready() ? getStage2Records() : null;
 
@@ -4249,6 +4487,7 @@
       btn.disabled = true;
       btn.textContent = "Scoring...";
     }
+    showBanner("", "");
     try {
       const res = await apiFetch("/api/pipeline/stage4/score-mix", {
         method: "POST",
@@ -4365,7 +4604,7 @@
   }
 
   /* Event wiring */
-  function readFileInto(file, textarea, nextHint) {
+  function readFileInto(file, textarea, nextHint, uploadKind) {
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
       showBanner("CSV file exceeds 5 MB limit (" + file.name + ").", "error");
@@ -4379,6 +4618,13 @@
         return;
       }
       textarea.value = text;
+      if (uploadKind === "stage1") {
+        state.userCatalogUploaded = true;
+        hideDemoSampleToast();
+      } else if (uploadKind === "stage4") {
+        state.userPlateUploaded = true;
+        hideDemoSampleToast();
+      }
       updateStageTabProgress();
       const nonEmptyLines = text.split(/\r?\n/).filter(function (ln) { return ln.trim().length > 0; });
       const dataRows = Math.max(0, nonEmptyLines.length - 1);
@@ -4390,11 +4636,11 @@
     reader.readAsText(file);
   }
 
-  function wireCsvFileUpload(fileInputId, textareaId, dropzoneId, nextHint) {
+  function wireCsvFileUpload(fileInputId, textareaId, dropzoneId, nextHint, uploadKind) {
     const fInput = $(fileInputId);
     const tArea = $(textareaId);
     fInput.addEventListener("change", function () {
-      if (fInput.files && fInput.files[0]) readFileInto(fInput.files[0], tArea, nextHint);
+      if (fInput.files && fInput.files[0]) readFileInto(fInput.files[0], tArea, nextHint, uploadKind);
       fInput.value = "";
     });
     if (!dropzoneId) return;
@@ -4416,7 +4662,7 @@
       ev.preventDefault();
       dz.classList.remove("is-dragover");
       const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
-      if (file) readFileInto(file, tArea, nextHint);
+      if (file) readFileInto(file, tArea, nextHint, uploadKind);
     });
   }
 
@@ -4425,6 +4671,12 @@
     if (statusCloseBtn) {
       statusCloseBtn.addEventListener("click", function () {
         showBanner("", "");
+      });
+    }
+    const demoToastCloseBtn = $("btn-demo-toast-close");
+    if (demoToastCloseBtn) {
+      demoToastCloseBtn.addEventListener("click", function () {
+        hideDemoSampleToast();
       });
     }
     document.querySelectorAll("[data-dismiss-alert]").forEach(function (closeBtn) {
@@ -4454,17 +4706,33 @@
 
     document.querySelectorAll("[data-engine-open]").forEach(function (pill) {
       pill.addEventListener("click", function () {
-        openEngineModal(pill.getAttribute("data-engine-open"), null);
+        const key = pill.getAttribute("data-engine-open");
+        const pf = $("preflight-modal");
+        if (pf && !pf.hidden) {
+          focusEngineCardInPreflight(key);
+          return;
+        }
+        openEngineModal(key, null);
       });
     });
     $("btn-engine-guide").addEventListener("click", function () {
+      const pf = $("preflight-modal");
+      if (pf && !pf.hidden) {
+        focusEngineCardInPreflight("");
+        const pfGrid = $("preflight-engines-grid");
+        if (pfGrid && typeof pfGrid.scrollIntoView === "function") {
+          try {
+            pfGrid.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "nearest" });
+          } catch (_e) {
+            pfGrid.scrollIntoView(true);
+          }
+        }
+        return;
+      }
       openEngineModal("", null);
     });
     $("btn-verify-system").addEventListener("click", async function () {
       await refreshSystemStatus({ openManualCheck: true });
-    });
-    $("btn-preflight-open-guide").addEventListener("click", function () {
-      openEngineModal("", null);
     });
     $("btn-preflight-recheck").addEventListener("click", async function () {
       const btn = $("btn-preflight-recheck");
@@ -4485,7 +4753,7 @@
       } catch (_e) {
         // Handled by apiFetch
       } finally {
-        if (btn) btn.textContent = "Re-check files now";
+        if (btn) btn.textContent = "Re-check system now";
       }
     });
     $("btn-engine-recheck").addEventListener("click", async function () {
@@ -4507,6 +4775,13 @@
       const copyBtn = ev.target && ev.target.closest ? ev.target.closest("[data-copy-cmd]") : null;
       if (copyBtn) copyCommandText(copyBtn.getAttribute("data-copy-cmd"), "preflight-copy-feedback");
     });
+    const pfEnginesGrid = $("preflight-engines-grid");
+    if (pfEnginesGrid) {
+      pfEnginesGrid.addEventListener("click", function (ev) {
+        const copyBtn = ev.target && ev.target.closest ? ev.target.closest("[data-copy-cmd]") : null;
+        if (copyBtn) copyCommandText(copyBtn.getAttribute("data-copy-cmd"), "preflight-copy-feedback");
+      });
+    }
 
     window.addEventListener("focus", function () {
       if (!state.pipelineBusy && !state.customMixBusy) {
@@ -4521,8 +4796,10 @@
 
     let resizeTimer = null;
     window.addEventListener("resize", function () {
+      syncFixedHeaderOffset();
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(function () {
+        syncFixedHeaderOffset();
         if (state.activeTab === "stage2") drawSigmaCanvas();
         if (state.activeTab === "stage3") drawViewer3dFrame();
       }, 120);
@@ -4532,6 +4809,7 @@
     $("btn-load-demo-catalog").addEventListener("click", async function () {
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.vendorCatalogCsv) {
+        state.userCatalogUploaded = false;
         $("stage1-csv-input").value = state.demoData.vendorCatalogCsv;
         updateStageTabProgress();
         showBanner("Loaded the 22-compound demo catalog. Click Execute Stage 1 filter to curate candidates.", "ok");
@@ -4540,12 +4818,21 @@
     $("btn-load-pubchem-catalog").addEventListener("click", async function () {
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.pubchemBenchmarkCsv) {
+        state.userCatalogUploaded = false;
         $("stage1-csv-input").value = state.demoData.pubchemBenchmarkCsv;
         updateStageTabProgress();
         showBanner("Loaded the 32-row PubChem PUG-REST benchmark catalog. Click Execute Stage 1 filter to curate candidates.", "ok");
       }
     });
-    $("stage1-csv-input").addEventListener("input", updateStageTabProgress);
+    $("stage1-csv-input").addEventListener("input", function () {
+      const cur = $("stage1-csv-input").value.trim();
+      const demo1 = String(state.demoData.vendorCatalogCsv || "").trim();
+      const demo2 = String(state.demoData.pubchemBenchmarkCsv || "").trim();
+      if (!cur || (demo1 && cur === demo1) || (demo2 && cur === demo2)) {
+        state.userCatalogUploaded = false;
+      }
+      updateStageTabProgress();
+    });
     ["s1-max-pen-mw", "s1-max-logp", "s1-min-hbonds", "s1-max-extra-mw"].forEach(function (fieldId) {
       $(fieldId).addEventListener("input", updateStageTabProgress);
       $(fieldId).addEventListener("change", updateStageTabProgress);
@@ -4554,13 +4841,15 @@
       "stage1-file-input",
       "stage1-csv-input",
       "stage1-dropzone",
-      "Click Execute Stage 1 filter to curate candidates."
+      "Click Execute Stage 1 filter to curate candidates.",
+      "stage1"
     );
     wireCsvFileUpload(
       "s4-file-input",
       "s4-plate-csv-input",
       "s4-upload-box",
-      "Click Generate 96-well recipes."
+      "Click Generate 96-well recipes.",
+      "stage4"
     );
     $("btn-run-stage1").addEventListener("click", executeStage1);
     $("btn-next-stage2").addEventListener("click", advanceToStage2);
@@ -4841,6 +5130,7 @@
     $("btn-load-hopkins-plate").addEventListener("click", async function () {
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.hopkinsCwrCsv) {
+        state.userPlateUploaded = false;
         $("s4-plate-csv-input").value = state.demoData.hopkinsCwrCsv;
         showBanner("Loaded the 38-row Hopkins et al. (Cryobiology 2012, PMC3500404) CWR benchmark plate.", "ok");
       }
@@ -4848,6 +5138,7 @@
     $("btn-load-sample-plate").addEventListener("click", async function () {
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.samplePlateCsv) {
+        state.userPlateUploaded = false;
         $("s4-plate-csv-input").value = state.demoData.samplePlateCsv;
         showBanner("Loaded the example plate format (illustrative values).", "ok");
       }
@@ -4968,6 +5259,14 @@
     updateVesselLayersSvg(0, 0, 0, 100, false);
     refreshSmilesDatalist();
     bindEvents();
+    syncFixedHeaderOffset();
+    if (typeof ResizeObserver === "function" && $("top-header")) {
+      try {
+        new ResizeObserver(syncFixedHeaderOffset).observe($("top-header"));
+      } catch (_e) {
+        // Ignore observer limits
+      }
+    }
     syncStageFlowButtons();
     await refreshSystemStatus({});
     if (state.preflight.readyToWork) {

@@ -114,8 +114,18 @@ def test_open_ui_removes_login_noncommercial_pill_and_stage2_duplicate_engine_li
     assert "body::before" not in css_text
     header_rule = re.search(r"\.top-header\s*\{([^}]*)\}", css_text, flags=re.DOTALL)
     assert header_rule is not None
-    assert "position: relative" in header_rule.group(1)
+    assert "position: fixed" in header_rule.group(1)
     assert "position: sticky" not in header_rule.group(1)
+    shield_rule = re.search(r"\.top-header-shield\s*\{([^}]*)\}", css_text, flags=re.DOTALL)
+    assert shield_rule is not None
+    assert "position: fixed" in shield_rule.group(1)
+    assert "var(--header-shield-height" in shield_rule.group(1)
+    assert "backdrop-filter" not in shield_rule.group(1)
+    assert "blur(" not in shield_rule.group(1)
+    banner_rule = re.search(r"\.status-banner\s*\{([^}]*)\}", css_text, flags=re.DOTALL)
+    assert banner_rule is not None
+    for prop in ("position: fixed", "right: 20px", "bottom: 20px"):
+        assert prop in banner_rule.group(1)
 
     pos_controls = html_text.index('id="stage4-controls-card"')
     pos_preview = html_text.index('id="stage4-plate-vessel-grid"')
@@ -1128,3 +1138,554 @@ def test_stage4_calibration_explorer_and_custom_mix_scoring_parity(
     )
     assert r_rfc_https.status_code == 200
     monkeypatch.delenv("VCW_SHARE_MODE", raising=False)
+
+
+def test_fixed_header_system_check_consolidation_enlarged_stages_and_4s_notifications(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    html_text = (REPO_ROOT / "vcw" / "static" / "index.html").read_text(encoding="utf-8")
+    css_text = (REPO_ROOT / "vcw" / "static" / "styles.css").read_text(encoding="utf-8")
+
+    # 1. System engines & Install guide live inside preflight-modal (System check), not out on the main workspace
+    gate_start = html_text.index('id="workspace-gate-wrap"')
+    preflight_start = html_text.index('id="preflight-modal"')
+    engine_modal_start = html_text.index('id="engine-modal"')
+    runtime_strip_pos = html_text.index('id="runtime-strip"')
+    btn_guide_pos = html_text.index('id="btn-engine-guide"')
+    preflight_engines_pos = html_text.index('id="preflight-engines-grid"')
+    assert gate_start < preflight_start < runtime_strip_pos < btn_guide_pos < preflight_engines_pos < engine_modal_start
+
+    # 2. Enlarged & highlighted Stage 1 to 4 tab buttons and lower-left demo sample toast styles
+    stage_tab_rule = re.search(r"\n\.stage-tab\s*\{([^}]*)\}", css_text, flags=re.DOTALL)
+    assert stage_tab_rule is not None
+    assert "min-height: 94px" in stage_tab_rule.group(1)
+    assert "padding: 19px 22px" in stage_tab_rule.group(1)
+    assert "rgba(197, 155, 56," in stage_tab_rule.group(1)
+
+    stage_name_rule = re.search(r"\n\.stage-name\s*\{([^}]*)\}", css_text, flags=re.DOTALL)
+    assert stage_name_rule is not None
+    assert "font-size: 1.07rem" in stage_name_rule.group(1)
+
+    toast_rule = re.search(r"\.demo-sample-toast\s*\{([^}]*)\}", css_text, flags=re.DOTALL)
+    assert toast_rule is not None
+    for prop in ("position: fixed", "left: 20px", "bottom: 20px"):
+        assert prop in toast_rule.group(1)
+
+    # 3. Node VM verification of 4000 ms auto-dismiss, timer reset, lower-left demo sample toast across Stages 1-4,
+    #    OS file manager labels, custom CSV upload suppression, and System check integrated engines/install guide
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        pytest.skip("node not installed")
+
+    ctx = make_isolated_app(tmp_path, monkeypatch)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+    demo = client.get("/api/demo-data").json()
+    sys_status = client.get("/api/system/status").json()
+    s1 = client.post("/api/pipeline/stage1", json={"csv_text": demo["demo_vendor_catalog_csv"]}).json()
+    s2 = client.post("/api/pipeline/stage2", json={"candidates": s1["candidates"]}).json()
+    s3 = client.post("/api/pipeline/stage3", json={"candidates": s1["candidates"][:3], "run_gmx_solvate": False}).json()
+    ck = client.post(
+        "/api/pipeline/stage3/cocktail-md",
+        json={
+            "penetrating_cpa_name": "Dimethyl sulfoxide",
+            "penetrating_cpa_pct": 24.0,
+            "amide_modulator_name": "Formamide",
+            "amide_modulator_pct": 14.0,
+            "extracellular_sugar_name": "D-(+)-Trehalose",
+            "extracellular_sugar_pct": 6.0,
+            "run_gmx_md": False,
+        },
+    ).json()
+    s4 = client.post("/api/pipeline/stage4", json={"candidates": s1["candidates"], "solvation_records": s2["records"]}).json()
+
+    payload_path = tmp_path / "notif_vm_payloads.json"
+    payload_path.write_text(
+        json.dumps({"sys_status": sys_status, "demo": demo, "s1": s1, "s2": s2, "s3": s3, "ck": ck, "s4": s4}),
+        encoding="utf-8",
+    )
+
+    vm_script = """
+    const fs = require("fs");
+    const vm = require("vm");
+    const payloads = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+    const html = fs.readFileSync("vcw/static/index.html", "utf8");
+    const js = fs.readFileSync("vcw/static/app.js", "utf8");
+
+    let nowMs = 0;
+    let nextTimerId = 1;
+    const timers = new Map();
+    function fakeSetTimeout(fn, delay) {
+      const id = nextTimerId++;
+      timers.set(id, { fn, due: nowMs + Number(delay || 0) });
+      return id;
+    }
+    function fakeClearTimeout(id) {
+      timers.delete(id);
+    }
+    function advanceTime(deltaMs) {
+      const target = nowMs + deltaMs;
+      while (true) {
+        let earliestId = null;
+        let earliestDue = Infinity;
+        for (const [id, entry] of timers.entries()) {
+          if (entry.due <= target && entry.due < earliestDue) {
+            earliestDue = entry.due;
+            earliestId = id;
+          }
+        }
+        if (earliestId === null) break;
+        const item = timers.get(earliestId);
+        timers.delete(earliestId);
+        nowMs = item.due;
+        item.fn();
+      }
+      nowMs = target;
+    }
+
+    const elements = {};
+    const listeners = {};
+    let osOverride = "macOS";
+    let statusCloseClicks = 0;
+    let demoCloseClicks = 0;
+    let copiedCmd = "";
+    let headerHeight = 62;
+
+    function makeEl(id) {
+      return {
+        id,
+        value: "",
+        textContent: "",
+        innerHTML: "",
+        className: "",
+        title: "",
+        options: [],
+        selectedOptions: [],
+        hidden: id === "panel-stage2" || id === "panel-stage3" || id === "panel-stage4" || id === "status-banner" || id === "demo-sample-toast" || id.endsWith("-modal") || id === "code-drawer",
+        disabled: false,
+        checked: false,
+        files: [],
+        style: {
+          _props: {},
+          setProperty(k, v) { this._props[k] = String(v); },
+          getPropertyValue(k) { return this._props[k] || ""; }
+        },
+        attrs: {},
+        children: [],
+        get firstChild() { return this.children[0] || null; },
+        classList: {
+          _s: new Set(),
+          add(c) { this._s.add(c); },
+          remove(c) { this._s.delete(c); },
+          toggle(c, f) {
+            if (f === undefined) { this._s.has(c) ? this._s.delete(c) : this._s.add(c); }
+            else if (f) this._s.add(c); else this._s.delete(c);
+          },
+          contains(c) { return this._s.has(c); }
+        },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        getAttribute(k) { return this.attrs[k] || ""; },
+        removeAttribute(k) { delete this.attrs[k]; },
+        appendChild(ch) { this.children.push(ch); return ch; },
+        removeChild(ch) { const i = this.children.indexOf(ch); if (i >= 0) this.children.splice(i, 1); return ch; },
+        remove() {},
+        click() {
+          if (this.id === "btn-status-close") statusCloseClicks += 1;
+          if (this.id === "btn-demo-toast-close") demoCloseClicks += 1;
+          const fn = listeners[this.id + ":click"];
+          if (fn) return fn({ preventDefault(){}, stopPropagation(){}, target: this });
+        },
+        addEventListener(ev, fn) { listeners[this.id + ":" + ev] = fn; },
+        getBoundingClientRect() {
+          if (this.id === "top-header") return { left: 0, top: 12, width: 1292, height: headerHeight };
+          return { left: 0, top: 0, width: 880, height: 360 };
+        },
+        setPointerCapture() {},
+        getContext() {
+          const noop = () => {};
+          return {
+            setTransform: noop, clearRect: noop, fillRect: noop, beginPath: noop, moveTo: noop,
+            lineTo: noop, stroke: noop, fill: noop, arc: noop, save: noop, restore: noop,
+            translate: noop, rotate: noop, setLineDash: noop, fillText: noop, closePath: noop,
+            createRadialGradient: () => ({ addColorStop: noop })
+          };
+        }
+      };
+    }
+
+    for (const m of html.matchAll(/\\bid="([^"]+)"/g)) elements[m[1]] = makeEl(m[1]);
+    elements["s1-max-pen-mw"].value = "180.0";
+    elements["s1-max-logp"].value = "0.5";
+    elements["s1-min-hbonds"].value = "1";
+    elements["s1-max-extra-mw"].value = "600.0";
+    elements["s3-ck-cpa-pct"].value = "24.0";
+    elements["s3-ck-amide-pct"].value = "14.0";
+    elements["s3-ck-sugar-pct"].value = "6.0";
+    elements["s4-beta"].value = "1.2";
+    elements["s4-viability-floor"].value = "70.0";
+
+    const modeLitBtn = makeEl("btn-s4-mode-lit");
+    modeLitBtn.setAttribute("data-s4-mode", "literature");
+    const modeUploadBtn = makeEl("btn-s4-mode-upload");
+    modeUploadBtn.setAttribute("data-s4-mode", "upload");
+    elements["badge-gromacs"].setAttribute("data-engine-open", "gromacs");
+    elements["badge-rdkit"].setAttribute("data-engine-open", "rdkit");
+    let simulateLockedPreflight = false;
+    const docRoot = makeEl("html");
+    const winListeners = {};
+
+    const sandbox = {
+      console, Math, Number, String, Boolean, Array, Object, Promise, Error, Set, Map, JSON, parseFloat, parseInt, isFinite,
+      setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
+      setInterval: () => 1, clearInterval: () => {}, requestAnimationFrame: () => 1,
+      DOMParser: function() { return { parseFromString: () => ({ querySelector: () => null, querySelectorAll: () => [] }) }; },
+      XMLSerializer: function() { return { serializeToString: () => "<svg/>" }; },
+      FormData: function(){}, Blob: function(){},
+      FileReader: function() {
+        this.readAsText = function(f) {
+          if (this.onload) this.onload({ target: { result: f._text || "" } });
+        };
+      },
+      URL: { createObjectURL: () => "blob:1", revokeObjectURL: () => {} },
+      navigator: {
+        platform: "MacIntel",
+        clipboard: { writeText: async (txt) => { copiedCmd = txt; } }
+      },
+      fetch: async (url, opts) => {
+        let bodyObj = null;
+        if (opts && typeof opts.body === "string") {
+          try { bodyObj = JSON.parse(opts.body); } catch (_e) {}
+        }
+        let data = {};
+        if (url.includes("/api/system/status") || url.includes("/api/system/preflight")) {
+          if (simulateLockedPreflight) {
+            data = Object.assign({}, payloads.sys_status, {
+              os_label: osOverride,
+              rdkit_available: false,
+              preflight: {
+                ready_to_work: false,
+                verified: false,
+                already_verified: false,
+                missing_required: [{
+                  kind: "package",
+                  name: "rdkit",
+                  status: "not_installed",
+                  reason: "Required Python package 'rdkit' is not installed.",
+                  install_mac: "uv sync --inexact",
+                  install_windows: "uv sync --inexact"
+                }],
+                summary_message: "Required Python packages are missing (rdkit)."
+              }
+            });
+          } else {
+            data = Object.assign({}, payloads.sys_status, { os_label: osOverride });
+          }
+        } else if (url.includes("/api/demo-data")) data = payloads.demo;
+        else if (url.includes("/api/pipeline/stage1")) data = payloads.s1;
+        else if (url.includes("/api/pipeline/stage2")) data = payloads.s2;
+        else if (url.includes("/api/pipeline/stage3/cocktail-md")) data = payloads.ck;
+        else if (url.includes("/api/pipeline/stage3")) data = payloads.s3;
+        else if (url.includes("/api/pipeline/stage4/score-mix")) {
+          data = { well: Object.assign({}, payloads.s4.wells[0], { well_id: "CUSTOM", water_pct: bodyObj.water_pct }) };
+        }
+        else if (url.includes("/api/pipeline/stage4")) data = payloads.s4;
+        return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data };
+      },
+      document: {
+        readyState: "complete", hidden: false, documentElement: docRoot, body: makeEl("body"),
+        getElementById(id) { if (!elements[id]) elements[id] = makeEl(id); return elements[id]; },
+        createElement: (t) => makeEl(t), createElementNS: (_ns, t) => makeEl(t),
+        querySelector: () => null,
+        querySelectorAll: (sel) => {
+          if (sel === "[data-s4-mode]") return [modeLitBtn, modeUploadBtn];
+          if (sel === "[data-engine-open]") return [elements["badge-rdkit"], elements["badge-gromacs"]];
+          return [];
+        },
+        addEventListener: () => {}
+      },
+      window: {
+        devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900,
+        scrollTo: () => {}, matchMedia: () => ({ matches: true }),
+        addEventListener: (ev, fn) => { winListeners[ev] = fn; }
+      }
+    };
+    vm.runInNewContext(js, sandbox);
+
+    (async () => {
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+
+      // A. Fixed header offset and capsule spandrel shield height synced dynamically from top-header bounding height
+      if (docRoot.style.getPropertyValue("--header-fixed-offset") !== "90px") process.exit(10);
+      if (docRoot.style.getPropertyValue("--header-shield-height") !== "43px") process.exit(40);
+      headerHeight = 104;
+      winListeners["resize"]();
+      if (docRoot.style.getPropertyValue("--header-fixed-offset") !== "132px") process.exit(11);
+      if (docRoot.style.getPropertyValue("--header-shield-height") !== "64px") process.exit(41);
+
+      // B. Clicking System check opens preflight-modal; clicking an engine badge highlights its card in-place without closing System check
+      await elements["btn-verify-system"].click();
+      if (elements["preflight-modal"].hidden !== false) process.exit(12);
+      const pfGuides = elements["preflight-engines-grid"].innerHTML;
+      for (const reqTitle of ["RDKit cheminformatics", "LightGBM + scikit-learn", "COSMO-SAC + NIST VT-2005", "openCOSMO-RS (openCOSMORS24a)", "GROMACS (gmx solvate / grompp)", "ORCA 6 quantum chemistry"]) {
+        if (!pfGuides.includes(reqTitle)) process.exit(13);
+      }
+      elements["badge-gromacs"].click();
+      if (elements["preflight-modal"].hidden !== false || elements["engine-modal"].hidden !== true) process.exit(42);
+      if (!elements["preflight-engines-grid"].innerHTML.includes('class="engine-guide-card is-highlighted" data-engine-card="gromacs"')) process.exit(43);
+      elements["btn-engine-guide"].click();
+      if (elements["preflight-modal"].hidden !== false || elements["engine-modal"].hidden !== true) process.exit(44);
+
+      const copyMatch = pfGuides.match(/data-copy-cmd="([^"]+)"/);
+      if (!copyMatch) process.exit(14);
+      listeners["preflight-engines-grid:click"]({ target: { closest: () => ({ getAttribute: () => copyMatch[1] }) } });
+      await new Promise((r) => setImmediate(r));
+      if (!copiedCmd) process.exit(15);
+      elements["preflight-modal"].hidden = true;
+
+      // B2. Locked preflight state cannot be bypassed or soft-locked via engine badges or guide buttons
+      simulateLockedPreflight = true;
+      await elements["btn-verify-system"].click();
+      if (elements["preflight-modal"].hidden !== false) process.exit(45);
+      elements["badge-rdkit"].click();
+      elements["btn-engine-guide"].click();
+      if (elements["preflight-modal"].hidden !== false || elements["engine-modal"].hidden !== true) process.exit(46);
+      simulateLockedPreflight = false;
+      await elements["btn-verify-system"].click();
+      elements["preflight-modal"].hidden = true;
+
+      // C. Clicking Stage 3 GROMACS randomly before running Stage 1 pops lower-left demo toast + status banner,
+      //    both stay visible at 3999 ms, and both auto-click their cross buttons at 4000 ms!
+      const prevStatusClicks = statusCloseClicks;
+      const prevDemoClicks = demoCloseClicks;
+      await elements["btn-run-stage3"].click();
+      if (elements["demo-sample-toast"].hidden !== false) process.exit(16);
+      if (!elements["demo-sample-toast-text"].textContent.includes("data/demo_vendor_catalog.csv")) process.exit(17);
+      if (!elements["demo-sample-toast-text"].textContent.includes("for Stage 3.")) process.exit(18);
+      if (!elements["demo-sample-toast-text"].textContent.includes("Finder")) process.exit(19);
+      if (elements["status-banner"].hidden !== false) process.exit(20);
+
+      advanceTime(3999);
+      if (elements["demo-sample-toast"].hidden !== false || elements["status-banner"].hidden !== false) process.exit(21);
+      advanceTime(1);
+      if (elements["demo-sample-toast"].hidden !== true || elements["status-banner"].hidden !== true) process.exit(22);
+      if (statusCloseClicks !== prevStatusClicks + 1 || demoCloseClicks !== prevDemoClicks + 1) process.exit(23);
+
+      // D. Rapid notification re-trigger at 2500 ms resets the 4000 ms countdown without premature dismissal
+      await elements["btn-run-stage1"].click();
+      advanceTime(2500);
+      if (elements["status-banner"].hidden !== false || elements["demo-sample-toast"].hidden !== false) process.exit(24);
+      await elements["btn-run-stage2"].click();
+      if (!elements["demo-sample-toast-text"].textContent.includes("for Stage 2.")) process.exit(25);
+      advanceTime(2000); // 4500 ms since first click, only 2000 ms since second click -> MUST still be visible!
+      if (elements["status-banner"].hidden !== false || elements["demo-sample-toast"].hidden !== false) process.exit(26);
+      advanceTime(2000); // 4000 ms since second click -> now dismissed!
+      if (elements["status-banner"].hidden !== true || elements["demo-sample-toast"].hidden !== true) process.exit(27);
+
+      // E. Windows OS reports 'File Explorer' and Stage 3 Cocktail GROMACS button triggers lower-left demo toast
+      osOverride = "Windows";
+      await elements["btn-verify-system"].click();
+      elements["preflight-modal"].hidden = true;
+      await elements["btn-run-cocktail-md"].click();
+      if (elements["demo-sample-toast"].hidden !== false) process.exit(28);
+      if (!elements["demo-sample-toast-text"].textContent.includes("File Explorer")) process.exit(29);
+      if (!elements["demo-sample-toast-text"].textContent.includes("for Stage 3 GROMACS")) process.exit(30);
+      // Manual cross button click dismisses immediately and clears timer
+      elements["btn-demo-toast-close"].click();
+      if (elements["demo-sample-toast"].hidden !== true) process.exit(31);
+      advanceTime(5000);
+
+      // F. Clearing Stage 1 CSV input to empty and clicking Execute Stage 1 filter auto-restores demo CSV without error
+      elements["stage1-csv-input"].value = "";
+      listeners["stage1-csv-input:input"]();
+      await elements["btn-run-stage1"].click();
+      if (!elements["stage1-csv-input"].value.includes("Dimethyl sulfoxide")) process.exit(32);
+      if (elements["demo-sample-toast"].hidden !== false) process.exit(33);
+      advanceTime(4000);
+
+      // G. Stage 4 empty upload mode auto-loads sample_96well_upload.csv and notifies user instead of failing
+      modeUploadBtn.click();
+      elements["s4-plate-csv-input"].value = "";
+      await elements["btn-run-stage4"].click();
+      if (!elements["s4-plate-csv-input"].value.trim()) process.exit(34);
+      if (elements["demo-sample-toast"].hidden !== false) process.exit(35);
+      if (!elements["demo-sample-toast-text"].textContent.includes("data/sample_96well_upload.csv")) process.exit(36);
+      advanceTime(4000);
+      modeLitBtn.click();
+
+      // H. Uploading a real user CSV suppresses the 'not uploaded' demo toast across all stages,
+      //    and Stage 4 Score custom mix in empty upload mode auto-loads sample_96well_upload.csv with toast
+      listeners["stage1-dropzone:drop"]({
+        preventDefault(){},
+        dataTransfer: { files: [{ name: "my_custom_catalog.csv", size: 128, _text: "catalog_id,chemical_name,smiles\\nU1,DMSO,CS(C)=O\\nU2,Formamide,NC=O\\n" }] }
+      });
+      advanceTime(4000);
+      await elements["btn-run-cocktail-md"].click();
+      if (elements["demo-sample-toast"].hidden !== true) process.exit(47);
+      advanceTime(4000);
+      await elements["btn-run-stage1"].click();
+      if (elements["demo-sample-toast"].hidden !== true) process.exit(37);
+      await elements["btn-run-stage3"].click();
+      if (elements["demo-sample-toast"].hidden !== true) process.exit(38);
+      advanceTime(4000);
+
+      modeUploadBtn.click();
+      elements["s4-plate-csv-input"].value = "";
+      elements["pour-cpa"].value = "24.0";
+      await elements["btn-score-custom-pour"].click();
+      if (!elements["s4-plate-csv-input"].value.trim()) process.exit(48);
+      if (elements["demo-sample-toast"].hidden !== false) process.exit(49);
+      if (!elements["demo-sample-toast-text"].textContent.includes("data/sample_96well_upload.csv")) process.exit(50);
+      advanceTime(4000);
+      modeLitBtn.click();
+    })().catch((e) => { console.error(e); process.exit(1); });
+    """
+    runner_path = tmp_path / "notif_vm_runner.js"
+    runner_path.write_text(vm_script, encoding="utf-8")
+    proc = subprocess.run(
+        [node_bin, str(runner_path), str(payload_path)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert proc.returncode == 0, f"4s notification and system check VM test failed ({proc.returncode}):\n{proc.stderr}"
+
+
+def test_welcome_banner_auto_setup_layer_summary_and_stepwise_readme(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import run_workspace
+
+    # 1. Welcome banner and --layer completion banners (both with missing downloads and all-present)
+    welcome = run_workspace.format_welcome_banner()
+    assert "Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta" in welcome
+    assert "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace" in welcome
+
+    parsed = run_workspace.parse_auto_downloaded_items("RDKit; openCOSMO-RS; RDKit;  GROMACS  ;")
+    assert parsed == ["RDKit", "openCOSMO-RS", "GROMACS"]
+
+    ready_with_dl = run_workspace.format_ready_banner("http://127.0.0.1:8765", parsed)
+    assert ready_with_dl.count("--layer") >= 10
+    assert "Thank you, your setup is now ready." in ready_with_dl
+    assert "were missing from your system and have now been automatically downloaded" in ready_with_dl
+    assert "- openCOSMO-RS" in ready_with_dl
+    assert "http://127.0.0.1:8765" in ready_with_dl
+
+    ready_clean = run_workspace.format_ready_banner("http://127.0.0.1:8765", [])
+    assert ready_clean.count("--layer") >= 10
+    assert "Thank you, your setup is now ready." in ready_clean
+    assert "were missing from your system" not in ready_clean
+    assert "http://127.0.0.1:8765" in ready_clean
+
+    # 2. Automatic missing-file git recovery in auto_fulfill_missing_requirements
+    mini_repo = tmp_path / "mini_vcw"
+    (mini_repo / "data").mkdir(parents=True)
+    (mini_repo / "vcw" / "static").mkdir(parents=True)
+    for rel, _ in run_workspace.REQUIRED_WORKSPACE_FILES:
+        shutil.copyfile(REPO_ROOT / rel, mini_repo / rel)
+    git_env = {
+        "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(["git", "init", "-q"], cwd=str(mini_repo), env=git_env, check=True)
+    subprocess.run(["git", "add", "."], cwd=str(mini_repo), env=git_env, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(mini_repo), env=git_env, check=True)
+
+    (mini_repo / "data" / "demo_vendor_catalog.csv").unlink()
+    monkeypatch.setenv("VCW_DISABLE_VT2005_AUTODETECT", "1")
+    monkeypatch.setenv("VCW_DISABLE_ORCA_AUTODETECT", "1")
+    dl_items = run_workspace.auto_fulfill_missing_requirements(
+        workspace_root=mini_repo, vault_dir=tmp_path / "empty_vault"
+    )
+    assert (mini_repo / "data" / "demo_vendor_catalog.csv").is_file()
+    assert any("Required workspace modules and reference datasets" in x for x in dl_items)
+
+    # 3. Launcher script smoke run (--help exits 0 after printing welcome banner and running 6 system checks)
+    launcher = REPO_ROOT / ("start_mac.command" if shutil.which("sw_vers") else "start_linux.sh")
+    env_copy = dict(
+        PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+        HOME=str(Path.home()),
+        VCW_SKIP_SYSTEM_BINARY_INSTALL="1",
+        VCW_DISABLE_VT2005_AUTODETECT="1",
+        VCW_DISABLE_ORCA_AUTODETECT="1",
+    )
+    proc = subprocess.run(
+        ["/bin/bash", str(launcher), "--help"],
+        cwd=str(REPO_ROOT),
+        env=env_copy,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Launcher --help failed:\n{proc.stdout}\n{proc.stderr}"
+    assert "Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta" in proc.stdout
+    for step_idx in range(1, 7):
+        assert f"[{step_idx}/6]" in proc.stdout
+
+    # 4. Stepwise README clarity, big block-letter THANK YOU banner, VCW_REPO_CLONED tracking, and exact GitHub URL checks
+    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "<repository-url>" not in readme_text
+    assert "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" in readme_text
+    assert "##### #   #   ###   #   # #   #   #   #  ###  #   #" in readme_text
+    assert "VCW_REPO_CLONED" in readme_text
+    assert "&& cd /d virtual-cryoprotectant-workspace &&" in readme_text
+    assert "### Step 1:" in readme_text
+    assert "### Step 2:" in readme_text
+    assert "### Step 3:" in readme_text
+    assert "start_windows.bat" in readme_text
+    assert "--layer" in readme_text
+
+    # 5. Honest profile verification notes when profiles are absent & non-git recovery archive restore
+    empty_home = tmp_path / "clean_home"
+    empty_home.mkdir()
+    honest_proc = subprocess.run(
+        ["/bin/bash", str(launcher), "--help"],
+        cwd=str(REPO_ROOT),
+        env={
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            "HOME": str(empty_home),
+            "VCW_SKIP_SYSTEM_BINARY_INSTALL": "1",
+            "VCW_VT2005_DIR": str(tmp_path / "missing_vt"),
+            "VCW_ORCACOSMO_DIR": str(tmp_path / "missing_orca"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert honest_proc.returncode == 0
+    assert "[OK] COSMO-SAC sigma profiles verified." not in honest_proc.stdout
+    assert "[OK] ORCA .orcacosmo solvation profiles verified." not in honest_proc.stdout
+
+    # 6. Non-git recovery archive self-healing & port-collision helpers
+    zip_repo = tmp_path / "zip_vcw"
+    (zip_repo / "data").mkdir(parents=True)
+    (zip_repo / "vcw" / "static").mkdir(parents=True)
+    for rel, _ in run_workspace.REQUIRED_WORKSPACE_FILES:
+        shutil.copyfile(REPO_ROOT / rel, zip_repo / rel)
+    rt_snap = tmp_path / "snap_rt"
+    snap_mon = run_workspace.PreflightMonitor(runtime_dir=rt_snap, workspace_root=zip_repo)
+    snap_mon.evaluate(localhost=True)
+    assert (rt_snap / run_workspace.RECOVERY_ARCHIVE_NAME).is_file()
+    (zip_repo / "data" / "sample_96well_upload.csv").unlink()
+    restored_from_tar = run_workspace.restore_missing_workspace_files(workspace_root=zip_repo, runtime_dir=rt_snap)
+    assert (zip_repo / "data" / "sample_96well_upload.csv").is_file()
+    assert restored_from_tar == ["Required workspace modules and reference datasets"]
+
+    import socket as _sock
+
+    with _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM) as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen(1)
+        busy_port = occupied.getsockname()[1]
+        assert run_workspace._is_port_listening("127.0.0.1", busy_port) is True
+        assert run_workspace._is_vcw_running_at("127.0.0.1", busy_port, timeout_seconds=0.3) is False
+        alt_port = run_workspace._find_next_available_port("127.0.0.1", busy_port)
+        assert alt_port is not None and alt_port != busy_port
+
+

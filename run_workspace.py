@@ -6,17 +6,58 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import importlib
+import importlib.util
+import json
 import os
+import platform
+import shutil
 import socket
+import subprocess
+import tarfile
 import threading
 import time
+import urllib.error
+import urllib.request
 import webbrowser
+from pathlib import Path
 
 import uvicorn
 
-from vcw.system_preflight import PreflightMonitor
+from vcw.system_preflight import (
+    COSMOSAC_GIT_URL,
+    DEFAULT_RUNTIME_DIR,
+    DEFAULT_VAULT_DIR,
+    OPENCOSMORS_GIT_URL,
+    RECOVERY_ARCHIVE_NAME,
+    REQUIRED_PACKAGES,
+    REQUIRED_WORKSPACE_FILES,
+    WORKSPACE_ROOT,
+    PreflightMonitor,
+)
 
 LOOPBACK_BIND_HOSTS = {"127.0.0.1", "localhost", "::1"}
+GITHUB_REPO_URL = "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace"
+
+THANK_YOU_BANNER = (
+    "\n==============================================================================\n"
+    "  ##### #   #   ###   #   # #   #   #   #  ###  #   #\n"
+    "    #   #   #  #   #  ##  # #  #     # #  #   # #   #\n"
+    "    #   #####  #####  # # # ###       #   #   # #   #\n"
+    "    #   #   #  #   #  #  ## #  #      #   #   # #   #\n"
+    "    #   #   #  #   #  #   # #   #     #    ###   ###\n"
+    "\n"
+    "  Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta\n"
+    f"  {GITHUB_REPO_URL}\n"
+    "=============================================================================="
+)
+
+LAYER_DIVIDER = (
+    "--layer --layer --layer --layer --layer --layer --layer --layer --layer --layer\n"
+    "--layer --layer --layer --layer --layer --layer --layer --layer --layer --layer\n"
+    "--layer --layer --layer --layer --layer --layer --layer --layer --layer --layer"
+)
 
 SHARE_INSTRUCTIONS = """
 Sharing mode is on. The server still listens only on 127.0.0.1:{port}.
@@ -38,16 +79,70 @@ To stop sharing, press Ctrl+C in the cloudflared window.
 """
 
 
+def _browser_connect_host(host: str) -> str:
+    return "127.0.0.1" if host in {"0.0.0.0", "::", "localhost"} else host
+
+
+def _url_host(host: str) -> str:
+    connect_host = _browser_connect_host(host)
+    if ":" in connect_host and not connect_host.startswith("["):
+        return f"[{connect_host}]"
+    return connect_host
+
+
+def _is_port_listening(host: str, port: int, timeout_seconds: float = 0.25) -> bool:
+    connect_host = _browser_connect_host(host)
+    family = socket.AF_INET6 if ":" in connect_host else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout_seconds)
+            return sock.connect_ex((connect_host, port)) == 0
+    except OSError:
+        return False
+
+
+def _is_vcw_running_at(host: str, port: int, timeout_seconds: float = 0.75) -> bool:
+    status_url = f"http://{_url_host(host)}:{port}/api/system/status"
+    req = urllib.request.Request(status_url, method="GET")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout_seconds) as resp:
+            if resp.status != 200:
+                return False
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+            return isinstance(payload, dict) and (
+                payload.get("product") == "Virtual Cryoprotectant Workspace"
+                or ("rdkit_available" in payload and "preflight" in payload)
+            )
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
+
+
+def _find_next_available_port(host: str, start_port: int, attempts: int = 30) -> int | None:
+    bind_host = "127.0.0.1" if host == "localhost" else host
+    family = socket.AF_INET6 if ":" in bind_host else socket.AF_INET
+    for offset in range(1, attempts + 1):
+        cand = start_port + offset
+        if cand > 65535:
+            break
+        if _is_port_listening(host, cand):
+            continue
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as sock:
+                sock.bind((bind_host, cand))
+            return cand
+        except OSError:
+            continue
+    return None
+
+
 def _wait_and_open_browser(host: str, port: int, timeout_seconds: float = 8.0) -> None:
     """Wait until the server accepts connections, then open the default browser."""
-    connect_host = "127.0.0.1" if host in {"0.0.0.0", "::", "localhost"} else host
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.25)
-            if sock.connect_ex((connect_host, port)) == 0:
-                webbrowser.open(f"http://{connect_host}:{port}")
-                return
+        if _is_port_listening(host, port):
+            webbrowser.open(f"http://{_url_host(host)}:{port}")
+            return
         time.sleep(0.15)
 
 
@@ -56,6 +151,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1, this computer only).")
     parser.add_argument("--port", type=int, default=8765, help="TCP port (default: 8765).")
     parser.add_argument("--no-browser", action="store_true", help="Do not open the browser automatically.")
+    parser.add_argument("--no-auto-setup", action="store_true", help="Skip automatic download of missing optional profiles.")
     parser.add_argument("--reload", action="store_true", help="Reload when Python files change (development).")
     parser.add_argument(
         "--share",
@@ -63,6 +159,280 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Sharing mode for a reviewer behind a tunnel. Prints tunnel instructions; never starts one.",
     )
     return parser
+
+
+def format_welcome_banner() -> str:
+    """Return the startup thank-you and welcome header."""
+    return THANK_YOU_BANNER
+
+
+def parse_auto_downloaded_items(raw_value: str | None) -> list[str]:
+    """Parse semicolon- or newline-delimited items recorded by the platform launcher."""
+    if not raw_value:
+        return []
+    seen: set[str] = set()
+    items: list[str] = []
+    for piece in raw_value.replace("\n", ";").split(";"):
+        cleaned = piece.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            items.append(cleaned)
+    return items
+
+
+def _env_disabled(env_var: str, disable_flag: str) -> bool:
+    if os.environ.get(disable_flag, "").strip() == "1":
+        return True
+    if env_var in os.environ:
+        val = os.environ[env_var].strip().lower()
+        if val in {"", "none", "off", "false", "0"}:
+            return True
+    return False
+
+
+def _vt2005_profiles_present(workspace_root: Path, vault_dir: Path) -> bool:
+    if _env_disabled("VCW_VT2005_DIR", "VCW_DISABLE_VT2005_AUTODETECT"):
+        return False
+    env_vt = os.environ.get("VCW_VT2005_DIR", "").strip()
+    if env_vt:
+        return (Path(env_vt) / "Sigma_Profile_Database_Index_v2.txt").is_file()
+    user_vt_idx = vault_dir / "COSMOSAC" / "profiles" / "VT2005" / "Sigma_Profile_Database_Index_v2.txt"
+    sibling_vt_idx = workspace_root.parent / "COSMOSAC" / "profiles" / "VT2005" / "Sigma_Profile_Database_Index_v2.txt"
+    return user_vt_idx.is_file() or sibling_vt_idx.is_file()
+
+
+def _orcacosmo_profiles_present(workspace_root: Path, vault_dir: Path) -> bool:
+    if _env_disabled("VCW_ORCACOSMO_DIR", "VCW_DISABLE_ORCA_AUTODETECT"):
+        return False
+    env_orca = os.environ.get("VCW_ORCACOSMO_DIR", "").strip()
+    if env_orca:
+        p = Path(env_orca)
+        return p.is_dir() and any(p.rglob("*.orcacosmo"))
+    user_orca_dir = vault_dir / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
+    sibling_orca_dir = workspace_root.parent / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
+    return (user_orca_dir.is_dir() and any(user_orca_dir.rglob("*.orcacosmo"))) or (
+        sibling_orca_dir.is_dir() and any(sibling_orca_dir.rglob("*.orcacosmo"))
+    )
+
+
+def _gmx_present() -> bool:
+    if shutil.which("gmx") or shutil.which("gmx_mpi"):
+        return True
+    with contextlib.suppress(Exception):
+        from vcw.app import _find_gmx_executable
+
+        return bool(_find_gmx_executable())
+    return False
+
+
+def restore_missing_workspace_files(
+    workspace_root: Path = WORKSPACE_ROOT,
+    runtime_dir: Path | None = None,
+) -> list[str]:
+    """Restore accidentally deleted tracked workspace files from git or the local recovery snapshot."""
+    missing_rel = [
+        rel
+        for rel, _ in REQUIRED_WORKSPACE_FILES
+        if not (workspace_root / rel).is_file() or (workspace_root / rel).stat().st_size == 0
+    ]
+    if not missing_rel:
+        return []
+
+    git_bin = shutil.which("git")
+    if git_bin and (workspace_root / ".git").exists():
+        print(f"Checking workspace files: restoring {len(missing_rel)} missing file(s) from git...")
+        subprocess.run(
+            [git_bin, "-C", str(workspace_root), "checkout", "HEAD", "--", *missing_rel],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    still_missing = [
+        rel
+        for rel in missing_rel
+        if not (workspace_root / rel).is_file() or (workspace_root / rel).stat().st_size == 0
+    ]
+    if still_missing:
+        eff_runtime = (
+            Path(runtime_dir)
+            if runtime_dir is not None
+            else Path(os.environ.get("VCW_RUNTIME_DIR") or DEFAULT_RUNTIME_DIR)
+        )
+        archive_path = eff_runtime / RECOVERY_ARCHIVE_NAME
+        if archive_path.is_file():
+            wanted = set(still_missing)
+            with contextlib.suppress(OSError, tarfile.TarError):
+                with tarfile.open(archive_path, "r:gz") as tf:
+                    for member in tf.getmembers():
+                        if member.isfile() and member.name in wanted:
+                            dest = (workspace_root / member.name).resolve()
+                            if workspace_root.resolve() in dest.parents:
+                                dest.parent.mkdir(parents=True, exist_ok=True)
+                                extracted = tf.extractfile(member)
+                                if extracted is not None:
+                                    dest.write_bytes(extracted.read())
+
+    restored_count = sum(
+        1
+        for rel in missing_rel
+        if (workspace_root / rel).is_file() and (workspace_root / rel).stat().st_size > 0
+    )
+    if restored_count > 0:
+        return ["Required workspace modules and reference datasets"]
+    return []
+
+
+def _sparse_clone_profiles(git_bin: str, repo_url: str, dest_dir: Path, sparse_paths: list[str]) -> bool:
+    """Perform a shallow sparse git checkout into ~/.vcw_local without touching the app repo."""
+    try:
+        dest_dir.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(dest_dir.parent, 0o700)
+        if dest_dir.exists():
+            shutil.rmtree(dest_dir, ignore_errors=True)
+        clone_proc = subprocess.run(
+            [git_bin, "clone", "--depth", "1", "--filter=blob:none", "--sparse", repo_url, str(dest_dir)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if clone_proc.returncode != 0:
+            return False
+        sparse_proc = subprocess.run(
+            [git_bin, "-C", str(dest_dir), "sparse-checkout", "set", *sparse_paths],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        return sparse_proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def auto_fulfill_missing_requirements(
+    workspace_root: Path = WORKSPACE_ROOT,
+    vault_dir: Path = DEFAULT_VAULT_DIR,
+) -> list[str]:
+    """Check and automatically download missing packages or quantum profile caches when launched directly."""
+    downloaded: list[str] = []
+    git_bin = shutil.which("git")
+    uv_bin = shutil.which("uv")
+
+    # 1. Restore any accidentally deleted tracked workspace files
+    downloaded.extend(restore_missing_workspace_files(workspace_root=workspace_root))
+
+    # 2. Core Python scientific packages
+    importlib.invalidate_caches()
+    missing_core = [
+        pkg_label
+        for pkg_label, import_name, _ in REQUIRED_PACKAGES
+        if importlib.util.find_spec(import_name) is None
+    ]
+    if missing_core and uv_bin:
+        print(f"Checking core Python packages: installing missing {', '.join(missing_core)}...")
+        proc = subprocess.run(
+            [uv_bin, "sync", "--inexact"],
+            cwd=str(workspace_root),
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        importlib.invalidate_caches()
+        if proc.returncode == 0:
+            downloaded.append(f"Core scientific Python packages ({', '.join(missing_core)})")
+
+    # 3. openCOSMO-RS solver (opencosmorspy)
+    importlib.invalidate_caches()
+    if importlib.util.find_spec("opencosmorspy") is None and uv_bin:
+        print("Checking openCOSMO-RS solver: missing, downloading opencosmorspy automatically...")
+        proc = subprocess.run(
+            [uv_bin, "sync", "--extra", "cosmors", "--inexact"],
+            cwd=str(workspace_root),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        importlib.invalidate_caches()
+        if proc.returncode == 0 and importlib.util.find_spec("opencosmorspy") is not None:
+            downloaded.append("openCOSMO-RS continuum solvation solver (opencosmorspy)")
+
+    # 4. NIST VT-2005 + UD-2017 COSMO-SAC sigma profiles
+    if git_bin and not _env_disabled("VCW_VT2005_DIR", "VCW_DISABLE_VT2005_AUTODETECT"):
+        if not _vt2005_profiles_present(workspace_root, vault_dir):
+            print("Checking COSMO-SAC profiles: missing, downloading NIST VT-2005 and UD-2017 profiles...")
+            user_vt_idx = vault_dir / "COSMOSAC" / "profiles" / "VT2005" / "Sigma_Profile_Database_Index_v2.txt"
+            if (
+                _sparse_clone_profiles(git_bin, COSMOSAC_GIT_URL, vault_dir / "COSMOSAC", ["profiles/VT2005", "profiles/UD"])
+                and user_vt_idx.is_file()
+            ):
+                downloaded.append("NIST VT-2005 and UD-2017 COSMO-SAC sigma profiles")
+
+    # 5. TU Hamburg ORCA .orcacosmo reference profiles for openCOSMO-RS
+    if git_bin and not _env_disabled("VCW_ORCACOSMO_DIR", "VCW_DISABLE_ORCA_AUTODETECT"):
+        if not _orcacosmo_profiles_present(workspace_root, vault_dir):
+            print("Checking ORCA .orcacosmo profiles: missing, downloading TU Hamburg reference profiles...")
+            user_orca_dir = vault_dir / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
+            if (
+                _sparse_clone_profiles(git_bin, OPENCOSMORS_GIT_URL, vault_dir / "openCOSMO-RS_py", ["tests/COSMO_ORCA"])
+                and user_orca_dir.is_dir()
+                and any(user_orca_dir.rglob("*.orcacosmo"))
+            ):
+                downloaded.append("TU Hamburg ORCA .orcacosmo solvation reference profiles")
+
+    # 6. Optional GROMACS host binary when launched directly without platform shell script
+    if os.environ.get("VCW_SKIP_SYSTEM_BINARY_INSTALL", "").strip() != "1" and not _gmx_present():
+        sys_name = platform.system().lower()
+        if sys_name == "darwin" and shutil.which("brew"):
+            print("Checking GROMACS (gmx): missing, installing via Homebrew...")
+            subprocess.run(["brew", "install", "gromacs"], check=False, timeout=600)
+        elif sys_name == "windows" and shutil.which("winget"):
+            print("Checking GROMACS (gmx): missing, attempting automatic installation via winget...")
+            subprocess.run(
+                [
+                    "winget",
+                    "install",
+                    "--id",
+                    "GROMACS.GROMACS",
+                    "-e",
+                    "--accept-package-agreements",
+                    "--accept-source-agreements",
+                ],
+                capture_output=True,
+                check=False,
+                timeout=600,
+            )
+        if _gmx_present():
+            downloaded.append("GROMACS molecular dynamics binary (gmx)")
+
+    return downloaded
+
+
+def detect_verified_engines(
+    workspace_root: Path = WORKSPACE_ROOT,
+    vault_dir: Path = DEFAULT_VAULT_DIR,
+) -> list[str]:
+    """Return human-readable labels of scientific engines actually verified on this computer."""
+    importlib.invalidate_caches()
+    engines: list[str] = []
+    if importlib.util.find_spec("rdkit") is not None:
+        engines.append("RDKit")
+    if importlib.util.find_spec("lightgbm") is not None:
+        engines.append("LightGBM")
+    if _vt2005_profiles_present(workspace_root, vault_dir):
+        engines.append("COSMO-SAC")
+    if importlib.util.find_spec("opencosmorspy") is not None and _orcacosmo_profiles_present(workspace_root, vault_dir):
+        engines.append("openCOSMO-RS")
+    elif importlib.util.find_spec("opencosmorspy") is not None:
+        engines.append("openCOSMO-RS solver")
+    if _gmx_present():
+        engines.append("GROMACS")
+    return engines
 
 
 def format_preflight_banner(monitor: PreflightMonitor | None = None) -> str:
@@ -76,9 +446,74 @@ def format_preflight_banner(monitor: PreflightMonitor | None = None) -> str:
     return f"System preflight warning: {report['summary_message']}\n  Recovery: {report['install_mac']}"
 
 
+def format_ready_banner(
+    url: str,
+    downloaded_items: list[str] | None = None,
+    *,
+    detected_engines: list[str] | None = None,
+    ready_to_work: bool = True,
+) -> str:
+    """Return the layered completion summary and browser URL message."""
+    items = [x for x in (downloaded_items or []) if x]
+    if items:
+        bullet_lines = "\n".join(f"  - {item}" for item in items)
+        missing_section = (
+            "These files and engines, which are important for running Virtual Cryoprotectant\n"
+            "Workspace, were missing from your system and have now been automatically downloaded:\n"
+            f"{bullet_lines}"
+        )
+    elif not ready_to_work:
+        missing_section = (
+            "One or more required workspace files or Python packages still need recovery\n"
+            "(follow the recovery command printed above or click System check in your browser)."
+        )
+    elif detected_engines is not None:
+        engine_summary = f" ({', '.join(detected_engines)})" if detected_engines else ""
+        missing_section = (
+            f"All required files, active scientific engines{engine_summary},\n"
+            "reference datasets, and system checks are verified and ready on your computer."
+        )
+    else:
+        missing_section = (
+            "All required files, scientific engines, reference datasets,\n"
+            "and system checks are verified and ready on your computer."
+        )
+
+    return (
+        f"\n{LAYER_DIVIDER}\n\n"
+        "Thank you, your setup is now ready.\n\n"
+        f"{missing_section}\n\n"
+        "You can now see Virtual Cryoprotectant Workspace running in your browser,\n"
+        "or type this URL into your browser to open and work with it:\n\n"
+        f"  {url}\n\n"
+        "Thank you.\n"
+        "==============================================================================\n"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+
+    if os.environ.get("VCW_WELCOME_SHOWN", "").strip() != "1":
+        print(format_welcome_banner())
+
+    downloaded = parse_auto_downloaded_items(os.environ.get("VCW_AUTO_DOWNLOADED"))
+    if os.environ.get("VCW_REPO_CLONED", "").strip() == "1":
+        repo_item = "Virtual Cryoprotectant Workspace repository and reference datasets"
+        if repo_item not in downloaded:
+            downloaded.insert(0, repo_item)
+
+    if not args.no_auto_setup:
+        for restored_item in restore_missing_workspace_files():
+            if restored_item not in downloaded:
+                downloaded.append(restored_item)
+
+    skip_auto = args.no_auto_setup or os.environ.get("VCW_SKIP_AUTO_SETUP", "").strip() == "1"
+    if not skip_auto:
+        for item in auto_fulfill_missing_requirements():
+            if item not in downloaded:
+                downloaded.append(item)
 
     if args.share:
         if args.host not in LOOPBACK_BIND_HOSTS:
@@ -89,8 +524,47 @@ def main(argv: list[str] | None = None) -> int:
     else:
         os.environ.pop("VCW_SHARE_MODE", None)
 
-    print(format_preflight_banner())
-    print(f"Virtual Cryoprotectant Workspace starting at http://{args.host}:{args.port}")
+    already_running = False
+    if _is_port_listening(args.host, args.port):
+        if _is_vcw_running_at(args.host, args.port):
+            already_running = True
+        else:
+            alt_port = _find_next_available_port(args.host, args.port)
+            if alt_port is not None:
+                print(
+                    f"Note: port {args.port} is in use by another program; "
+                    f"switching automatically to port {alt_port}."
+                )
+                args.port = alt_port
+
+    browser_url = f"http://{_url_host(args.host)}:{args.port}"
+    monitor = PreflightMonitor()
+    preflight_report = monitor.evaluate(localhost=True)
+    if preflight_report["ready_to_work"]:
+        if preflight_report["already_verified"]:
+            print("System preflight: verified (all required Python packages and reference datasets present).")
+        else:
+            print("System preflight: initial check passed (all required Python packages and reference datasets verified).")
+    else:
+        print(f"System preflight warning: {preflight_report['summary_message']}\n  Recovery: {preflight_report['install_mac']}")
+
+    active_engines = detect_verified_engines()
+    print(
+        format_ready_banner(
+            browser_url,
+            downloaded,
+            detected_engines=active_engines,
+            ready_to_work=bool(preflight_report["ready_to_work"]),
+        )
+    )
+
+    if already_running:
+        print(f"Virtual Cryoprotectant Workspace is already running at {browser_url}")
+        if not args.no_browser:
+            webbrowser.open(browser_url)
+        return 0
+
+    print(f"Virtual Cryoprotectant Workspace starting at {browser_url}")
 
     if not args.no_browser:
         threading.Thread(target=_wait_and_open_browser, args=(args.host, args.port), daemon=True).start()

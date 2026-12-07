@@ -255,6 +255,7 @@ def test_opencosmors_real_orca_regression_and_uploaded_profiles(monkeypatch: pyt
 
 
 def test_stage2_autodetects_sibling_orcacosmo_and_computes_dual_acetamide_lngamma(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     if not ORCA_TEST_PROFILES_DIR.is_dir():
@@ -262,8 +263,11 @@ def test_stage2_autodetects_sibling_orcacosmo_and_computes_dual_acetamide_lngamm
     if importlib.util.find_spec("opencosmorspy") is None:
         pytest.skip("opencosmorspy not installed in environment")
 
+    from vcw import stage2_solvation
+
     monkeypatch.delenv("VCW_ORCACOSMO_DIR", raising=False)
     monkeypatch.delenv("VCW_DISABLE_ORCA_AUTODETECT", raising=False)
+    monkeypatch.setattr(stage2_solvation, "DEFAULT_USER_ORCACOSMO_DIR", tmp_path / "isolated_user_orca")
     if VT2005_SIBLING_DIR.is_dir():
         monkeypatch.delenv("VCW_VT2005_DIR", raising=False)
 

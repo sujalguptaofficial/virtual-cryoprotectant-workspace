@@ -10,13 +10,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,SOFT,WONK,wght@9..144,50,0,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=1.9.3">
+  <link rel="stylesheet" href="/static/styles.css?v=1.9.5">
 </head>
 <body data-locked="true">
   <canvas id="cryo-ambient-canvas" aria-hidden="true"></canvas>
 
   <div class="app-shell">
-    <header class="top-header">
+    <div class="top-header-shield" aria-hidden="true"></div>
+    <header class="top-header" id="top-header">
       <div class="brand-cluster">
         <div class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 36 36" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -41,19 +42,6 @@
     </header>
 
     <div class="workspace-gate-wrap" id="workspace-gate-wrap">
-      <div class="readiness-strip" id="runtime-strip" aria-label="Runtime engine readiness">
-        <span class="strip-label">System engines:</span>
-        <button type="button" class="engine-badge" data-engine-open="rdkit" id="badge-rdkit">RDKit: checking</button>
-        <button type="button" class="engine-badge" data-engine-open="lightgbm" id="badge-lightgbm">LightGBM: checking</button>
-        <button type="button" class="engine-badge" data-engine-open="cosmo_sac_vt2005" id="badge-vt2005">COSMO-SAC: checking</button>
-        <button type="button" class="engine-badge" data-engine-open="opencosmors" id="badge-opencosmors">openCOSMO-RS: checking</button>
-        <button type="button" class="engine-badge" data-engine-open="gromacs" id="badge-gromacs">GROMACS: checking</button>
-        <button type="button" class="engine-badge is-export" data-engine-open="orca" id="badge-orca">ORCA 6: .inp export</button>
-        <span class="engine-badge engine-os" id="badge-os">OS: checking</span>
-        <span class="strip-spacer"></span>
-        <button type="button" class="btn btn-ghost btn-xs" id="btn-engine-guide">Install guide</button>
-      </div>
-
       <nav class="stage-tabs" role="tablist" aria-label="Cryoprotectant pipeline stages">
         <button type="button" class="stage-tab is-active" role="tab" aria-selected="true" aria-controls="panel-stage1" id="tab-stage1" data-tab="stage1">
           <span class="stage-step" id="step-label-stage1">Stage 01</span>
@@ -72,11 +60,6 @@
           <span class="stage-name">96-well recipes and plate preview</span>
         </button>
       </nav>
-
-      <div id="status-banner" class="status-banner" role="alert" hidden>
-        <span id="status-banner-text" class="status-banner-text"></span>
-        <button type="button" id="btn-status-close" class="status-banner-close" aria-label="Dismiss notification">&times;</button>
-      </div>
 
       <main class="workspace-main">
         <!-- STAGE 1 -->
@@ -1096,13 +1079,13 @@
     </div>
   </div>
 
-  <!-- SYSTEM READINESS & DELETED-FILE DIAGNOSTIC MODAL -->
+  <!-- SYSTEM READINESS, RUNTIME ENGINES & INSTALL GUIDE MODAL -->
   <div id="preflight-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="preflight-modal-title" hidden>
-    <div class="modal-dialog modal-lg">
+    <div class="modal-dialog modal-xl">
       <div class="modal-header">
         <div>
-          <h2 id="preflight-modal-title" class="modal-title">Workspace file and dependency check</h2>
-          <p id="preflight-modal-subtitle" class="modal-subtitle">Verifies required Python packages and reference datasets before running calculations, and diagnoses deleted or missing files.</p>
+          <h2 id="preflight-modal-title" class="modal-title">System check, runtime engines, and install guide</h2>
+          <p id="preflight-modal-subtitle" class="modal-subtitle">Verifies required Python packages and reference datasets, displays live system engine readiness, and provides copy-paste terminal install commands.</p>
         </div>
         <button type="button" id="btn-preflight-close" class="btn-close" data-close-modal="preflight-modal" aria-label="Close diagnostic dialog">&times;</button>
       </div>
@@ -1114,10 +1097,29 @@
 
       <div id="preflight-items-grid" class="engine-guide-grid"></div>
 
+      <div class="preflight-engines-section" id="preflight-engines-section">
+        <div class="preflight-section-head">
+          <h3 class="card-section-title">System engines and install guide</h3>
+          <span class="muted-meta">Click any engine badge to highlight its setup card or copy a command directly below.</span>
+        </div>
+        <div class="readiness-strip readiness-strip-modal" id="runtime-strip" aria-label="Runtime engine readiness">
+          <span class="strip-label">System engines:</span>
+          <button type="button" class="engine-badge" data-engine-open="rdkit" id="badge-rdkit">RDKit: checking</button>
+          <button type="button" class="engine-badge" data-engine-open="lightgbm" id="badge-lightgbm">LightGBM: checking</button>
+          <button type="button" class="engine-badge" data-engine-open="cosmo_sac_vt2005" id="badge-vt2005">COSMO-SAC: checking</button>
+          <button type="button" class="engine-badge" data-engine-open="opencosmors" id="badge-opencosmors">openCOSMO-RS: checking</button>
+          <button type="button" class="engine-badge" data-engine-open="gromacs" id="badge-gromacs">GROMACS: checking</button>
+          <button type="button" class="engine-badge is-export" data-engine-open="orca" id="badge-orca">ORCA 6: .inp export</button>
+          <span class="engine-badge engine-os" id="badge-os">OS: checking</span>
+          <span class="strip-spacer"></span>
+          <button type="button" class="btn btn-ghost btn-xs" id="btn-engine-guide">Install guide</button>
+        </div>
+        <div id="preflight-engines-grid" class="engine-guide-grid"></div>
+      </div>
+
       <div class="modal-footer-actions">
         <span id="preflight-copy-feedback" class="muted-meta"></span>
-        <button type="button" id="btn-preflight-open-guide" class="btn btn-outline btn-pill btn-sm">Open full install guide</button>
-        <button type="button" id="btn-preflight-recheck" class="btn btn-primary btn-pill btn-sm">Re-check files now</button>
+        <button type="button" id="btn-preflight-recheck" class="btn btn-primary btn-pill btn-sm">Re-check system now</button>
       </div>
     </div>
   </div>
@@ -1189,6 +1191,21 @@
     </aside>
   </div>
 
-  <script src="/static/app.js?v=1.9.3" defer></script>
+  <!-- FLOATING 4-SECOND STAGE STATUS NOTIFICATION -->
+  <div id="status-banner" class="status-banner" role="alert" hidden>
+    <span id="status-banner-text" class="status-banner-text"></span>
+    <button type="button" id="btn-status-close" class="status-banner-close" aria-label="Dismiss notification">&times;</button>
+  </div>
+
+  <!-- LOWER-LEFT DEMO SAMPLE DATASET TOAST -->
+  <div id="demo-sample-toast" class="demo-sample-toast" role="status" aria-live="polite" hidden>
+    <div class="demo-sample-toast-body">
+      <strong class="demo-sample-toast-title">Demo sample dataset active</strong>
+      <span id="demo-sample-toast-text" class="demo-sample-toast-text"></span>
+    </div>
+    <button type="button" id="btn-demo-toast-close" class="status-banner-close demo-toast-close" aria-label="Dismiss demo sample notification">&times;</button>
+  </div>
+
+  <script src="/static/app.js?v=1.9.5" defer></script>
 </body>
 </html>

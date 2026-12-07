@@ -5,32 +5,48 @@
 [![Runtime: Local-First 127.0.0.1](https://img.shields.io/badge/Runtime-Local--First%20127.0.0.1-b45309.svg)](run_workspace.py)
 [![Engines: RDKit | COSMO-SAC | GROMACS | LightGBM](https://img.shields.io/badge/Engines-RDKit%20%7C%20COSMO--SAC%20%7C%20GROMACS%20%7C%20LightGBM-374151.svg)](NOTICE)
 
-Author: [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`)  
+Author: [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`) | GitHub: [sujalguptaofficial-create](https://github.com/sujalguptaofficial-create)  
 License: GNU Affero General Public License v3.0 (`AGPL-3.0-only`, see `LICENSE` and `NOTICE`)
 
 Virtual Cryoprotectant Workspace (`VCW`) is a local-first computational cryobiology workbench for aqueous cryoprotectant discovery, continuum solvation thermodynamics, sub-zero rheology and `TIP4P/Ice` molecular dynamics, and 96-well formulation synthesis. All chemical structures, quantum profiles, GROMACS boxes, and assay CSVs execute locally on `127.0.0.1` with zero cloud uploads and zero login gates.
 
-## Quickstart and automatic preflight verification
+## Step-by-step download and automatic setup
 
-Requires Python `3.11+` (`uv` recommended). On first launch, `/api/system/preflight` verifies required Python packages (`RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`), stage scripts, and reference datasets before unlocking the UI, and provides copy-paste terminal recovery commands if any file is later removed.
+To download, verify every scientific dependency, and launch Virtual Cryoprotectant Workspace automatically, follow the steps below.
+
+### Step 1: paste one command into your terminal
+
+Open **Terminal** (on macOS or Linux / WSL2) or **Command Prompt / PowerShell** (on Windows), paste the single command for your system, and press **Enter**:
+
+**macOS or Linux / WSL2 (Terminal):**
 
 ```bash
-# macOS or Linux / WSL2
-git clone <repository-url> virtual-cryoprotectant-workspace
-cd virtual-cryoprotectant-workspace
-uv sync --extra dev
-./start_mac.command      # macOS (or ./start_linux.sh on Linux / WSL2)
-# Direct server launch:
-.venv/bin/python run_workspace.py --host 127.0.0.1 --port 8765
+printf '\n==============================================================================\n  ##### #   #   ###   #   # #   #   #   #  ###  #   #\n    #   #   #  #   #  ##  # #  #     # #  #   # #   #\n    #   #####  #####  # # # ###       #   #   # #   #\n    #   #   #  #   #  #  ## #  #      #   #   # #   #\n    #   #   #  #   #  #   # #   #     #    ###   ###\n\n  Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta\n  https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace\n==============================================================================\n\nStarting automatic download and system requirement check...\n\n' && VCW_CLONED=0 && { [ -d virtual-cryoprotectant-workspace ] || { git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git virtual-cryoprotectant-workspace && VCW_CLONED=1; }; } && cd virtual-cryoprotectant-workspace && if [ "$(uname -s)" = "Darwin" ]; then VCW_WELCOME_SHOWN=1 VCW_REPO_CLONED="$VCW_CLONED" ./start_mac.command; else VCW_WELCOME_SHOWN=1 VCW_REPO_CLONED="$VCW_CLONED" ./start_linux.sh; fi
 ```
 
-```powershell
-# Windows (PowerShell or Command Prompt)
-git clone <repository-url> virtual-cryoprotectant-workspace
-cd virtual-cryoprotectant-workspace
-uv sync --extra dev
-.\start_windows.bat
+**Windows (Command Prompt or PowerShell):**
+
+```bat
+cmd /v:on /c "echo. & echo ============================================================================== & echo   ##### #   #   ###   #   # #   #   #   #  ###  #   # & echo     #   #   #  #   #  ##  # #  #     # #  #   # #   # & echo     #   #####  #####  # # # ###       #   #   # #   # & echo     #   #   #  #   #  #  ## #  #      #   #   # #   # & echo     #   #   #  #   #  #   # #   #     #    ###   ### & echo. & echo   Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta & echo   https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace & echo ============================================================================== & echo. & echo Starting automatic download and system requirement check... & echo. & set VCW_REPO_CLONED=0& (if not exist virtual-cryoprotectant-workspace (set VCW_REPO_CLONED=1& git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git virtual-cryoprotectant-workspace)) && cd /d virtual-cryoprotectant-workspace && set VCW_WELCOME_SHOWN=1&& call start_windows.bat"
 ```
+
+### Step 2: let the automatic system check finish
+
+You do not need to install Python packages or quantum profile databases manually. As soon as you press Enter, the launcher executes six automated checks in order:
+
+1. Displays the welcome banner (`Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta`) and clones the repository if not already present.
+2. Checks for `uv` and a local Python `3.11+` virtual environment (`.venv`), downloading them automatically if missing.
+3. Checks core scientific engines (`RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`, `FastAPI`, plus macOS `libomp`), installing any missing wheels automatically.
+4. Checks `openCOSMO-RS` (`opencosmorspy`), installing the solver automatically if missing.
+5. Checks `COSMO-SAC` (`NIST VT-2005` + `UD-2017`) sigma profiles and `TU Hamburg ORCA` `.orcacosmo` reference profiles under `~/.vcw_local/`, downloading any missing profile sets automatically.
+6. Checks `GROMACS` (`gmx`) on `PATH` (`brew` on macOS, `apt-get` on Linux, `winget` on Windows), prints the `--layer` readiness summary listing every component that was downloaded, and opens `http://127.0.0.1:8765` in your browser.
+
+### Step 3: work in the browser (`http://127.0.0.1:8765`)
+
+- If your browser does not open automatically, paste `http://127.0.0.1:8765` into your address bar.
+- To launch again later from inside `virtual-cryoprotectant-workspace`, run `./start_mac.command` (macOS), `./start_linux.sh` (Linux / WSL2), `.\start_windows.bat` (Windows), or `.venv/bin/python run_workspace.py --host 127.0.0.1 --port 8765`.
+- You can upload your own vendor `.csv` catalog or lab plate `.csv`, or click any **Stage 01** to **Stage 04** execution button right away to run the built-in demo sample datasets (`data/demo_vendor_catalog.csv` and `data/sample_96well_upload.csv`).
+- Click **System check** in the fixed top header at any time to inspect live runtime engine status and copy-paste recovery commands.
 
 ## Four-stage computational workflow
 
@@ -48,9 +64,9 @@ uv sync --extra dev
 
 ### Stage 3: 3D conformers, viscosity & `Tg`, and live GROMACS `TIP4P/Ice` (`vcw/stage3_gromacs.py`)
 
-1. Single-solute hydration & PME minimization (`prepare_3d_solvation_stage`): embeds `ETKDGv3` conformers, generates `MMFF94`/`UFF` ligand `.itp` + `.top` topologies in 4-site `TIP4P/Ice` cryogenic water (Abascal et al. 2005, `Tm = 272.2 K`), runs live `gmx solvate`, `gmx grompp`, Steepest-Descent PME `gmx mdrun`, and `gmx energy` (`Coul-SR` + `LJ-SR` solute-water interaction `kJ/mol`), and exposes the complete path-sanitized GROMACS console log in the UI.
+1. Single-solute hydration & PME minimization (`prepare_3d_solvation_stage`): embeds `ETKDGv3` conformers, generates `MMFF94`/`UFF` ligand `.itp` + `.top` topologies in 4-site `TIP4P/Ice` cryogenic water (Abascal et al. 2005, `Tm = 272.2 K`), runs live `gmx solvate`, `gmx grompp`, Steepest-Descent PME `gmx mdrun`, and `gmx energy` (`Coul-SR` + `LJ-SR` solute-water interaction `kJ/mol`), and exposes the path-sanitized GROMACS console log in the UI.
 2. Pure & aqueous rheology + Gordon-Taylor `Tg` (`compute_solute_rheology_and_tg`, `compute_mixture_rheology_and_tg`): compares pure (`25 C`) and standardized `40 wt%` aqueous viscosity (`25 C` and `-20 C` via `Tg`-anchored Vogel-Fulcher-Tammann scaling) plus multi-component Couchman-Karasz / Gordon-Taylor glass-transition temperature `Tg` across every candidate and recipe.
-3. Concentrated `100.0 wt%` multi-solute recipe MD (`simulate_cocktail_md_box`): packs stoichiometric multi-molecule `CPA + amide + sugar + TIP4P/Ice` periodic boxes via `gmx insert-molecules` + `gmx solvate` and executes live `253.15 K` (`-20 C`) Steepest-Descent + NPT equilibration (`V-rescale` + `C-rescale`).
+3. Concentrated `100.0 wt%` multi-solute recipe MD (`simulate_cocktail_md_box`): packs stoichiometric multi-molecule `CPA + amide + sugar + TIP4P/Ice` periodic boxes via `gmx insert-molecules` + `gmx solvate` and executes live `253.15 K` (`-20 C`) Steepest-Descent + NVT/NPT equilibration (`V-rescale` + `C-rescale`).
 
 ### Stage 4: 96-well recipe synthesis, Kleinhans `2P` biophysics, and `CWR` (`vcw/pipeline_al.py`)
 
@@ -58,7 +74,7 @@ uv sync --extra dev
 
 ## Architecture and external profile licensing
 
-Following clean open-source distribution practice, all application code is licensed under `AGPL-3.0-only`, while third-party quantum profile databases and optional binaries stay outside the repository in `~/.vcw_local/`:
+All application code is licensed under `AGPL-3.0-only`, while third-party quantum profile databases and optional binaries stay outside the repository in `~/.vcw_local/`:
 
 | Component | Location | License / Terms | Role |
 | :--- | :--- | :--- | :--- |
@@ -74,18 +90,8 @@ virtual-cryoprotectant-workspace/
 |-- data/                 # Cited literature vitrification seed, Hopkins 2012 CWR, PubChem & demo catalogs
 |-- tests/                # Full pytest + Node VM verification suite (science honesty, parity, security)
 |-- .github/              # CI workflow, CONTRIBUTING.md, and SECURITY.md
-|-- run_workspace.py      # Local 127.0.0.1 launcher and --share tunnel guard
+|-- run_workspace.py      # Local 127.0.0.1 launcher, auto-preflight setup, and --share tunnel guard
 `-- CITATION.cff          # Machine-readable citation metadata (alongside LICENSE and NOTICE)
-```
-
-## Copy-paste optional engine installation
-
-```bash
-# NIST VT-2005 + University of Delaware UD-2017 sigma profiles for COSMO-SAC
-mkdir -p "$HOME/.vcw_local" && rm -rf "$HOME/.vcw_local/COSMOSAC" && git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git "$HOME/.vcw_local/COSMOSAC" && git -C "$HOME/.vcw_local/COSMOSAC" sparse-checkout set profiles/VT2005 profiles/UD
-
-# openCOSMO-RS solver + TU Hamburg ORCA .orcacosmo reference profiles
-uv sync --extra cosmors --inexact && mkdir -p "$HOME/.vcw_local" && rm -rf "$HOME/.vcw_local/openCOSMO-RS_py" && git clone --depth 1 --filter=blob:none --sparse https://github.com/TUHH-TVT/openCOSMO-RS_py.git "$HOME/.vcw_local/openCOSMO-RS_py" && git -C "$HOME/.vcw_local/openCOSMO-RS_py" sparse-checkout set tests/COSMO_ORCA
 ```
 
 ## Tunnel sharing (`--share`)
