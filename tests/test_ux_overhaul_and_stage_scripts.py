@@ -1627,18 +1627,53 @@ def test_welcome_banner_auto_setup_layer_summary_and_stepwise_readme(
     for step_idx in range(1, 7):
         assert f"[{step_idx}/6]" in proc.stdout
 
-    # 4. Stepwise README clarity, big block-letter THANK YOU banner, VCW_REPO_CLONED tracking, and exact GitHub URL checks
+    # 4. Concise professional README one-liners and repository-hosted install.sh / install.ps1 bootstrap rules
     readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "<repository-url>" not in readme_text
     assert "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" in readme_text
-    assert "##### #   #   ###   #   # #   #   #   #  ###  #   #" in readme_text
-    assert "VCW_REPO_CLONED" in readme_text
-    assert "&& cd /d virtual-cryoprotectant-workspace &&" in readme_text
+    mac_oneliner = (
+        "curl -fsSL https://raw.githubusercontent.com/sujalguptaofficial-create/"
+        "virtual-cryoprotectant-workspace/main/install.sh | bash"
+    )
+    win_oneliner = (
+        'powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/sujalguptaofficial-create/'
+        'virtual-cryoprotectant-workspace/main/install.ps1 | iex"'
+    )
+    assert mac_oneliner in readme_text
+    assert win_oneliner in readme_text
+    assert "printf '\\n====" not in readme_text
+    assert 'cmd /v:on /c "echo.' not in readme_text
     assert "### Step 1:" in readme_text
     assert "### Step 2:" in readme_text
     assert "### Step 3:" in readme_text
     assert "start_windows.bat" in readme_text
     assert "--layer" in readme_text
+
+    install_sh = REPO_ROOT / "install.sh"
+    install_ps1 = REPO_ROOT / "install.ps1"
+    assert install_sh.is_file() and (install_sh.stat().st_mode & 0o111)
+    assert install_ps1.is_file()
+    for script_path in (install_sh, install_ps1):
+        script_body = script_path.read_text(encoding="utf-8")
+        assert "##### #   #   ###   #   # #   #   #   #  ###  #   #" in script_body
+        assert "Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta" in script_body
+        assert "VCW_REPO_CLONED" in script_body
+        assert chr(8212) not in script_body and chr(8211) not in script_body
+
+    pipe_proc = subprocess.run(
+        ["/bin/bash", "-s", "--", "--help"],
+        input=install_sh.read_text(encoding="utf-8"),
+        cwd=str(REPO_ROOT),
+        env={**env_copy, "VCW_NO_TTY": "1"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert pipe_proc.returncode == 0, f"Piped install.sh --help failed:\n{pipe_proc.stdout}\n{pipe_proc.stderr}"
+    assert "Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta" in pipe_proc.stdout
+    for step_idx in range(1, 7):
+        assert f"[{step_idx}/6]" in pipe_proc.stdout
 
     # 5. Honest profile verification notes when profiles are absent & non-git recovery archive restore
     empty_home = tmp_path / "clean_home"
@@ -1687,5 +1722,525 @@ def test_welcome_banner_auto_setup_layer_summary_and_stepwise_readme(
         assert run_workspace._is_vcw_running_at("127.0.0.1", busy_port, timeout_seconds=0.3) is False
         alt_port = run_workspace._find_next_available_port("127.0.0.1", busy_port)
         assert alt_port is not None and alt_port != busy_port
+
+
+def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tarfile as _tarfile
+
+    html_text = (REPO_ROOT / "vcw" / "static" / "index.html").read_text(encoding="utf-8")
+    css_text = (REPO_ROOT / "vcw" / "static" / "styles.css").read_text(encoding="utf-8")
+
+    # 1. Verify Work on a New Project buttons exist below Preview Stage 1 & Stage 4 Python script buttons and start hidden
+    s1_preview_pos = html_text.index('data-code-module="stage1"')
+    s1_new_pos = html_text.index('id="btn-new-project-stage1"')
+    s1_controls_pos = html_text.index('id="stage1-csv-input"')
+    assert s1_preview_pos < s1_new_pos < s1_controls_pos
+
+    s4_preview_pos = html_text.index('data-code-module="stage4"')
+    s4_new_pos = html_text.index('id="btn-new-project-stage4"')
+    s4_controls_pos = html_text.index('id="stage4-controls-card"')
+    assert s4_preview_pos < s4_new_pos < s4_controls_pos
+
+    for new_btn_id in ("btn-new-project-stage1", "btn-new-project-stage4"):
+        tag_m = re.search(rf'<button[^>]+id="{new_btn_id}"[^>]*>', html_text)
+        assert tag_m is not None and "hidden" in tag_m.group(0)
+    assert html_text.count("Work on a New Project") == 2
+
+    # 2. Verify .top-header is genuinely translucent frosted/foggy glass and .top-header-shield only clips the top gap
+    glass_var = re.search(r"--glass-header:\s*([^;]+);", css_text, flags=re.DOTALL)
+    assert glass_var is not None
+    alphas = [float(a) for a in re.findall(r"rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)", glass_var.group(1))]
+    assert alphas and all(0.25 <= a <= 0.80 for a in alphas), f"Expected translucent frosted header alphas, got {alphas}"
+
+    header_rule = re.search(r"\.top-header\s*\{([^}]*)\}", css_text, flags=re.DOTALL)
+    assert header_rule is not None
+    assert "var(--glass-header)" in header_rule.group(1)
+    assert "0.995" not in header_rule.group(1) and "0.99)" not in header_rule.group(1)
+    assert "backdrop-filter: blur(28px)" in header_rule.group(1)
+    assert "-webkit-backdrop-filter: blur(28px)" in header_rule.group(1)
+
+    shield_rule = re.search(r"\.top-header-shield\s*\{([^}]*)\}", css_text, flags=re.DOTALL)
+    assert shield_rule is not None
+    assert "clip-path: inset(0 0 calc(100% - var(--header-top-gap, 12px)) 0)" in shield_rule.group(1)
+    assert "backdrop-filter" not in shield_rule.group(1)
+
+    verify_btn_rule = re.search(r"#btn-verify-system\s*\{([^}]*)\}", css_text, flags=re.DOTALL)
+    assert verify_btn_rule is not None
+    assert "backdrop-filter" not in verify_btn_rule.group(1)
+
+    # 3. Verify install.sh end-to-end clone in an empty folder (both via git clone and via .tar.gz fallback without git)
+    stub_src = tmp_path / "stub_upstream"
+    (stub_src / "vcw").mkdir(parents=True)
+    (stub_src / "run_workspace.py").write_text("# stub\n", encoding="utf-8")
+    (stub_src / "vcw" / "app.py").write_text("# stub\n", encoding="utf-8")
+    stub_launcher_body = (
+        '#!/usr/bin/env bash\n'
+        'echo "STUB_LAUNCHER cloned=${VCW_REPO_CLONED:-0} welcome=${VCW_WELCOME_SHOWN:-0} args=$*"\n'
+    )
+    (stub_src / "start_mac.command").write_text(stub_launcher_body, encoding="utf-8")
+    (stub_src / "start_linux.sh").write_text(stub_launcher_body, encoding="utf-8")
+
+    git_env = {
+        "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(["git", "init", "-q"], cwd=str(stub_src), env=git_env, check=True)
+    subprocess.run(["git", "add", "."], cwd=str(stub_src), env=git_env, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(stub_src), env=git_env, check=True)
+
+    install_sh_body = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
+    fresh_git_laptop = tmp_path / "fresh_git_laptop"
+    fresh_git_laptop.mkdir()
+    clone_proc = subprocess.run(
+        ["/bin/bash", "-s", "--", "--help"],
+        input=install_sh_body,
+        cwd=str(fresh_git_laptop),
+        env={
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "VCW_NO_TTY": "1",
+            "VCW_REPO_GIT_URL": str(stub_src),
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert clone_proc.returncode == 0, f"install.sh git clone failed:\n{clone_proc.stdout}\n{clone_proc.stderr}"
+    assert "Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta" in clone_proc.stdout
+    assert "STUB_LAUNCHER cloned=1 welcome=1 args=--help" in clone_proc.stdout
+    assert (fresh_git_laptop / "virtual-cryoprotectant-workspace" / "run_workspace.py").is_file()
+
+    # Re-running install.sh in the same directory reuses the existing folder (cloned=0) without failing
+    rerun_proc = subprocess.run(
+        ["/bin/bash", "-s", "--", "--help"],
+        input=install_sh_body,
+        cwd=str(fresh_git_laptop),
+        env={
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "VCW_NO_TTY": "1",
+            "VCW_REPO_GIT_URL": str(stub_src),
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert rerun_proc.returncode == 0
+    assert "STUB_LAUNCHER cloned=0 welcome=1 args=--help" in rerun_proc.stdout
+
+    # Also test .tar.gz fallback when git is absent from PATH
+    tar_path = tmp_path / "vcw_main.tar.gz"
+    with _tarfile.open(tar_path, "w:gz") as tf:
+        for rel_item in ("run_workspace.py", "vcw/app.py", "start_mac.command", "start_linux.sh"):
+            tf.add(stub_src / rel_item, arcname=f"virtual-cryoprotectant-workspace-main/{rel_item}")
+
+    nogit_bin = tmp_path / "nogit_bin"
+    nogit_bin.mkdir()
+    for tool_name in ("bash", "sh", "uname", "curl", "tar", "find", "head", "mkdir", "rm", "mv", "dirname", "chmod", "cat", "mktemp", "pwd"):
+        src_tool = shutil.which(tool_name)
+        if src_tool:
+            (nogit_bin / tool_name).symlink_to(src_tool)
+
+    fresh_nogit_laptop = tmp_path / "fresh_nogit_laptop"
+    fresh_nogit_laptop.mkdir()
+    tar_proc = subprocess.run(
+        [str(nogit_bin / "bash"), "-s", "--", "--help"],
+        input=install_sh_body,
+        cwd=str(fresh_nogit_laptop),
+        env={
+            "PATH": str(nogit_bin),
+            "HOME": str(tmp_path),
+            "VCW_NO_TTY": "1",
+            "VCW_REPO_TAR_URL": f"file://{tar_path}",
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert tar_proc.returncode == 0, f"install.sh tar fallback failed:\n{tar_proc.stdout}\n{tar_proc.stderr}"
+    assert "STUB_LAUNCHER cloned=1 welcome=1 args=--help" in tar_proc.stdout
+    assert (fresh_nogit_laptop / "virtual-cryoprotectant-workspace" / "run_workspace.py").is_file()
+
+    # 4. Deep Node VM verification of Cmd+R refresh persistence (IndexedDB + localStorage quota fallback)
+    #    and Work on a New Project visibility & complete workspace reset
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        pytest.skip("node not installed")
+
+    ctx = make_isolated_app(tmp_path, monkeypatch)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+    demo = client.get("/api/demo-data").json()
+    sys_status = client.get("/api/system/status").json()
+    s1 = client.post("/api/pipeline/stage1", json={"csv_text": demo["demo_vendor_catalog_csv"]}).json()
+    s2 = client.post("/api/pipeline/stage2", json={"candidates": s1["candidates"]}).json()
+    s3 = client.post("/api/pipeline/stage3", json={"candidates": s1["candidates"][:3], "run_gmx_solvate": False}).json()
+    # Attach a large >200 KB .gro payload to compound 0 to test localStorage QuotaExceededError + IndexedDB lossless recovery
+    s3["records"][0]["gro_content"] = "GRO_HEADER\n" + ("   1CPA     C1    1   1.500   1.500   1.500\n" * 5200)
+    s4 = client.post("/api/pipeline/stage4", json={"candidates": s1["candidates"], "solvation_records": s2["records"]}).json()
+
+    payload_path = tmp_path / "persist_vm_payloads.json"
+    payload_path.write_text(
+        json.dumps({"sys_status": sys_status, "demo": demo, "s1": s1, "s2": s2, "s3": s3, "s4": s4}),
+        encoding="utf-8",
+    )
+
+    vm_script = """
+    const fs = require("fs");
+    const vm = require("vm");
+    const payloads = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+    const html = fs.readFileSync("vcw/static/index.html", "utf8");
+    const js = fs.readFileSync("vcw/static/app.js", "utf8");
+
+    // Shared browser origin storage surviving across simulated Cmd+R page refreshes
+    const sharedLocalStorageMap = new Map();
+    const sharedIdbStores = new Map();
+    let enforceStrictLocalStorageQuota = false;
+
+    const sharedLocalStorage = {
+      getItem(k) { return sharedLocalStorageMap.has(k) ? sharedLocalStorageMap.get(k) : null; },
+      setItem(k, v) {
+        const str = String(v);
+        if (enforceStrictLocalStorageQuota && str.length > 180000) {
+          const err = new Error("QuotaExceededError");
+          err.name = "QuotaExceededError";
+          throw err;
+        }
+        sharedLocalStorageMap.set(k, str);
+      },
+      removeItem(k) { sharedLocalStorageMap.delete(k); }
+    };
+
+    const sharedIndexedDB = {
+      open(_dbName, _ver) {
+        const req = {};
+        setImmediate(() => {
+          const db = {
+            objectStoreNames: { contains(n) { return sharedIdbStores.has(n); } },
+            createObjectStore(n) { if (!sharedIdbStores.has(n)) sharedIdbStores.set(n, new Map()); },
+            close() {},
+            transaction(storeName, _mode) {
+              if (!sharedIdbStores.has(storeName)) sharedIdbStores.set(storeName, new Map());
+              const map = sharedIdbStores.get(storeName);
+              const tx = {};
+              return {
+                set oncomplete(fn) { tx._oncomplete = fn; },
+                set onerror(fn) { tx._onerror = fn; },
+                set onabort(fn) { tx._onabort = fn; },
+                objectStore() {
+                  return {
+                    put(val, key) {
+                      const cloned = JSON.parse(JSON.stringify(val));
+                      setImmediate(() => {
+                        map.set(key, cloned);
+                        if (tx._oncomplete) tx._oncomplete();
+                      });
+                      return {};
+                    },
+                    get(key) {
+                      const r = {};
+                      setImmediate(() => {
+                        r.result = map.has(key) ? JSON.parse(JSON.stringify(map.get(key))) : undefined;
+                        if (r.onsuccess) r.onsuccess();
+                        if (tx._oncomplete) tx._oncomplete();
+                      });
+                      return r;
+                    },
+                    delete(key) {
+                      setImmediate(() => {
+                        map.delete(key);
+                        if (tx._oncomplete) tx._oncomplete();
+                      });
+                      return {};
+                    }
+                  };
+                }
+              };
+            }
+          };
+          req.result = db;
+          if (req.onupgradeneeded) req.onupgradeneeded();
+          if (req.onsuccess) req.onsuccess();
+        });
+        return req;
+      }
+    };
+
+    function flushAsync(ticks = 6) {
+      let p = Promise.resolve();
+      for (let i = 0; i < ticks; i++) {
+        p = p.then(() => new Promise((r) => setImmediate(r)));
+      }
+      return p;
+    }
+
+    async function bootBrowserTabSession() {
+      const elements = {};
+      const listeners = {};
+      const apiCalls = [];
+
+      function makeEl(id) {
+        return {
+          id,
+          value: "",
+          textContent: "",
+          innerHTML: "",
+          className: "",
+          title: "",
+          open: false,
+          options: [],
+          selectedOptions: [],
+          hidden: id === "panel-stage2" || id === "panel-stage3" || id === "panel-stage4" ||
+                  id === "btn-new-project-stage1" || id === "btn-new-project-stage4" ||
+                  id === "s2-multi-legend" || id === "status-banner" || id === "demo-sample-toast" ||
+                  id.endsWith("-modal") || id === "code-drawer",
+          disabled: false,
+          checked: false,
+          files: [],
+          style: { _p: {}, setProperty(k, v){ this._p[k] = String(v); }, getPropertyValue(k){ return this._p[k] || ""; } },
+          attrs: {},
+          children: [],
+          get firstChild() { return this.children[0] || null; },
+          classList: {
+            _s: new Set(),
+            add(c) { this._s.add(c); },
+            remove(c) { this._s.delete(c); },
+            toggle(c, f) {
+              if (f === undefined) { this._s.has(c) ? this._s.delete(c) : this._s.add(c); }
+              else if (f) this._s.add(c); else this._s.delete(c);
+            },
+            contains(c) { return this._s.has(c); }
+          },
+          setAttribute(k, v) { this.attrs[k] = String(v); },
+          getAttribute(k) { return this.attrs[k] || ""; },
+          removeAttribute(k) { delete this.attrs[k]; },
+          appendChild(ch) { this.children.push(ch); return ch; },
+          removeChild(ch) { const i = this.children.indexOf(ch); if (i >= 0) this.children.splice(i, 1); return ch; },
+          remove() {},
+          click() {
+            const fn = listeners[this.id + ":click"];
+            if (fn) return fn({ preventDefault(){}, stopPropagation(){}, target: this });
+          },
+          addEventListener(ev, fn) { listeners[this.id + ":" + ev] = fn; },
+          getBoundingClientRect() { return { left: 0, top: 12, width: 880, height: 62 }; },
+          setPointerCapture() {},
+          getContext() {
+            const noop = () => {};
+            return {
+              setTransform: noop, clearRect: noop, fillRect: noop, beginPath: noop, moveTo: noop,
+              lineTo: noop, stroke: noop, fill: noop, arc: noop, save: noop, restore: noop,
+              translate: noop, rotate: noop, setLineDash: noop, fillText: noop, closePath: noop,
+              createRadialGradient: () => ({ addColorStop: noop })
+            };
+          }
+        };
+      }
+
+      for (const m of html.matchAll(/\\bid="([^"]+)"/g)) {
+        elements[m[1]] = makeEl(m[1]);
+      }
+      elements["s1-max-pen-mw"].value = "180.0";
+      elements["s1-max-logp"].value = "0.5";
+      elements["s1-min-hbonds"].value = "1";
+      elements["s1-max-extra-mw"].value = "600.0";
+      elements["s3-shell-radius"].value = "4.2";
+      elements["s3-autospin"].checked = true;
+      elements["s3-show-hbonds"].checked = true;
+      elements["s3-ck-cpa-pct"].value = "24.0";
+      elements["s3-ck-amide-pct"].value = "14.0";
+      elements["s3-ck-sugar-pct"].value = "6.0";
+      elements["s4-beta"].value = "1.2";
+      elements["s4-viability-floor"].value = "70";
+      elements["kpi-s1-retained"].textContent = "0";
+      elements["s4-recipe-count"].textContent = "0 recipes";
+      ["stage1", "stage2", "stage3", "stage4"].forEach((st) => {
+        elements["tab-" + st].setAttribute("data-tab", st);
+      });
+
+      const s3Tabs = ["log", "gro", "itp", "top", "mdp"].map((name) => {
+        const b = makeEl("s3-tab-" + name);
+        b.setAttribute("data-s3-tab", name);
+        return b;
+      });
+
+      const sandbox = {
+        console, Math, Number, String, Boolean, Array, Object, Promise, Error, Set, Map, JSON, Date,
+        parseFloat, parseInt, isFinite,
+        localStorage: sharedLocalStorage,
+        indexedDB: sharedIndexedDB,
+        setTimeout, clearTimeout,
+        setInterval: () => 1, clearInterval: () => {},
+        requestAnimationFrame: () => 1,
+        DOMParser: function() { return { parseFromString: () => ({ querySelector: () => null, querySelectorAll: () => [] }) }; },
+        XMLSerializer: function() { return { serializeToString: () => "<svg/>" }; },
+        FormData: function(){}, Blob: function(){},
+        FileReader: function() { this.readAsText = function(f) { if (this.onload) this.onload({ target: { result: f._text || "" } }); }; },
+        URL: { createObjectURL: () => "blob:1", revokeObjectURL: () => {} },
+        navigator: { platform: "MacIntel", clipboard: { writeText: async () => {} } },
+        fetch: async (url, opts) => {
+          let bodyObj = null;
+          if (opts && typeof opts.body === "string") {
+            try { bodyObj = JSON.parse(opts.body); } catch (_e) {}
+          }
+          apiCalls.push({ url, body: bodyObj });
+          let data = {};
+          if (url.includes("/api/system/status")) data = payloads.sys_status;
+          else if (url.includes("/api/demo-data")) data = payloads.demo;
+          else if (url.includes("/api/pipeline/stage1")) data = payloads.s1;
+          else if (url.includes("/api/pipeline/stage2")) data = payloads.s2;
+          else if (url.includes("/api/pipeline/stage3")) data = payloads.s3;
+          else if (url.includes("/api/pipeline/stage4/score-mix")) {
+            data = {
+              well: Object.assign({}, payloads.s4.wells[0], {
+                well_id: "CUSTOM",
+                penetrating_cpa_name: bodyObj.penetrating_cpa_name,
+                penetrating_cpa_pct: bodyObj.penetrating_cpa_pct,
+                water_pct: bodyObj.water_pct
+              })
+            };
+          }
+          else if (url.includes("/api/pipeline/stage4")) data = payloads.s4;
+          return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data };
+        },
+        document: {
+          readyState: "complete", hidden: false,
+          documentElement: makeEl("html"), body: makeEl("body"),
+          getElementById(id) { if (!elements[id]) elements[id] = makeEl(id); return elements[id]; },
+          createElement: (t) => makeEl(t), createElementNS: (_ns, t) => makeEl(t),
+          querySelector: () => null,
+          querySelectorAll(sel) {
+            if (sel === ".stage-tab") return ["stage1", "stage2", "stage3", "stage4"].map((s) => elements["tab-" + s]);
+            if (sel === "[data-s3-tab]") return s3Tabs;
+            return [];
+          },
+          addEventListener: () => {}
+        },
+        window: {
+          devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900,
+          scrollTo: () => {}, matchMedia: () => ({ matches: true }),
+          addEventListener: () => {}
+        }
+      };
+      vm.runInNewContext(js, sandbox);
+      await flushAsync(8);
+      return { elements, listeners, apiCalls };
+    }
+
+    (async () => {
+      // Session 1: verify skipping Stages 2 & 3 does NOT expose Work on a New Project
+      let tab = await bootBrowserTabSession();
+      if (tab.elements["btn-new-project-stage1"].hidden !== true || tab.elements["btn-new-project-stage4"].hidden !== true) {
+        process.exit(10);
+      }
+      tab.elements["tab-stage4"].click();
+      await tab.elements["btn-run-stage4"].click();
+      await flushAsync(6);
+      // Only Stage 1 (auto) and Stage 4 ran; Stages 2 and 3 have NOT been worked on -> button MUST stay hidden!
+      if (tab.elements["btn-new-project-stage1"].hidden !== true || tab.elements["btn-new-project-stage4"].hidden !== true) {
+        process.exit(11);
+      }
+
+      // Clear storage and simulate the user's exact demo scenario: run Stage 1 -> Stage 2 -> Stage 3, then press Cmd+R on Stage 3!
+      sharedLocalStorageMap.clear();
+      sharedIdbStores.clear();
+      enforceStrictLocalStorageQuota = true; // Force >180 KB Stage 3 .gro payload to hit QuotaExceededError in localStorage
+
+      tab = await bootBrowserTabSession();
+      await tab.elements["btn-run-stage1"].click();
+      await tab.elements["btn-next-stage2"].click();
+      await tab.elements["btn-next-stage3"].click();
+      tab.elements["stage3-compound-select"].value = "1";
+      tab.listeners["stage3-compound-select:change"]();
+      tab.elements["s3-shell-radius"].value = "5.6";
+      tab.listeners["s3-shell-radius:input"]({ target: tab.elements["s3-shell-radius"] });
+      tab.listeners["s3-inspector-tabs:click"]({ target: { closest: () => ({ getAttribute: () => "top" }) } });
+      await flushAsync(8);
+
+      // Still only 3 stages worked on -> Work on a New Project hidden
+      if (tab.elements["btn-new-project-stage1"].hidden !== true || tab.elements["btn-new-project-stage4"].hidden !== true) {
+        process.exit(12);
+      }
+
+      // Simulate Cmd+R browser refresh while on Stage 3!
+      const reloadedOnStage3 = await bootBrowserTabSession();
+      if (reloadedOnStage3.elements["panel-stage3"].hidden !== false || reloadedOnStage3.elements["panel-stage1"].hidden !== true) {
+        process.exit(13);
+      }
+      if (reloadedOnStage3.elements["kpi-s1-retained"].textContent !== "11") process.exit(14);
+      if (reloadedOnStage3.elements["stage3-compound-select"].value !== "1") process.exit(15);
+      if (reloadedOnStage3.elements["s3-shell-radius-val"].textContent !== "5.6 A") process.exit(16);
+      if (!reloadedOnStage3.elements["s3-gmx-log-pre"].textContent.includes("[ system ]")) process.exit(17);
+      if (reloadedOnStage3.elements["btn-next-stage4"].disabled !== false) process.exit(18);
+      // Verify full >200 KB .gro on compound 0 was restored losslessly from IndexedDB despite localStorage QuotaExceededError!
+      reloadedOnStage3.elements["stage3-compound-select"].value = "0";
+      reloadedOnStage3.listeners["stage3-compound-select:change"]();
+      reloadedOnStage3.listeners["s3-inspector-tabs:click"]({ target: { closest: () => ({ getAttribute: () => "gro" }) } });
+      if (reloadedOnStage3.elements["s3-gmx-log-pre"].textContent.length < 200000) process.exit(19);
+      if (reloadedOnStage3.elements["btn-new-project-stage4"].hidden !== true) process.exit(20);
+
+      // Advance to Stage 4 and run Stage 4 -> all 4 stages have now been worked on!
+      await reloadedOnStage3.elements["btn-next-stage4"].click();
+      await flushAsync(8);
+      if (reloadedOnStage3.elements["btn-new-project-stage4"].hidden !== false) process.exit(21);
+      if (reloadedOnStage3.elements["btn-new-project-stage1"].hidden !== false) process.exit(22);
+
+      // Score a custom pour mix, press Cmd+R again on Stage 4, and verify everything + Work on a New Project persists!
+      reloadedOnStage3.elements["pour-cpa"].value = "32";
+      reloadedOnStage3.listeners["pour-cpa:input"]({ target: reloadedOnStage3.elements["pour-cpa"] });
+      await reloadedOnStage3.elements["btn-score-custom-pour"].click();
+      await flushAsync(8);
+
+      const reloadedOnStage4 = await bootBrowserTabSession();
+      if (reloadedOnStage4.elements["panel-stage4"].hidden !== false) process.exit(23);
+      if (reloadedOnStage4.elements["s4-recipe-count"].textContent !== "96 recipes") process.exit(24);
+      if (reloadedOnStage4.elements["vessel-well-id"].textContent !== "Custom mix") process.exit(25);
+      if (reloadedOnStage4.elements["btn-new-project-stage4"].hidden !== false) process.exit(26);
+      if (reloadedOnStage4.elements["btn-new-project-stage1"].hidden !== false) process.exit(27);
+
+      // Navigate back to Stage 1, edit Stage 1 CSV slightly -> button in Stage 1 MUST remain visible so user can reset!
+      reloadedOnStage4.elements["tab-stage1"].click();
+      reloadedOnStage4.elements["stage1-csv-input"].value += "\\nEXTRA,Ethanol,CCO";
+      reloadedOnStage4.listeners["stage1-csv-input:input"]();
+      if (reloadedOnStage4.elements["btn-new-project-stage1"].hidden !== false) process.exit(28);
+
+      // Click Work on a New Project in Stage 1 -> wipes everything fresh, hides buttons, resets to Stage 1!
+      reloadedOnStage4.elements["btn-new-project-stage1"].click();
+      await flushAsync(8);
+      if (sharedLocalStorage.getItem("vcw_workspace_state_v1") !== null) process.exit(39);
+      if (sharedIdbStores.has("snapshots") && sharedIdbStores.get("snapshots").has("active_project")) process.exit(40);
+      if (reloadedOnStage4.elements["panel-stage1"].hidden !== false || reloadedOnStage4.elements["panel-stage4"].hidden !== true) process.exit(29);
+      if (reloadedOnStage4.elements["btn-new-project-stage1"].hidden !== true || reloadedOnStage4.elements["btn-new-project-stage4"].hidden !== true) process.exit(30);
+      if (reloadedOnStage4.elements["kpi-s1-retained"].textContent !== "0") process.exit(31);
+      if (reloadedOnStage4.elements["s4-recipe-count"].textContent !== "0 recipes") process.exit(32);
+      if (reloadedOnStage4.elements["btn-next-stage2"].disabled !== true || reloadedOnStage4.elements["btn-next-stage4"].disabled !== true) process.exit(33);
+      if (reloadedOnStage4.elements["stage1-csv-input"].value.includes("EXTRA,Ethanol")) process.exit(34);
+
+      // Press Cmd+R right after clicking Work on a New Project -> stays 100% fresh with zero resurrected data!
+      const reloadedAfterReset = await bootBrowserTabSession();
+      if (reloadedAfterReset.elements["panel-stage1"].hidden !== false) process.exit(35);
+      if (reloadedAfterReset.elements["kpi-s1-retained"].textContent !== "0") process.exit(36);
+      if (reloadedAfterReset.elements["s4-recipe-count"].textContent !== "0 recipes") process.exit(37);
+      if (reloadedAfterReset.elements["btn-new-project-stage1"].hidden !== true || reloadedAfterReset.elements["btn-new-project-stage4"].hidden !== true) process.exit(38);
+    })().catch((err) => { console.error(err); process.exit(1); });
+    """
+    runner_path = tmp_path / "persist_vm_runner.js"
+    runner_path.write_text(vm_script, encoding="utf-8")
+    proc = subprocess.run(
+        [node_bin, str(runner_path), str(payload_path)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Persistence and New Project VM test failed ({proc.returncode}):\n{proc.stderr}"
+
 
 

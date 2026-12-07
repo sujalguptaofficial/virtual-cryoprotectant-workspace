@@ -443,7 +443,16 @@ class PreflightMonitor:
     def _ensure_recovery_snapshot(self) -> None:
         """Cache a compact recovery archive of required files so .zip downloads without .git can self-heal."""
         if self.recovery_archive_path.is_file() and self.recovery_archive_path.stat().st_size > 0:
-            return
+            archive_mtime = self.recovery_archive_path.stat().st_mtime
+            sources_newer = False
+            for rel_path, _ in REQUIRED_WORKSPACE_FILES:
+                src_chk = self.workspace_root / rel_path
+                if not src_chk.is_file() or src_chk.stat().st_size == 0:
+                    return
+                if src_chk.stat().st_mtime > archive_mtime:
+                    sources_newer = True
+            if not sources_newer:
+                return
         tmp_archive = self.runtime_dir / f".{RECOVERY_ARCHIVE_NAME}.{os.getpid()}.tmp"
         try:
             self.runtime_dir.mkdir(parents=True, exist_ok=True)

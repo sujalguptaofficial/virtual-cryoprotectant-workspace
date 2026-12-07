@@ -21,22 +21,22 @@ Open **Terminal** (on macOS or Linux / WSL2) or **Command Prompt / PowerShell** 
 **macOS or Linux / WSL2 (Terminal):**
 
 ```bash
-printf '\n==============================================================================\n  ##### #   #   ###   #   # #   #   #   #  ###  #   #\n    #   #   #  #   #  ##  # #  #     # #  #   # #   #\n    #   #####  #####  # # # ###       #   #   # #   #\n    #   #   #  #   #  #  ## #  #      #   #   # #   #\n    #   #   #  #   #  #   # #   #     #    ###   ###\n\n  Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta\n  https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace\n==============================================================================\n\nStarting automatic download and system requirement check...\n\n' && VCW_CLONED=0 && { [ -d virtual-cryoprotectant-workspace ] || { git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git virtual-cryoprotectant-workspace && VCW_CLONED=1; }; } && cd virtual-cryoprotectant-workspace && if [ "$(uname -s)" = "Darwin" ]; then VCW_WELCOME_SHOWN=1 VCW_REPO_CLONED="$VCW_CLONED" ./start_mac.command; else VCW_WELCOME_SHOWN=1 VCW_REPO_CLONED="$VCW_CLONED" ./start_linux.sh; fi
+curl -fsSL https://raw.githubusercontent.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace/main/install.sh | bash
 ```
 
 **Windows (Command Prompt or PowerShell):**
 
 ```bat
-cmd /v:on /c "echo. & echo ============================================================================== & echo   ##### #   #   ###   #   # #   #   #   #  ###  #   # & echo     #   #   #  #   #  ##  # #  #     # #  #   # #   # & echo     #   #####  #####  # # # ###       #   #   # #   # & echo     #   #   #  #   #  #  ## #  #      #   #   # #   # & echo     #   #   #  #   #  #   # #   #     #    ###   ### & echo. & echo   Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta & echo   https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace & echo ============================================================================== & echo. & echo Starting automatic download and system requirement check... & echo. & set VCW_REPO_CLONED=0& (if not exist virtual-cryoprotectant-workspace (set VCW_REPO_CLONED=1& git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git virtual-cryoprotectant-workspace)) && cd /d virtual-cryoprotectant-workspace && set VCW_WELCOME_SHOWN=1&& call start_windows.bat"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace/main/install.ps1 | iex"
 ```
 
 ### Step 2: let the automatic system check finish
 
-You do not need to install Python packages or quantum profile databases manually. As soon as you press Enter, the launcher executes six automated checks in order:
+You do not need to install Python packages or quantum profile databases manually. The repository's bootstrap script (`install.sh` / `install.ps1`) executes six automated checks in order:
 
-1. Displays the welcome banner (`Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta`) and clones the repository if not already present.
+1. Displays the welcome banner (`Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta`) and clones `https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git` (falling back to the release archive if `git` is not installed).
 2. Checks for `uv` and a local Python `3.11+` virtual environment (`.venv`), downloading them automatically if missing.
-3. Checks core scientific engines (`RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`, `FastAPI`, plus macOS `libomp`), installing any missing wheels automatically.
+3. Checks core scientific engines (`RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`, `FastAPI`, plus macOS `libomp` or Linux `libgomp1`), installing any missing wheels automatically.
 4. Checks `openCOSMO-RS` (`opencosmorspy`), installing the solver automatically if missing.
 5. Checks `COSMO-SAC` (`NIST VT-2005` + `UD-2017`) sigma profiles and `TU Hamburg ORCA` `.orcacosmo` reference profiles under `~/.vcw_local/`, downloading any missing profile sets automatically.
 6. Checks `GROMACS` (`gmx`) on `PATH` (`brew` on macOS, `apt-get` on Linux, `winget` on Windows), prints the `--layer` readiness summary listing every component that was downloaded, and opens `http://127.0.0.1:8765` in your browser.
@@ -46,7 +46,8 @@ You do not need to install Python packages or quantum profile databases manually
 - If your browser does not open automatically, paste `http://127.0.0.1:8765` into your address bar.
 - To launch again later from inside `virtual-cryoprotectant-workspace`, run `./start_mac.command` (macOS), `./start_linux.sh` (Linux / WSL2), `.\start_windows.bat` (Windows), or `.venv/bin/python run_workspace.py --host 127.0.0.1 --port 8765`.
 - You can upload your own vendor `.csv` catalog or lab plate `.csv`, or click any **Stage 01** to **Stage 04** execution button right away to run the built-in demo sample datasets (`data/demo_vendor_catalog.csv` and `data/sample_96well_upload.csv`).
-- Click **System check** in the fixed top header at any time to inspect live runtime engine status and copy-paste recovery commands.
+- Your active stage, inputs, and computed results persist automatically across browser refreshes (`Cmd+R` / `Ctrl+R`). Once all four stages have been executed, click **Work on a New Project** in Stage 4 or Stage 1 to clear the session and start fresh.
+- Click **System check** in the fixed frosted-glass top header at any time to inspect live runtime engine status and copy-paste recovery commands.
 
 ## Four-stage computational workflow
 
@@ -90,6 +91,7 @@ virtual-cryoprotectant-workspace/
 |-- data/                 # Cited literature vitrification seed, Hopkins 2012 CWR, PubChem & demo catalogs
 |-- tests/                # Full pytest + Node VM verification suite (science honesty, parity, security)
 |-- .github/              # CI workflow, CONTRIBUTING.md, and SECURITY.md
+|-- install.sh / .ps1     # One-line bootstrap installers for macOS, Linux, WSL2, and Windows
 |-- run_workspace.py      # Local 127.0.0.1 launcher, auto-preflight setup, and --share tunnel guard
 `-- CITATION.cff          # Machine-readable citation metadata (alongside LICENSE and NOTICE)
 ```

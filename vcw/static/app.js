@@ -26,6 +26,16 @@
   };
 
   const PREFLIGHT_STORAGE_KEY = "vcw_preflight_ok_v1";
+  const WORKSPACE_STORAGE_KEY = "vcw_workspace_state_v1";
+  const WORKSPACE_EPOCH_KEY = "vcw_workspace_reset_epoch_v1";
+  const WORKSPACE_IDB_NAME = "vcw_workspace_db_v1";
+  const WORKSPACE_IDB_STORE = "snapshots";
+  const WORKSPACE_IDB_KEY = "active_project";
+
+  let persistReady = false;
+  let persistSeq = 0;
+  let persistDebounceTimer = null;
+  let memoryResetEpoch = 0;
 
   const state = {
     systemStatus: {
@@ -79,6 +89,8 @@
     stage4Mode: "literature",
     plateMetric: "cooling_state",
     selectedWellId: "A1",
+    activeVesselWell: null,
+    workspaceRestored: false,
     plateAnim: {
       running: false,
       phase: "idle",
@@ -630,6 +642,531 @@
     }
   }
 
+  function hasLocalStorage() {
+    try {
+      return Boolean(
+        typeof localStorage !== "undefined" &&
+        localStorage &&
+        typeof localStorage.getItem === "function" &&
+        typeof localStorage.setItem === "function"
+      );
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function hasIndexedDb() {
+    try {
+      return Boolean(typeof indexedDB !== "undefined" && indexedDB && typeof indexedDB.open === "function");
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function hasBrowserPersistence() {
+    return hasLocalStorage() || hasIndexedDb();
+  }
+
+  function readResetEpoch() {
+    if (hasLocalStorage()) {
+      try {
+        const raw = localStorage.getItem(WORKSPACE_EPOCH_KEY);
+        const parsed = raw !== null ? parseInt(raw, 10) : 0;
+        if (Number.isFinite(parsed) && parsed > memoryResetEpoch) {
+          memoryResetEpoch = parsed;
+        }
+      } catch (_e) {
+        // Ignore storage read errors
+      }
+    }
+    return memoryResetEpoch;
+  }
+
+  function bumpResetEpoch() {
+    memoryResetEpoch = readResetEpoch() + 1;
+    if (hasLocalStorage()) {
+      try {
+        localStorage.setItem(WORKSPACE_EPOCH_KEY, String(memoryResetEpoch));
+      } catch (_e) {
+        // Ignore storage write errors
+      }
+    }
+    return memoryResetEpoch;
+  }
+
+  function openWorkspaceIdb() {
+    if (!hasIndexedDb()) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      let settled = false;
+      function finish(db) {
+        if (settled) {
+          if (db && typeof db.close === "function") {
+            try { db.close(); } catch (_e) {}
+          }
+          return;
+        }
+        settled = true;
+        resolve(db || null);
+      }
+      const guardTimer = setTimeout(function () {
+        finish(null);
+      }, 500);
+      try {
+        const req = indexedDB.open(WORKSPACE_IDB_NAME, 1);
+        req.onupgradeneeded = function () {
+          const db = req.result;
+          if (db && !db.objectStoreNames.contains(WORKSPACE_IDB_STORE)) {
+            db.createObjectStore(WORKSPACE_IDB_STORE);
+          }
+        };
+        req.onsuccess = function () {
+          clearTimeout(guardTimer);
+          finish(req.result || null);
+        };
+        req.onerror = function () {
+          clearTimeout(guardTimer);
+          finish(null);
+        };
+        req.onblocked = function () {
+          clearTimeout(guardTimer);
+          finish(null);
+        };
+      } catch (_e) {
+        clearTimeout(guardTimer);
+        finish(null);
+      }
+    });
+  }
+
+  function writeIdbSnapshot(snap) {
+    if (!hasIndexedDb()) return Promise.resolve(false);
+    return openWorkspaceIdb().then(function (db) {
+      if (!db) return false;
+      if (snap.epoch !== readResetEpoch()) {
+        try { db.close(); } catch (_e) {}
+        return false;
+      }
+      return new Promise(function (resolve) {
+        try {
+          const tx = db.transaction(WORKSPACE_IDB_STORE, "readwrite");
+          tx.objectStore(WORKSPACE_IDB_STORE).put(snap, WORKSPACE_IDB_KEY);
+          tx.oncomplete = function () {
+            try { db.close(); } catch (_e) {}
+            resolve(true);
+          };
+          tx.onerror = function () {
+            try { db.close(); } catch (_e) {}
+            resolve(false);
+          };
+          tx.onabort = function () {
+            try { db.close(); } catch (_e) {}
+            resolve(false);
+          };
+        } catch (_e) {
+          try { db.close(); } catch (_err) {}
+          resolve(false);
+        }
+      });
+    });
+  }
+
+  function readIdbSnapshot() {
+    if (!hasIndexedDb()) return Promise.resolve(null);
+    return openWorkspaceIdb().then(function (db) {
+      if (!db) return null;
+      return new Promise(function (resolve) {
+        let done = false;
+        function finish(val) {
+          if (done) return;
+          done = true;
+          try { db.close(); } catch (_e) {}
+          resolve(val || null);
+        }
+        const guardTimer = setTimeout(function () {
+          finish(null);
+        }, 500);
+        try {
+          const tx = db.transaction(WORKSPACE_IDB_STORE, "readonly");
+          const req = tx.objectStore(WORKSPACE_IDB_STORE).get(WORKSPACE_IDB_KEY);
+          req.onsuccess = function () {
+            clearTimeout(guardTimer);
+            finish(req.result || null);
+          };
+          req.onerror = function () {
+            clearTimeout(guardTimer);
+            finish(null);
+          };
+        } catch (_e) {
+          clearTimeout(guardTimer);
+          finish(null);
+        }
+      });
+    });
+  }
+
+  function deleteIdbSnapshot() {
+    if (!hasIndexedDb()) return Promise.resolve(false);
+    return openWorkspaceIdb().then(function (db) {
+      if (!db) return false;
+      return new Promise(function (resolve) {
+        try {
+          const tx = db.transaction(WORKSPACE_IDB_STORE, "readwrite");
+          tx.objectStore(WORKSPACE_IDB_STORE).delete(WORKSPACE_IDB_KEY);
+          tx.oncomplete = function () {
+            try { db.close(); } catch (_e) {}
+            resolve(true);
+          };
+          tx.onerror = function () {
+            try { db.close(); } catch (_e) {}
+            resolve(false);
+          };
+        } catch (_e) {
+          try { db.close(); } catch (_err) {}
+          resolve(false);
+        }
+      });
+    });
+  }
+
+  function compactSnapshotForLocalStorage(snap) {
+    const clone = Object.assign({}, snap, { isCompact: true });
+    if (clone.stage3Result && Array.isArray(clone.stage3Result.records)) {
+      clone.stage3Result = Object.assign({}, clone.stage3Result, {
+        records: clone.stage3Result.records.map(function (r) {
+          if (r && typeof r.gro_content === "string" && r.gro_content.length > 20000) {
+            return Object.assign({}, r, { gro_content: "" });
+          }
+          return r;
+        })
+      });
+    }
+    if (clone.stage3CocktailResult && typeof clone.stage3CocktailResult.gro_content === "string" && clone.stage3CocktailResult.gro_content.length > 20000) {
+      clone.stage3CocktailResult = Object.assign({}, clone.stage3CocktailResult, { gro_content: "" });
+    }
+    return clone;
+  }
+
+  function buildWorkspaceSnapshot() {
+    persistSeq += 1;
+    return {
+      version: 1,
+      seq: persistSeq,
+      epoch: readResetEpoch(),
+      savedAt: typeof Date !== "undefined" && typeof Date.now === "function" ? Date.now() : persistSeq,
+      isCompact: false,
+      activeTab: state.activeTab || "stage1",
+      userCatalogUploaded: Boolean(state.userCatalogUploaded),
+      userPlateUploaded: Boolean(state.userPlateUploaded),
+      stage1CsvInput: $("stage1-csv-input") ? $("stage1-csv-input").value : "",
+      s1MaxPenMw: $("s1-max-pen-mw") ? $("s1-max-pen-mw").value : "180.0",
+      s1MaxLogp: $("s1-max-logp") ? $("s1-max-logp").value : "0.5",
+      s1MinHbonds: $("s1-min-hbonds") ? $("s1-min-hbonds").value : "1",
+      s1MaxExtraMw: $("s1-max-extra-mw") ? $("s1-max-extra-mw").value : "600.0",
+      stage1RunId: state.stage1RunId,
+      stage1Signature: state.stage1Signature,
+      stage2Signature: state.stage2Signature,
+      stage3Signature: state.stage3Signature,
+      stage2ForRunId: state.stage2ForRunId,
+      stage3ForRunId: state.stage3ForRunId,
+      stage4ForRunId: state.stage4ForRunId,
+      stage1Result: state.stage1Result,
+      stage2Result: state.stage2Result,
+      stage3Result: state.stage3Result,
+      stage3CocktailResult: state.stage3CocktailResult,
+      stage4Result: state.stage4Result,
+      orcaFiles: Array.isArray(state.orcaFiles) ? state.orcaFiles.map(function (f) { return Object.assign({}, f); }) : [],
+      stage2RunOrca: Boolean($("stage2-run-orca") && $("stage2-run-orca").checked),
+      stage2CompoundSelect: $("stage2-compound-select") ? $("stage2-compound-select").value : "",
+      stage2InspectAll: Boolean(state.stage2InspectAll),
+      stage3CompoundSelect: $("stage3-compound-select") ? $("stage3-compound-select").value : "",
+      stage3ViewMode: state.stage3ViewMode || "single",
+      stage3InspectorTab: state.stage3InspectorTab || "log",
+      viewer3dShellRadius: state.viewer3d.shellRadius,
+      viewer3dAutoSpin: Boolean(state.viewer3d.autoSpin),
+      viewer3dShowHbonds: Boolean(state.viewer3d.showHbonds),
+      s3CocktailPreset: $("s3-cocktail-preset") ? $("s3-cocktail-preset").value : "trehalose_glass",
+      s3CkCpaSelect: $("s3-ck-cpa-select") ? $("s3-ck-cpa-select").value : "Dimethyl sulfoxide",
+      s3CkCpaPct: $("s3-ck-cpa-pct") ? $("s3-ck-cpa-pct").value : "24.0",
+      s3CkAmideSelect: $("s3-ck-amide-select") ? $("s3-ck-amide-select").value : "Formamide",
+      s3CkAmidePct: $("s3-ck-amide-pct") ? $("s3-ck-amide-pct").value : "14.0",
+      s3CkSugarSelect: $("s3-ck-sugar-select") ? $("s3-ck-sugar-select").value : "D-(+)-Trehalose",
+      s3CkSugarPct: $("s3-ck-sugar-pct") ? $("s3-ck-sugar-pct").value : "6.0",
+      stage4Mode: state.stage4Mode || "literature",
+      s4PlateCsvInput: $("s4-plate-csv-input") ? $("s4-plate-csv-input").value : "",
+      s4Beta: $("s4-beta") ? $("s4-beta").value : "1.2",
+      s4ViabilityFloor: $("s4-viability-floor") ? $("s4-viability-floor").value : "70",
+      plateMetric: state.plateMetric || "cooling_state",
+      selectedWellId: state.selectedWellId || "A1",
+      activeVesselWell: state.activeVesselWell || null,
+      pourCpaSelect: $("pour-cpa-select") ? $("pour-cpa-select").value : "",
+      pourCpa: $("pour-cpa") ? $("pour-cpa").value : "0",
+      pourAmideSelect: $("pour-amide-select") ? $("pour-amide-select").value : "",
+      pourAmide: $("pour-amide") ? $("pour-amide").value : "0",
+      pourSugarSelect: $("pour-sugar-select") ? $("pour-sugar-select").value : "",
+      pourSugar: $("pour-sugar") ? $("pour-sugar").value : "0"
+    };
+  }
+
+  function saveWorkspaceSnapshotNow() {
+    if (!persistReady || !hasBrowserPersistence()) return;
+    if (persistDebounceTimer !== null) {
+      clearTimeout(persistDebounceTimer);
+      persistDebounceTimer = null;
+    }
+    const snap = buildWorkspaceSnapshot();
+    if (hasLocalStorage()) {
+      try {
+        localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(snap));
+      } catch (_quotaErr) {
+        try {
+          localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(compactSnapshotForLocalStorage(snap)));
+        } catch (_e2) {
+          // IndexedDB still stores the full workspace snapshot
+        }
+      }
+    }
+    if (hasIndexedDb()) {
+      writeIdbSnapshot(snap);
+    }
+  }
+
+  function scheduleWorkspaceSave() {
+    if (!persistReady || !hasBrowserPersistence()) return;
+    if (persistDebounceTimer !== null) {
+      clearTimeout(persistDebounceTimer);
+    }
+    persistDebounceTimer = setTimeout(function () {
+      persistDebounceTimer = null;
+      saveWorkspaceSnapshotNow();
+    }, 180);
+  }
+
+  function clearWorkspaceSnapshot() {
+    if (persistDebounceTimer !== null) {
+      clearTimeout(persistDebounceTimer);
+      persistDebounceTimer = null;
+    }
+    bumpResetEpoch();
+    persistSeq = 0;
+    if (hasLocalStorage()) {
+      try {
+        if (typeof localStorage.removeItem === "function") {
+          localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+        } else {
+          localStorage.setItem(WORKSPACE_STORAGE_KEY, "");
+        }
+      } catch (_e) {
+        // Ignore storage restrictions
+      }
+    }
+    if (hasIndexedDb()) {
+      deleteIdbSnapshot();
+    }
+  }
+
+  function readLocalStorageSnapshot(expectedEpoch) {
+    if (!hasLocalStorage()) return null;
+    try {
+      const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || parsed.version !== 1) return null;
+      if (Number(parsed.epoch || 0) !== expectedEpoch) return null;
+      return parsed;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  async function restoreWorkspaceSnapshot() {
+    if (!hasBrowserPersistence()) {
+      state.workspaceRestored = true;
+      return false;
+    }
+    const expectedEpoch = readResetEpoch();
+    const lsSnap = readLocalStorageSnapshot(expectedEpoch);
+    let idbSnap = null;
+    if (hasIndexedDb()) {
+      const candidate = await readIdbSnapshot();
+      if (candidate && typeof candidate === "object" && candidate.version === 1 && Number(candidate.epoch || 0) === expectedEpoch) {
+        idbSnap = candidate;
+      }
+    }
+
+    let snap = null;
+    if (idbSnap && lsSnap) {
+      const idbSeq = Number(idbSnap.seq) || 0;
+      const lsSeq = Number(lsSnap.seq) || 0;
+      snap = idbSeq >= lsSeq ? idbSnap : lsSnap;
+    } else {
+      snap = idbSnap || lsSnap;
+    }
+
+    if (!snap) {
+      state.workspaceRestored = true;
+      return false;
+    }
+
+    persistSeq = Math.max(persistSeq, Number(snap.seq) || 0);
+    state.userCatalogUploaded = Boolean(snap.userCatalogUploaded);
+    state.userPlateUploaded = Boolean(snap.userPlateUploaded);
+
+    if (typeof snap.stage1CsvInput === "string" && $("stage1-csv-input")) {
+      $("stage1-csv-input").value = snap.stage1CsvInput;
+    }
+    if (snap.s1MaxPenMw !== undefined && $("s1-max-pen-mw")) $("s1-max-pen-mw").value = String(snap.s1MaxPenMw);
+    if (snap.s1MaxLogp !== undefined && $("s1-max-logp")) $("s1-max-logp").value = String(snap.s1MaxLogp);
+    if (snap.s1MinHbonds !== undefined && $("s1-min-hbonds")) $("s1-min-hbonds").value = String(snap.s1MinHbonds);
+    if (snap.s1MaxExtraMw !== undefined && $("s1-max-extra-mw")) $("s1-max-extra-mw").value = String(snap.s1MaxExtraMw);
+
+    state.stage1RunId = Number.isFinite(Number(snap.stage1RunId)) ? Number(snap.stage1RunId) : 0;
+    state.stage1Signature = typeof snap.stage1Signature === "string" ? snap.stage1Signature : "";
+    state.stage2Signature = typeof snap.stage2Signature === "string" ? snap.stage2Signature : "";
+    state.stage3Signature = typeof snap.stage3Signature === "string" ? snap.stage3Signature : "";
+    state.stage2ForRunId = Number.isFinite(Number(snap.stage2ForRunId)) ? Number(snap.stage2ForRunId) : -1;
+    state.stage3ForRunId = Number.isFinite(Number(snap.stage3ForRunId)) ? Number(snap.stage3ForRunId) : -1;
+    state.stage4ForRunId = Number.isFinite(Number(snap.stage4ForRunId)) ? Number(snap.stage4ForRunId) : -1;
+
+    if (snap.stage1Result && typeof snap.stage1Result === "object") {
+      state.stage1Result = snap.stage1Result;
+      renderStage1Result(state.stage1Result);
+      refreshSmilesDatalist();
+      syncCustomPourSoluteOptions();
+      syncCocktailSoluteOptions();
+    }
+
+    state.orcaFiles = Array.isArray(snap.orcaFiles) ? snap.orcaFiles : [];
+    renderOrcaFileTable();
+    if ($("stage2-run-orca")) $("stage2-run-orca").checked = Boolean(snap.stage2RunOrca);
+
+    if (snap.stage2Result && typeof snap.stage2Result === "object") {
+      state.stage2Result = snap.stage2Result;
+      state.stage2InspectAll = Boolean(snap.stage2InspectAll);
+      renderStage2Result(state.stage2Result);
+      if (snap.stage2CompoundSelect !== undefined && snap.stage2CompoundSelect !== "" && $("stage2-compound-select")) {
+        $("stage2-compound-select").value = String(snap.stage2CompoundSelect);
+      }
+      drawSigmaCanvas();
+    }
+
+    if (isNum(snap.viewer3dShellRadius)) {
+      state.viewer3d.shellRadius = Number(snap.viewer3dShellRadius);
+      if ($("s3-shell-radius")) $("s3-shell-radius").value = String(state.viewer3d.shellRadius);
+      if ($("s3-shell-radius-val")) $("s3-shell-radius-val").textContent = state.viewer3d.shellRadius.toFixed(1) + " A";
+    }
+    if (snap.viewer3dAutoSpin !== undefined) {
+      state.viewer3d.autoSpin = Boolean(snap.viewer3dAutoSpin);
+      if ($("s3-autospin")) $("s3-autospin").checked = state.viewer3d.autoSpin;
+    }
+    if (snap.viewer3dShowHbonds !== undefined) {
+      state.viewer3d.showHbonds = Boolean(snap.viewer3dShowHbonds);
+      if ($("s3-show-hbonds")) $("s3-show-hbonds").checked = state.viewer3d.showHbonds;
+    }
+
+    syncCocktailSoluteOptions();
+    if (snap.s3CocktailPreset && $("s3-cocktail-preset")) $("s3-cocktail-preset").value = String(snap.s3CocktailPreset);
+    if (snap.s3CkCpaSelect) populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, String(snap.s3CkCpaSelect));
+    if (snap.s3CkAmideSelect) populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, String(snap.s3CkAmideSelect));
+    if (snap.s3CkSugarSelect) populateSoluteSelect("s3-ck-sugar-select", buildCustomPourPalettes().sugar, String(snap.s3CkSugarSelect));
+    if (snap.s3CkCpaPct !== undefined && $("s3-ck-cpa-pct")) $("s3-ck-cpa-pct").value = String(snap.s3CkCpaPct);
+    if (snap.s3CkAmidePct !== undefined && $("s3-ck-amide-pct")) $("s3-ck-amide-pct").value = String(snap.s3CkAmidePct);
+    if (snap.s3CkSugarPct !== undefined && $("s3-ck-sugar-pct")) $("s3-ck-sugar-pct").value = String(snap.s3CkSugarPct);
+    syncCocktailWaterLabel();
+
+    if (snap.stage3Result && typeof snap.stage3Result === "object") {
+      state.stage3Result = snap.stage3Result;
+      renderStage3Result(state.stage3Result);
+      if (snap.stage3CompoundSelect !== undefined && snap.stage3CompoundSelect !== "" && $("stage3-compound-select")) {
+        $("stage3-compound-select").value = String(snap.stage3CompoundSelect);
+      }
+    }
+    if (snap.stage3CocktailResult && typeof snap.stage3CocktailResult === "object") {
+      state.stage3CocktailResult = snap.stage3CocktailResult;
+      renderCocktailResult(state.stage3CocktailResult);
+    }
+    state.stage3ViewMode = snap.stage3ViewMode === "cocktail" && state.stage3CocktailResult ? "cocktail" : "single";
+    setStage3InspectorTab(snap.stage3InspectorTab || "log");
+    if (state.stage3Result || state.stage3CocktailResult) {
+      syncSelectedStage3Details();
+    }
+
+    state.stage4Mode = snap.stage4Mode === "upload" ? "upload" : "literature";
+    document.querySelectorAll("[data-s4-mode]").forEach(function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-s4-mode") === state.stage4Mode);
+    });
+    if ($("s4-upload-box")) $("s4-upload-box").hidden = state.stage4Mode !== "upload";
+    if ($("s4-mode-caption")) {
+      $("s4-mode-caption").textContent = state.stage4Mode === "upload"
+        ? "Upload measured 96-well outcomes (glass, haze, ice, empty) to re-fit the ensemble and rank the next experimental plate."
+        : "Pre-lab mode calibrates binary wt% glass thresholds on 23 published cryobiology measurements (Hopkins et al., Cryobiology 2012) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
+    }
+    if (typeof snap.s4PlateCsvInput === "string" && $("s4-plate-csv-input")) {
+      $("s4-plate-csv-input").value = snap.s4PlateCsvInput;
+    }
+    if (snap.s4Beta !== undefined && $("s4-beta")) {
+      $("s4-beta").value = String(snap.s4Beta);
+      if ($("s4-beta-val")) $("s4-beta-val").textContent = parseFloat(String(snap.s4Beta)).toFixed(1);
+    }
+    if (snap.s4ViabilityFloor !== undefined && $("s4-viability-floor")) {
+      $("s4-viability-floor").value = String(snap.s4ViabilityFloor);
+      if ($("s4-viability-val")) $("s4-viability-val").textContent = String(snap.s4ViabilityFloor) + "%";
+    }
+    if (snap.selectedWellId) state.selectedWellId = String(snap.selectedWellId);
+
+    if (snap.stage4Result && typeof snap.stage4Result === "object") {
+      state.stage4Result = snap.stage4Result;
+      state.plateAnim.filledCol = 12;
+      state.plateAnim.tempC = -140;
+      renderStage4Result(state.stage4Result);
+      if (snap.plateMetric) setPlateMetric(String(snap.plateMetric));
+      if (snap.activeVesselWell && snap.activeVesselWell.well_id === "CUSTOM") {
+        pourWellIntoVessel(snap.activeVesselWell, false);
+      } else if (snap.activeVesselWell === null) {
+        const activeWell = getWellById(state.selectedWellId);
+        const pCpa = parseFloat(String(snap.pourCpa || "0")) || 0;
+        const pAm = parseFloat(String(snap.pourAmide || "0")) || 0;
+        const pSug = parseFloat(String(snap.pourSugar || "0")) || 0;
+        const differsFromWell = !activeWell ||
+          Math.abs(pCpa - Number(activeWell.penetrating_cpa_pct || 0)) > 0.05 ||
+          Math.abs(pAm - Number(activeWell.amide_modulator_pct || 0)) > 0.05 ||
+          Math.abs(pSug - Number(activeWell.extracellular_sugar_pct || 0)) > 0.05;
+        if (differsFromWell && (pCpa > 0 || pAm > 0 || pSug > 0)) {
+          if (snap.pourCpaSelect) populateSoluteSelect("pour-cpa-select", buildCustomPourPalettes().cpa, String(snap.pourCpaSelect));
+          if (snap.pourAmideSelect) populateSoluteSelect("pour-amide-select", buildCustomPourPalettes().amide, String(snap.pourAmideSelect));
+          if (snap.pourSugarSelect) populateSoluteSelect("pour-sugar-select", buildCustomPourPalettes().sugar, String(snap.pourSugarSelect));
+          if ($("pour-cpa")) $("pour-cpa").value = String(pCpa);
+          if ($("pour-amide")) $("pour-amide").value = String(pAm);
+          if ($("pour-sugar")) $("pour-sugar").value = String(pSug);
+          handleCustomPourSliders("");
+        }
+      }
+    } else {
+      syncCustomPourSoluteOptions();
+      if (snap.pourCpaSelect) populateSoluteSelect("pour-cpa-select", buildCustomPourPalettes().cpa, String(snap.pourCpaSelect));
+      if (snap.pourAmideSelect) populateSoluteSelect("pour-amide-select", buildCustomPourPalettes().amide, String(snap.pourAmideSelect));
+      if (snap.pourSugarSelect) populateSoluteSelect("pour-sugar-select", buildCustomPourPalettes().sugar, String(snap.pourSugarSelect));
+      const pCpa = parseFloat(String(snap.pourCpa || "0")) || 0;
+      const pAm = parseFloat(String(snap.pourAmide || "0")) || 0;
+      const pSug = parseFloat(String(snap.pourSugar || "0")) || 0;
+      if (pCpa > 0 || pAm > 0 || pSug > 0) {
+        if ($("pour-cpa")) $("pour-cpa").value = String(pCpa);
+        if ($("pour-amide")) $("pour-amide").value = String(pAm);
+        if ($("pour-sugar")) $("pour-sugar").value = String(pSug);
+        handleCustomPourSliders("");
+      }
+      if (snap.activeVesselWell && snap.activeVesselWell.well_id === "CUSTOM") {
+        pourWellIntoVessel(snap.activeVesselWell, false);
+      }
+    }
+
+    updateStageTabProgress();
+    const validTabs = ["stage1", "stage2", "stage3", "stage4"];
+    const targetTab = validTabs.indexOf(snap.activeTab) !== -1 ? snap.activeTab : "stage1";
+    switchTab(targetTab);
+    state.workspaceRestored = true;
+    return true;
+  }
+
   function copyCommandText(cmd, feedbackId) {
     if (!cmd) return;
     const fb = feedbackId ? $(feedbackId) : null;
@@ -1177,6 +1714,10 @@
         }
         if ((options.fromFocus || options.fromRecheck || wasBlocked) && !state.demoData.vendorCatalogCsv) {
           await loadDemoDataBundle(false);
+          if (!state.workspaceRestored) {
+            await restoreWorkspaceSnapshot();
+            persistReady = true;
+          }
         }
       }
 
@@ -1320,6 +1861,32 @@
     return Boolean(isStage2Ready() && getStage2ProfileEntries().length > 0);
   }
 
+  function areAllFourStagesWorkedOn() {
+    return Boolean(
+      state.stage1Result &&
+      Array.isArray(state.stage1Result.candidates) &&
+      state.stage1Result.candidates.length > 0 &&
+      state.stage2Result &&
+      getStage2Records().length > 0 &&
+      state.stage3Result &&
+      getStage3Records().length > 0 &&
+      state.stage4Result &&
+      Array.isArray(state.stage4Result.wells) &&
+      state.stage4Result.wells.length > 0
+    );
+  }
+
+  function syncNewProjectButtons() {
+    const visible = areAllFourStagesWorkedOn();
+    const busy = Boolean(state.pipelineBusy || state.flowAdvancing || state.customMixBusy || state.cocktailBusy);
+    ["btn-new-project-stage1", "btn-new-project-stage4"].forEach(function (btnId) {
+      const btn = $(btnId);
+      if (!btn) return;
+      btn.hidden = !visible;
+      btn.disabled = !visible || busy;
+    });
+  }
+
   function syncStageFlowButtons() {
     const busy = Boolean(state.pipelineBusy || state.flowAdvancing || state.customMixBusy);
     const b2 = $("btn-next-stage2");
@@ -1328,6 +1895,7 @@
     if (b2) b2.disabled = busy || !isStage1Ready();
     if (b3) b3.disabled = busy || !isStage2Ready();
     if (b4) b4.disabled = busy || !isStage3Ready();
+    syncNewProjectButtons();
 
     const s2Entries = isStage2Ready() ? getStage2ProfileEntries() : [];
     const s2CanInspect = s2Entries.length > 0;
@@ -1421,6 +1989,247 @@
       renderPlateSvg();
     }
     syncStageFlowButtons();
+    saveWorkspaceSnapshotNow();
+  }
+
+  function resetWorkspaceForNewProject() {
+    if (state.pipelineBusy || state.flowAdvancing || state.customMixBusy || state.cocktailBusy) return;
+    persistReady = false;
+    clearWorkspaceSnapshot();
+    stopPlateAnimation(false);
+    hideDemoSampleToast();
+
+    state.userCatalogUploaded = false;
+    state.userPlateUploaded = false;
+    state.stage1RunId = 0;
+    state.stage1Signature = "";
+    state.stage2Signature = "";
+    state.stage3Signature = "";
+    state.stage2ForRunId = -1;
+    state.stage3ForRunId = -1;
+    state.stage4ForRunId = -1;
+    state.stage1Result = null;
+    state.stage2Result = null;
+    state.stage3Result = null;
+    state.stage3CocktailResult = null;
+    state.stage3ViewMode = "single";
+    state.stage3InspectorTab = "log";
+    state.stage4Result = null;
+    state.stage4Mode = "literature";
+    state.plateMetric = "cooling_state";
+    state.selectedWellId = "A1";
+    state.activeVesselWell = null;
+    state.plateAnim.filledCol = 12;
+    state.plateAnim.tempC = -140;
+    state.orcaFiles = [];
+    state.currentOrcaDeck = { filename: "solute_orca6.inp", content: "" };
+    state.stage2InspectAll = false;
+    state.sigmaHoverX = null;
+    state.viewer3d.rotX = -0.38;
+    state.viewer3d.rotY = 0.62;
+    state.viewer3d.zoom = 1.0;
+    state.viewer3d.autoSpin = true;
+    state.viewer3d.showHbonds = true;
+    state.viewer3d.shellRadius = 4.2;
+
+    // Stage 1 reset
+    if ($("stage1-csv-input")) $("stage1-csv-input").value = state.demoData.vendorCatalogCsv || "";
+    if ($("stage1-file-input")) $("stage1-file-input").value = "";
+    if ($("s1-max-pen-mw")) $("s1-max-pen-mw").value = "180.0";
+    if ($("s1-max-logp")) $("s1-max-logp").value = "0.5";
+    if ($("s1-min-hbonds")) $("s1-min-hbonds").value = "1";
+    if ($("s1-max-extra-mw")) $("s1-max-extra-mw").value = "600.0";
+    ["kpi-s1-total", "kpi-s1-retained", "kpi-s1-pen", "kpi-s1-extra", "kpi-s1-quar"].forEach(function (id) {
+      if ($(id)) $(id).textContent = "0";
+    });
+    if ($("s1-retained-caption")) $("s1-retained-caption").textContent = "Run Stage 1 to inspect curated 2D molecular structures.";
+    if ($("stage1-cards-grid")) {
+      $("stage1-cards-grid").innerHTML =
+        '<div class="empty-state-card">Load the 22-compound demo catalog and click <strong>Execute Stage 1 filter</strong> to generate 2D RDKit depictions and dual-class assignments.</div>';
+    }
+    if ($("s1-quarantine-badge")) $("s1-quarantine-badge").textContent = "0 rows";
+    if ($("stage1-quarantine-tbody")) {
+      $("stage1-quarantine-tbody").innerHTML = '<tr><td colspan="4" class="empty-cell">No quarantined rows recorded yet.</td></tr>';
+    }
+    if ($("stage1-quarantine-details")) $("stage1-quarantine-details").open = false;
+    if ($("btn-download-clean-csv")) $("btn-download-clean-csv").disabled = true;
+    if ($("btn-download-quarantined-csv")) $("btn-download-quarantined-csv").disabled = true;
+    if ($("stage1-console-details")) $("stage1-console-details").open = false;
+    if ($("s1-log-badge")) $("s1-log-badge").textContent = "Waiting for Stage 1 run";
+    if ($("s1-copy-feedback")) $("s1-copy-feedback").textContent = "";
+    if ($("s1-console-pre")) {
+      $("s1-console-pre").textContent =
+        "Run Stage 1 above to inspect the RDKit catalog normalization, SMARTS and PAINS hazard screening, and physicochemical classification console output.";
+    }
+
+    // Stage 2 reset
+    if ($("stage2-run-orca")) $("stage2-run-orca").checked = false;
+    if ($("s2-orca-file-input")) $("s2-orca-file-input").value = "";
+    if ($("s2-orca-upload-details")) $("s2-orca-upload-details").open = false;
+    renderOrcaFileTable();
+    if ($("stage2-compound-select")) {
+      $("stage2-compound-select").innerHTML = '<option value="">Run Stage 2 to populate profiles</option>';
+    }
+    if ($("s2-candidate-source")) {
+      $("s2-candidate-source").textContent =
+        "Uses the Stage 1 candidates. If Stage 1 has not been run, the server curates the demo catalog first.";
+    }
+    if ($("s2-plot-provenance")) $("s2-plot-provenance").innerHTML = "";
+    if ($("s2-multi-legend")) {
+      $("s2-multi-legend").hidden = true;
+      $("s2-multi-legend").innerHTML = "";
+    }
+    if ($("s2-single-legend")) $("s2-single-legend").hidden = false;
+    if ($("s2-legend-solute-item")) $("s2-legend-solute-item").hidden = false;
+    if ($("s2-legend-solute")) $("s2-legend-solute").textContent = "Selected candidate";
+    if ($("stage2-table-body")) {
+      $("stage2-table-body").innerHTML =
+        '<tr><td colspan="10" class="empty-cell">Click <strong>Execute Stage 2 solvation</strong> to evaluate COSMO-RS screening charge profiles and aqueous activity coefficients.</td></tr>';
+    }
+    if ($("s2-ternary-badge")) $("s2-ternary-badge").textContent = "0 pairs";
+    if ($("btn-download-ternary-csv")) $("btn-download-ternary-csv").disabled = true;
+    if ($("stage2-ternary-tbody")) {
+      $("stage2-ternary-tbody").innerHTML =
+        '<tr><td colspan="8" class="empty-cell">Run Stage 2 on candidates containing both penetrating solutes and amides to evaluate ternary cocktail thermodynamics.</td></tr>';
+    }
+    if ($("stage2-console-details")) $("stage2-console-details").open = false;
+    if ($("s2-log-badge")) $("s2-log-badge").textContent = "Waiting for Stage 2 run";
+    if ($("s2-copy-feedback")) $("s2-copy-feedback").textContent = "";
+    if ($("s2-console-pre")) {
+      $("s2-console-pre").textContent =
+        "Run Stage 2 above to inspect the Klamt surface-charge integration, binary COSMO-SAC and openCOSMO-RS ln(gamma), and 253.15 K ternary cocktail complexation console output.";
+    }
+    refreshSmilesDatalist();
+    drawSigmaCanvas();
+
+    // Stage 3 reset
+    if ($("stage3-compound-select")) {
+      $("stage3-compound-select").innerHTML = '<option value="">Run Stage 3 to populate conformers</option>';
+    }
+    if ($("s3-viewer-title")) $("s3-viewer-title").textContent = "3D conformer and TIP4P/Ice hydration shell";
+    if ($("s3-viewer-caption")) {
+      $("s3-viewer-caption").textContent =
+        "Drag to rotate, scroll to zoom. Dashed teal lines mark polar solute-water hydrogen-bond contacts under 2.9 A after GROMACS Steepest-Descent relaxation.";
+    }
+    if ($("s3-viewer-provenance")) $("s3-viewer-provenance").innerHTML = "";
+    if ($("s3-hbond-count")) $("s3-hbond-count").textContent = "0 H-bonds < 2.9 A";
+    if ($("s3-shell-radius")) $("s3-shell-radius").value = "4.2";
+    if ($("s3-shell-radius-val")) $("s3-shell-radius-val").textContent = "4.2 A";
+    if ($("s3-autospin")) $("s3-autospin").checked = true;
+    if ($("s3-show-hbonds")) $("s3-show-hbonds").checked = true;
+    if ($("s3-selected-meta")) {
+      $("s3-selected-meta").textContent =
+        "Select any compound row below to inspect its viscosity, Gordon-Taylor Tg, GROMACS CPA-water interaction energy, and full terminal log.";
+    }
+    ["btn-download-gro", "btn-download-itp", "btn-download-top", "btn-download-mdp"].forEach(function (id) {
+      if ($(id)) $(id).disabled = true;
+    });
+    ["s3-m-visc", "s3-m-tg", "s3-m-eint", "s3-m-density", "s3-m-ff", "s3-m-rg", "s3-m-src"].forEach(function (id) {
+      if ($(id)) $(id).textContent = "-";
+    });
+    if ($("s3-m-box")) $("s3-m-box").textContent = "3.0 x 3.0 x 3.0 nm";
+    if ($("stage3-table-body")) {
+      $("stage3-table-body").innerHTML =
+        '<tr><td colspan="9" class="empty-cell">Click <strong>Run Stage 3 GROMACS &amp; viscosity</strong> to compare chemical viscosities, Gordon-Taylor Tg, and live GROMACS hydration energies.</td></tr>';
+    }
+    if ($("s3-cocktail-preset")) $("s3-cocktail-preset").value = "trehalose_glass";
+    applyCocktailPreset("trehalose_glass");
+    ["s3-ck-tier", "s3-ck-visc", "s3-ck-tg", "s3-ck-density", "s3-ck-counts", "s3-ck-epot"].forEach(function (id) {
+      if ($(id)) {
+        $(id).textContent = "-";
+        $(id).title = "";
+      }
+    });
+    ["btn-view-cocktail-3d", "btn-dl-cocktail-gro", "btn-dl-cocktail-top"].forEach(function (id) {
+      if ($(id)) $(id).disabled = true;
+    });
+    if ($("stage3-gmx-log-details")) $("stage3-gmx-log-details").open = false;
+    setStage3InspectorTab("log");
+    drawViewer3dFrame();
+
+    // Stage 4 reset
+    document.querySelectorAll("[data-s4-mode]").forEach(function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-s4-mode") === "literature");
+    });
+    if ($("s4-upload-box")) $("s4-upload-box").hidden = true;
+    if ($("s4-plate-csv-input")) $("s4-plate-csv-input").value = "";
+    if ($("s4-file-input")) $("s4-file-input").value = "";
+    if ($("s4-mode-caption")) {
+      $("s4-mode-caption").textContent =
+        "Pre-lab mode calibrates binary wt% glass thresholds on 23 published cryobiology measurements (Hopkins et al., Cryobiology 2012) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
+    }
+    if ($("s4-beta")) $("s4-beta").value = "1.2";
+    if ($("s4-beta-val")) $("s4-beta-val").textContent = "1.2";
+    if ($("s4-viability-floor")) {
+      $("s4-viability-floor").value = "70";
+      $("s4-viability-floor").disabled = false;
+    }
+    if ($("s4-viability-val")) $("s4-viability-val").textContent = "70%";
+    if ($("s4-viability-control")) $("s4-viability-control").classList.remove("is-disabled");
+    if ($("s4-viability-note")) $("s4-viability-note").hidden = true;
+    if ($("btn-animate-plate")) {
+      $("btn-animate-plate").disabled = true;
+      $("btn-animate-plate").textContent = "Animate plate preview";
+    }
+    if ($("btn-export-plate-csv")) $("btn-export-plate-csv").disabled = true;
+    if ($("plate-anim-badge")) $("plate-anim-badge").textContent = "Ready";
+    const viabMetricBtn = document.querySelector('[data-plate-metric="viability"]');
+    if (viabMetricBtn) {
+      viabMetricBtn.disabled = false;
+      viabMetricBtn.title = "";
+    }
+    setPlateMetric("cooling_state");
+    resetEmptyVesselState();
+    if ($("kpi-s4-rows")) $("kpi-s4-rows").textContent = "23";
+    if ($("kpi-s4-source")) {
+      $("kpi-s4-source").textContent = "Hopkins et al. (2012, % w/w)";
+      $("kpi-s4-source").title = "";
+    }
+    if ($("kpi-s4-masked")) $("kpi-s4-masked").textContent = "0";
+    if ($("kpi-s4-indomain")) $("kpi-s4-indomain").textContent = "-";
+    if ($("s4-recipe-count")) $("s4-recipe-count").textContent = "0 recipes";
+    if ($("stage4-recipes-tbody")) {
+      $("stage4-recipes-tbody").innerHTML =
+        '<tr><td colspan="12" class="empty-cell">Click <strong>Generate 96-well recipes</strong> above to build the formulation schedule.</td></tr>';
+    }
+    if ($("stage4-calibration-details")) $("stage4-calibration-details").open = false;
+    if (state.demoData.literatureVitrificationCsv) {
+      renderCalibrationFromCsvText(state.demoData.literatureVitrificationCsv);
+    }
+    if ($("s4-domain-badge")) {
+      $("s4-domain-badge").textContent = "Not run";
+      $("s4-domain-badge").className = "prov-badge prov-lit";
+    }
+    if ($("s4-domain-summary")) {
+      $("s4-domain-summary").textContent =
+        "Shows how many of the 96 generated recipes interpolate within measured solute wt% bounds versus exploring multi-solute combinations.";
+    }
+    if ($("stage4-cv-details")) $("stage4-cv-details").open = false;
+    if ($("s4-cv-status")) {
+      $("s4-cv-status").textContent = "Not run";
+      $("s4-cv-status").className = "prov-badge prov-model";
+    }
+    ["kpi-s4-auc", "kpi-s4-brier", "kpi-s4-spearman"].forEach(function (id) {
+      if ($(id)) $(id).textContent = "-";
+    });
+    if ($("s4-cv-reason")) {
+      $("s4-cv-reason").textContent =
+        "Generate 96-well recipes or upload a >= 20-well lab plate CSV to inspect internal cross-validation metrics.";
+    }
+    if ($("s4-viability-status")) $("s4-viability-status").textContent = "";
+    if ($("stage4-console-details")) $("stage4-console-details").open = false;
+    if ($("s4-log-badge")) $("s4-log-badge").textContent = "Waiting for Stage 4 run";
+    if ($("s4-copy-feedback")) $("s4-copy-feedback").textContent = "";
+    if ($("s4-console-pre")) {
+      $("s4-console-pre").textContent =
+        "Run Stage 4 above to inspect the 5-seed LightGBM calibration, Kleinhans 2P osmotic excursion bounds, Hopkins 2012 CWR scaling, and 96-well zone synthesis console output.";
+    }
+
+    updateStageTabProgress();
+    switchTab("stage1");
+    scrollWorkspaceTop();
+    persistReady = true;
+    showBanner("Workspace cleared. Ready to start a new project from Stage 1.", "ok");
   }
 
   const STAGE_FLOW_BUTTON_IDS = ["btn-next-stage2", "btn-next-stage3", "btn-next-stage4", "btn-s2-inspect-all"];
@@ -1557,6 +2366,7 @@
         syncCustomPourSoluteOptions();
         syncCocktailSoluteOptions();
         updateStageTabProgress();
+        saveWorkspaceSnapshotNow();
       },
       function (res) { return "Stage 1 complete: " + (res.candidates || []).length + " cryoprotectant candidates retained."; });
   }
@@ -1744,6 +2554,7 @@
       });
       renderOrcaFileTable();
       updateStageTabProgress();
+      saveWorkspaceSnapshotNow();
       if (rejected.length > 0) {
         showBanner("Some files were not added: " + rejected.join(", ") + ".", "error");
       } else if (addedCount > 0) {
@@ -1808,6 +2619,7 @@
         state.stage2Signature = activeS2Sig;
         renderStage2Result(res);
         updateStageTabProgress();
+        saveWorkspaceSnapshotNow();
         if (res && Array.isArray(res.deleted_engine_alert) && res.deleted_engine_alert.length > 0) {
           presentPreflightModal(
             { ready_to_work: true, deleted_optional: res.deleted_engine_alert },
@@ -2323,6 +3135,7 @@
         renderStage3Result(res);
         ensureViewer3dLoop();
         updateStageTabProgress();
+        saveWorkspaceSnapshotNow();
         if (res && Array.isArray(res.deleted_engine_alert) && res.deleted_engine_alert.length > 0) {
           presentPreflightModal(
             { ready_to_work: true, deleted_optional: res.deleted_engine_alert },
@@ -2833,6 +3646,7 @@
 
     const btn = $("btn-run-cocktail-md");
     state.cocktailBusy = true;
+    syncNewProjectButtons();
     if (btn) {
       btn.disabled = true;
       btn.textContent = "Simulating 253 K NPT...";
@@ -2862,6 +3676,7 @@
       state.stage3CocktailResult = res;
       renderCocktailResult(res);
       ensureViewer3dLoop();
+      saveWorkspaceSnapshotNow();
       showBanner(
         res.gmx_md_executed
           ? ("Concentrated 253.15 K GROMACS NPT complete: " + res.total_solute_molecules + " solute molecules + " +
@@ -2877,6 +3692,7 @@
       return false;
     } finally {
       state.cocktailBusy = false;
+      syncNewProjectButtons();
       if (btn) {
         btn.disabled = false;
         btn.textContent = "Simulate recipe in GROMACS (253 K)";
@@ -3216,6 +4032,7 @@
         state.plateAnim.tempC = -140;
         renderStage4Result(res);
         updateStageTabProgress();
+        saveWorkspaceSnapshotNow();
       },
       function (res) { return "Stage 4 complete: " + (res.wells || []).length + " recipes generated across A1..H12."; });
   }
@@ -4095,6 +4912,7 @@
           }
           if (rec) pourWellIntoVessel(rec, true);
           else $("vessel-well-id").textContent = "Well " + wellId;
+          saveWorkspaceSnapshotNow();
         };
         g.addEventListener("click", onSelect);
         g.addEventListener("keydown", function (ev) {
@@ -4255,6 +5073,7 @@
 
   function pourWellIntoVessel(well, animateStream) {
     if (!well) return;
+    state.activeVesselWell = well;
     const cpa = Number(well.penetrating_cpa_pct || 0);
     const amide = Number(well.amide_modulator_pct || 0);
     const sugar = Number(well.extracellular_sugar_pct || 0);
@@ -4424,7 +5243,9 @@
     });
     $("pred-extrap-badge").hidden = true;
     $("pred-domain-note").hidden = true;
+    state.activeVesselWell = null;
     updateVesselLayersSvg(cpa, amide, sugar, water, false);
+    scheduleWorkspaceSave();
   }
 
   async function scoreCustomMix() {
@@ -4517,6 +5338,7 @@
             : res.console_log;
           setStageConsoleOutput("s4-console-pre", "s4-log-badge", "s4-copy-feedback", baseLog, res.console_log);
         }
+        saveWorkspaceSnapshotNow();
         showBanner("Scored custom 100.0 wt% formulation in the cryovial.", "ok");
       }
     } catch (err) {
@@ -4532,6 +5354,7 @@
   }
 
   function resetEmptyVesselState() {
+    state.activeVesselWell = null;
     const palettes = buildCustomPourPalettes();
     const defaultCpa = (palettes.cpa && palettes.cpa[0] && palettes.cpa[0].name) || "None";
     syncCustomPourSoluteOptions({
@@ -4626,6 +5449,7 @@
         hideDemoSampleToast();
       }
       updateStageTabProgress();
+      saveWorkspaceSnapshotNow();
       const nonEmptyLines = text.split(/\r?\n/).filter(function (ln) { return ln.trim().length > 0; });
       const dataRows = Math.max(0, nonEmptyLines.length - 1);
       showBanner("Loaded " + file.name + " (" + dataRows + " data rows). " + (nextHint || ""), "ok");
@@ -4812,6 +5636,7 @@
         state.userCatalogUploaded = false;
         $("stage1-csv-input").value = state.demoData.vendorCatalogCsv;
         updateStageTabProgress();
+        saveWorkspaceSnapshotNow();
         showBanner("Loaded the 22-compound demo catalog. Click Execute Stage 1 filter to curate candidates.", "ok");
       }
     });
@@ -4821,6 +5646,7 @@
         state.userCatalogUploaded = false;
         $("stage1-csv-input").value = state.demoData.pubchemBenchmarkCsv;
         updateStageTabProgress();
+        saveWorkspaceSnapshotNow();
         showBanner("Loaded the 32-row PubChem PUG-REST benchmark catalog. Click Execute Stage 1 filter to curate candidates.", "ok");
       }
     });
@@ -4832,10 +5658,17 @@
         state.userCatalogUploaded = false;
       }
       updateStageTabProgress();
+      scheduleWorkspaceSave();
     });
     ["s1-max-pen-mw", "s1-max-logp", "s1-min-hbonds", "s1-max-extra-mw"].forEach(function (fieldId) {
-      $(fieldId).addEventListener("input", updateStageTabProgress);
-      $(fieldId).addEventListener("change", updateStageTabProgress);
+      $(fieldId).addEventListener("input", function () {
+        updateStageTabProgress();
+        scheduleWorkspaceSave();
+      });
+      $(fieldId).addEventListener("change", function () {
+        updateStageTabProgress();
+        saveWorkspaceSnapshotNow();
+      });
     });
     wireCsvFileUpload(
       "stage1-file-input",
@@ -4884,6 +5717,7 @@
         syncStageFlowButtons();
       }
       drawSigmaCanvas();
+      saveWorkspaceSnapshotNow();
     });
     const inspectAllBtn = $("btn-s2-inspect-all");
     if (inspectAllBtn) {
@@ -4892,6 +5726,7 @@
         state.stage2InspectAll = !state.stage2InspectAll;
         syncStageFlowButtons();
         drawSigmaCanvas();
+        saveWorkspaceSnapshotNow();
       });
     }
     const multiLegendBox = $("s2-multi-legend");
@@ -4905,6 +5740,7 @@
           state.stage2InspectAll = false;
           syncStageFlowButtons();
           drawSigmaCanvas();
+          saveWorkspaceSnapshotNow();
         }
       });
     }
@@ -4938,15 +5774,20 @@
       state.orcaFiles = [];
       renderOrcaFileTable();
       updateStageTabProgress();
+      saveWorkspaceSnapshotNow();
     });
     $("s2-orca-file-tbody").addEventListener("input", function (ev) {
       const idx = ev.target.getAttribute("data-orca-file-idx");
       if (idx !== null && state.orcaFiles[Number(idx)]) {
         state.orcaFiles[Number(idx)].smiles = ev.target.value;
         updateStageTabProgress();
+        scheduleWorkspaceSave();
       }
     });
-    $("stage2-run-orca").addEventListener("change", updateStageTabProgress);
+    $("stage2-run-orca").addEventListener("change", function () {
+      updateStageTabProgress();
+      saveWorkspaceSnapshotNow();
+    });
 
     const sigmaCanvas = $("sigma-canvas");
     sigmaCanvas.addEventListener("mousemove", function (ev) {
@@ -4980,6 +5821,7 @@
     $("stage3-compound-select").addEventListener("change", function () {
       state.stage3ViewMode = "single";
       syncSelectedStage3Details();
+      saveWorkspaceSnapshotNow();
     });
     $("stage3-table-body").addEventListener("click", function (ev) {
       const row = ev.target && ev.target.closest ? ev.target.closest("[data-s3-idx]") : null;
@@ -4989,23 +5831,35 @@
         $("stage3-compound-select").value = String(idx);
         state.stage3ViewMode = "single";
         syncSelectedStage3Details();
+        saveWorkspaceSnapshotNow();
       }
     });
     $("s3-cocktail-preset").addEventListener("change", function (ev) {
       applyCocktailPreset(ev.target.value);
+      saveWorkspaceSnapshotNow();
     });
     ["s3-ck-cpa-pct", "s3-ck-amide-pct", "s3-ck-sugar-pct"].forEach(function (inpId) {
-      $(inpId).addEventListener("input", function () { handleCocktailBuilderInput(inpId, "input"); });
-      $(inpId).addEventListener("change", function () { handleCocktailBuilderInput(inpId, "change"); });
+      $(inpId).addEventListener("input", function () {
+        handleCocktailBuilderInput(inpId, "input");
+        scheduleWorkspaceSave();
+      });
+      $(inpId).addEventListener("change", function () {
+        handleCocktailBuilderInput(inpId, "change");
+        saveWorkspaceSnapshotNow();
+      });
     });
     ["s3-ck-cpa-select", "s3-ck-amide-select", "s3-ck-sugar-select"].forEach(function (selId) {
-      $(selId).addEventListener("change", function () { handleCocktailBuilderInput(selId, "change"); });
+      $(selId).addEventListener("change", function () {
+        handleCocktailBuilderInput(selId, "change");
+        saveWorkspaceSnapshotNow();
+      });
     });
     $("btn-run-cocktail-md").addEventListener("click", executeCocktailSimulation);
     $("btn-view-cocktail-3d").addEventListener("click", function () {
       if (state.stage3CocktailResult) {
         state.stage3ViewMode = "cocktail";
         syncSelectedStage3Details();
+        saveWorkspaceSnapshotNow();
       }
     });
     $("btn-dl-cocktail-gro").addEventListener("click", function () {
@@ -5018,7 +5872,10 @@
     });
     $("s3-inspector-tabs").addEventListener("click", function (ev) {
       const tabBtn = ev.target && ev.target.closest ? ev.target.closest("[data-s3-tab]") : null;
-      if (tabBtn) setStage3InspectorTab(tabBtn.getAttribute("data-s3-tab"));
+      if (tabBtn) {
+        setStage3InspectorTab(tabBtn.getAttribute("data-s3-tab"));
+        saveWorkspaceSnapshotNow();
+      }
     });
     function copyTextWithFeedback(txt, feedbackId, okMsg) {
       if (!txt) return;
@@ -5057,14 +5914,17 @@
       state.viewer3d.shellRadius = parseFloat(ev.target.value) || 0;
       $("s3-shell-radius-val").textContent = state.viewer3d.shellRadius.toFixed(1) + " A";
       drawViewer3dFrame();
+      scheduleWorkspaceSave();
     });
     $("s3-autospin").addEventListener("change", function (ev) {
       state.viewer3d.autoSpin = ev.target.checked;
       if (ev.target.checked) ensureViewer3dLoop();
+      saveWorkspaceSnapshotNow();
     });
     $("s3-show-hbonds").addEventListener("change", function (ev) {
       state.viewer3d.showHbonds = ev.target.checked;
       drawViewer3dFrame();
+      saveWorkspaceSnapshotNow();
     });
     $("btn-s3-reset-view").addEventListener("click", function () {
       state.viewer3d.rotX = -0.38;
@@ -5125,13 +5985,24 @@
         $("s4-mode-caption").textContent = state.stage4Mode === "upload"
           ? "Upload measured 96-well outcomes (glass, haze, ice, empty) to re-fit the ensemble and rank the next experimental plate."
           : "Pre-lab mode calibrates binary wt% glass thresholds on 23 published cryobiology measurements (Hopkins et al., Cryobiology 2012) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
+        saveWorkspaceSnapshotNow();
       });
+    });
+    $("s4-plate-csv-input").addEventListener("input", function () {
+      const cur = $("s4-plate-csv-input").value.trim();
+      const s1 = String(state.demoData.samplePlateCsv || "").trim();
+      const s2 = String(state.demoData.hopkinsCwrCsv || "").trim();
+      if (!cur || (s1 && cur === s1) || (s2 && cur === s2)) {
+        state.userPlateUploaded = false;
+      }
+      scheduleWorkspaceSave();
     });
     $("btn-load-hopkins-plate").addEventListener("click", async function () {
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.hopkinsCwrCsv) {
         state.userPlateUploaded = false;
         $("s4-plate-csv-input").value = state.demoData.hopkinsCwrCsv;
+        saveWorkspaceSnapshotNow();
         showBanner("Loaded the 38-row Hopkins et al. (Cryobiology 2012, PMC3500404) CWR benchmark plate.", "ok");
       }
     });
@@ -5140,14 +6011,17 @@
       if (d && state.demoData.samplePlateCsv) {
         state.userPlateUploaded = false;
         $("s4-plate-csv-input").value = state.demoData.samplePlateCsv;
+        saveWorkspaceSnapshotNow();
         showBanner("Loaded the example plate format (illustrative values).", "ok");
       }
     });
     $("s4-beta").addEventListener("input", function (ev) {
       $("s4-beta-val").textContent = parseFloat(ev.target.value).toFixed(1);
+      scheduleWorkspaceSave();
     });
     $("s4-viability-floor").addEventListener("input", function (ev) {
       $("s4-viability-val").textContent = ev.target.value + "%";
+      scheduleWorkspaceSave();
     });
     $("btn-run-stage4").addEventListener("click", executeStage4);
     $("btn-animate-plate").addEventListener("click", startPlateAnimation);
@@ -5158,7 +6032,10 @@
     });
     document.querySelectorAll("[data-plate-metric]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        if (!btn.disabled) setPlateMetric(btn.getAttribute("data-plate-metric"));
+        if (!btn.disabled) {
+          setPlateMetric(btn.getAttribute("data-plate-metric"));
+          saveWorkspaceSnapshotNow();
+        }
       });
     });
     $("stage4-recipes-tbody").addEventListener("click", function (ev) {
@@ -5172,6 +6049,7 @@
       renderPlateSvg();
       renderStage4RecipesTable(state.stage4Result ? state.stage4Result.wells : []);
       pourWellIntoVessel(rec, true);
+      saveWorkspaceSnapshotNow();
     });
     ["pour-cpa", "pour-amide", "pour-sugar"].forEach(function (sliderId) {
       $(sliderId).addEventListener("input", function () {
@@ -5203,7 +6081,14 @@
       const well = getWellById(state.selectedWellId);
       if (well) pourWellIntoVessel(well, true);
       else resetEmptyVesselState();
+      saveWorkspaceSnapshotNow();
     });
+    ["btn-new-project-stage1", "btn-new-project-stage4"].forEach(function (btnId) {
+      const btn = $(btnId);
+      if (btn) btn.addEventListener("click", resetWorkspaceForNewProject);
+    });
+    window.addEventListener("pagehide", saveWorkspaceSnapshotNow);
+    window.addEventListener("beforeunload", saveWorkspaceSnapshotNow);
     $("btn-inspect-calibration").addEventListener("click", function () {
       const calDetails = $("stage4-calibration-details");
       if (calDetails) {
@@ -5271,6 +6156,8 @@
     await refreshSystemStatus({});
     if (state.preflight.readyToWork) {
       await loadDemoDataBundle(false);
+      await restoreWorkspaceSnapshot();
+      persistReady = true;
     }
   }
 

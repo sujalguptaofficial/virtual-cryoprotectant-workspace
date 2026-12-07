@@ -36,6 +36,18 @@ record_download() {
   fi
 }
 
+has_usable_git() {
+  if ! command -v git >/dev/null 2>&1; then
+    return 1
+  fi
+  if [ "$(uname -s)" = "Darwin" ] && [ "$(command -v git 2>/dev/null || true)" = "/usr/bin/git" ]; then
+    if ! xcode-select -p >/dev/null 2>&1; then
+      return 1
+    fi
+  fi
+  git --version >/dev/null 2>&1
+}
+
 if [ "${VCW_REPO_CLONED:-0}" = "1" ]; then
   record_download "Virtual Cryoprotectant Workspace repository and reference datasets"
 fi
@@ -138,7 +150,7 @@ fi
 
 if [ "$VT_PRESENT" = "1" ]; then
   echo "      [OK] COSMO-SAC sigma profiles verified."
-elif [ "${VCW_DISABLE_VT2005_AUTODETECT:-0}" != "1" ] && [ -z "${VCW_VT2005_DIR:-}" ] && command -v git >/dev/null 2>&1; then
+elif [ "${VCW_DISABLE_VT2005_AUTODETECT:-0}" != "1" ] && [ -z "${VCW_VT2005_DIR:-}" ] && has_usable_git; then
   echo "      COSMO-SAC profiles missing; downloading NIST VT-2005 and UD-2017 into ~/.vcw_local/COSMOSAC..."
   mkdir -p "$HOME/.vcw_local"
   chmod 700 "$HOME/.vcw_local" 2>/dev/null || true
@@ -168,7 +180,7 @@ fi
 
 if [ "$ORCA_PRESENT" = "1" ]; then
   echo "      [OK] ORCA .orcacosmo solvation profiles verified."
-elif [ "${VCW_DISABLE_ORCA_AUTODETECT:-0}" != "1" ] && [ -z "${VCW_ORCACOSMO_DIR:-}" ] && command -v git >/dev/null 2>&1; then
+elif [ "${VCW_DISABLE_ORCA_AUTODETECT:-0}" != "1" ] && [ -z "${VCW_ORCACOSMO_DIR:-}" ] && has_usable_git; then
   echo "      ORCA .orcacosmo profiles missing; downloading TU Hamburg reference profiles into ~/.vcw_local/openCOSMO-RS_py..."
   mkdir -p "$HOME/.vcw_local"
   chmod 700 "$HOME/.vcw_local" 2>/dev/null || true
