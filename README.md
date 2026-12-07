@@ -10,55 +10,30 @@ License: GNU Affero General Public License v3.0 (`AGPL-3.0-only`, see `LICENSE` 
 
 Virtual Cryoprotectant Workspace (`VCW`) is a local-first computational cryobiology workbench for aqueous cryoprotectant discovery, continuum solvation thermodynamics, sub-zero rheology and `TIP4P/Ice` molecular dynamics, and 96-well formulation synthesis. All chemical structures, quantum profiles, GROMACS boxes, and assay CSVs execute locally on `127.0.0.1` with zero cloud uploads and zero login gates.
 
-## Step-by-step download and automatic setup
+## Quick start
 
-To download, verify every scientific dependency, and launch Virtual Cryoprotectant Workspace automatically, follow the steps below.
+Copy and paste the command below into your Terminal (macOS, Linux, or WSL2) or Command Prompt (Windows). Requires [Git](https://git-scm.com/) and [uv](https://docs.astral.sh/uv/).
 
-### Step 1: install from GitHub (`uv` / `pip` / `git clone`) or run the full workstation bootstrap
-
-**Option A: standard Python package or source checkout (isolated virtual environment):**
+### Step 1: clone and launch
 
 ```bash
-# Run directly in an ephemeral uv tool environment:
-uvx --from "virtual-cryoprotectant-workspace[cosmors] @ git+https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" vcw
-
-# Or install into any active Python 3.11+ virtual environment with pip or uv pip:
-pip install "virtual-cryoprotectant-workspace[cosmors] @ git+https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" && vcw
-
-# Or clone the repository and run with uv:
 git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git
 cd virtual-cryoprotectant-workspace && uv sync --extra cosmors && uv run vcw
 ```
 
-**Option B: one-line workstation bootstrap (also installs `uv`, quantum profile caches, and `GROMACS` if missing):**
+### Step 2: automatic system check and setup
 
-**macOS or Linux / WSL2 (Terminal):**
+Running the command above automatically sets up and verifies every requirement before starting the local server:
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace/main/install.sh | bash
-```
-
-**Windows (Command Prompt or PowerShell):**
-
-```bat
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace/main/install.ps1 | iex"
-```
-
-### Step 2: let the automatic system check finish
-
-You do not need to install Python packages or quantum profile databases manually. The repository's bootstrap script (`install.sh` / `install.ps1`) executes six automated checks in order:
-
-1. Displays the welcome banner (`Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta`) and clones `https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git` (falling back to the repository archive if `git` is not installed).
-2. Checks for `uv` and a local Python `3.11+` virtual environment (`.venv`), downloading them automatically if missing.
-3. Checks core scientific engines (`RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`, `FastAPI`, plus macOS `libomp` or Linux `libgomp1`), installing any missing wheels automatically.
-4. Checks `openCOSMO-RS` (`opencosmorspy`), installing the solver automatically if missing.
-5. Checks `COSMO-SAC` (`NIST VT-2005` + `UD-2017`) sigma profiles and `TU Hamburg ORCA` `.orcacosmo` reference profiles under `~/.vcw_local/`, downloading any missing profile sets automatically.
-6. Checks `GROMACS` (`gmx`) on `PATH` (`brew` on macOS, `apt-get` on Linux, `winget` on Windows), prints the `--layer` readiness summary listing every component that was downloaded, and opens `http://127.0.0.1:8765` in your browser.
+1. Clones the repository, provisions a local Python `3.11+` virtual environment (`.venv`), and installs `RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`, `FastAPI`, and `openCOSMO-RS` (`opencosmorspy`).
+2. Displays the welcome banner (`Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta`) and verifies the OpenMP runtime (`libomp` on macOS, `libgomp1` on Linux).
+3. Checks `COSMO-SAC` (`NIST VT-2005` + `UD-2017`) sigma profiles and `TU Hamburg ORCA` `.orcacosmo` reference profiles under `~/.vcw_local/`, downloading any missing profile sets automatically.
+4. Checks `GROMACS` (`gmx`) on `PATH` (`brew` on macOS, `apt-get` on Linux, `winget` on Windows), prints the `--layer` readiness summary listing every component that was downloaded, and opens `http://127.0.0.1:8765` in your browser.
 
 ### Step 3: work in the browser (`http://127.0.0.1:8765`)
 
 - If your browser does not open automatically, paste `http://127.0.0.1:8765` into your address bar.
-- To launch again later from inside `virtual-cryoprotectant-workspace`, run `./start_mac.command` (macOS), `./start_linux.sh` (Linux / WSL2), `.\start_windows.bat` (Windows), or `.venv/bin/python run_workspace.py --host 127.0.0.1 --port 8765`.
+- To launch again later from inside `virtual-cryoprotectant-workspace`, run `uv run vcw` (or `./start_mac.command` on macOS, `./start_linux.sh` on Linux, `.\start_windows.bat` on Windows).
 - You can upload your own vendor `.csv` catalog or lab plate `.csv`, or click any **Stage 01** to **Stage 04** execution button right away to run the built-in demo sample datasets (`data/demo_vendor_catalog.csv` and `data/sample_96well_upload.csv`).
 - Your active stage, inputs, and computed results persist automatically across browser refreshes (`Cmd+R` / `Ctrl+R`). Once all four stages have been executed, click **Start new run** in Stage 4 or Stage 1 to clear the session and start fresh.
 - Click **System check** in the fixed frosted-glass top header at any time to inspect live runtime engine status and copy-paste recovery commands.
@@ -105,7 +80,7 @@ virtual-cryoprotectant-workspace/
 |-- data/                 # Cited literature vitrification seed, Hopkins 2012 CWR, PubChem & demo catalogs
 |-- tests/                # Full pytest + Node VM verification suite (science honesty, parity, security)
 |-- .github/              # CI workflow, CONTRIBUTING.md, and SECURITY.md
-|-- install.sh / .ps1     # One-line bootstrap installers for macOS, Linux, WSL2, and Windows
+|-- start_mac.command     # Platform launchers (alongside start_linux.sh, start_windows.bat, install.sh/.ps1)
 |-- run_workspace.py      # Local 127.0.0.1 launcher, auto-preflight setup, and --share tunnel guard
 `-- CITATION.cff          # Machine-readable citation metadata (alongside LICENSE and NOTICE)
 ```
@@ -113,7 +88,7 @@ virtual-cryoprotectant-workspace/
 ## Tunnel sharing (`--share`)
 
 ```bash
-.venv/bin/python run_workspace.py --share --port 8765
+uv run vcw --share --port 8765
 cloudflared tunnel --url http://127.0.0.1:8765
 ```
 
@@ -125,4 +100,4 @@ Stage 3 executes fast Steepest-Descent PME energy minimization and short picosec
 
 ## Verification and licensing
 
-Run `.venv/bin/pytest -v` to execute the full test suite. Copyright (c) 2026 [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`). Distributed under the **GNU Affero General Public License v3.0** (`AGPL-3.0-only`, see `LICENSE` and `NOTICE`). For separate commercial licensing of proprietary deployments outside `AGPL-3.0`, contact `sujalguptaofficial@gmail.com`.
+Run `uv run pytest -v` (or `.venv/bin/pytest -v`) to execute the full test suite. Copyright (c) 2026 [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`). Distributed under the **GNU Affero General Public License v3.0** (`AGPL-3.0-only`, see `LICENSE` and `NOTICE`). For separate commercial licensing of proprietary deployments outside `AGPL-3.0`, contact `sujalguptaofficial@gmail.com`.

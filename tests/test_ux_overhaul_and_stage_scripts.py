@@ -1627,20 +1627,12 @@ def test_welcome_banner_auto_setup_layer_summary_and_stepwise_readme(
     for step_idx in range(1, 7):
         assert f"[{step_idx}/6]" in proc.stdout
 
-    # 4. Concise professional README one-liners and repository-hosted install.sh / install.ps1 bootstrap rules
+    # 4. Concise professional README single standard clone + uv launch flow
     readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "<repository-url>" not in readme_text
-    assert "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" in readme_text
-    mac_oneliner = (
-        "curl -fsSL https://raw.githubusercontent.com/sujalguptaofficial-create/"
-        "virtual-cryoprotectant-workspace/main/install.sh | bash"
-    )
-    win_oneliner = (
-        'powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/sujalguptaofficial-create/'
-        'virtual-cryoprotectant-workspace/main/install.ps1 | iex"'
-    )
-    assert mac_oneliner in readme_text
-    assert win_oneliner in readme_text
+    assert "git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" in readme_text
+    assert "cd virtual-cryoprotectant-workspace && uv sync --extra cosmors && uv run vcw" in readme_text
+    assert "Option A:" not in readme_text and "Option B:" not in readme_text
     assert "printf '\\n====" not in readme_text
     assert 'cmd /v:on /c "echo.' not in readme_text
     assert "### Step 1:" in readme_text
@@ -1937,7 +1929,7 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
     assert (nogit_vault / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA" / "water.orcacosmo").is_file()
 
     # 4. Deep Node VM verification of Cmd+R refresh persistence (IndexedDB + localStorage quota fallback)
-    #    and Work on a New Project visibility & complete workspace reset
+    #    and Start new run visibility & complete workspace reset
     node_bin = shutil.which("node")
     if node_bin is None:
         pytest.skip("node not installed")
@@ -2238,7 +2230,7 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
     }
 
     (async () => {
-      // Session 1: verify skipping Stages 2 & 3 does NOT expose Work on a New Project
+      // Session 1: verify skipping Stages 2 & 3 does NOT expose Start new run
       let tab = await bootBrowserTabSession();
       if (tab.elements["btn-new-project-stage1"].hidden !== true || tab.elements["btn-new-project-stage4"].hidden !== true) {
         process.exit(10);
@@ -2272,7 +2264,7 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
       tab.elements["s3-shell-radius"].value = "3.8";
       tab.listeners["s3-shell-radius:input"]({ target: tab.elements["s3-shell-radius"] });
 
-      // Still only 3 stages worked on -> Work on a New Project hidden
+      // Still only 3 stages worked on -> Start new run hidden
       if (tab.elements["btn-new-project-stage1"].hidden !== true || tab.elements["btn-new-project-stage4"].hidden !== true) {
         process.exit(12);
       }
@@ -2312,7 +2304,7 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
       if (reloadedUnscoredPour.elements["vessel-well-id"].textContent !== "Custom mix") process.exit(43);
       if (reloadedUnscoredPour.elements["lbl-cpa-name"].textContent !== "Ethylene glycol") process.exit(44);
 
-      // Score a custom pour mix, press Cmd+R again on Stage 4, and verify custom mix + console log + Work on a New Project persist!
+      // Score a custom pour mix, press Cmd+R again on Stage 4, and verify custom mix + console log + Start new run persist!
       reloadedUnscoredPour.elements["pour-cpa"].value = "32";
       reloadedUnscoredPour.listeners["pour-cpa:input"]({ target: reloadedUnscoredPour.elements["pour-cpa"] });
       await reloadedUnscoredPour.elements["btn-score-custom-pour"].click();
@@ -2337,7 +2329,7 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
       if (reloadedOnStage4.elements["btn-new-project-stage1"].hidden !== false) process.exit(28);
       reloadedOnStage4.elements["code-drawer"].hidden = false;
 
-      // Click Work on a New Project in Stage 1 -> wipes everything fresh, closes open drawer & <details>, hides buttons, resets to Stage 1!
+      // Click Start new run in Stage 1 -> wipes everything fresh, closes open drawer & <details>, hides buttons, resets to Stage 1!
       reloadedOnStage4.elements["btn-new-project-stage1"].click();
       await flushAsync(8);
       if (reloadedOnStage4.elements["code-drawer"].hidden !== true) process.exit(46);
@@ -2351,7 +2343,7 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
       if (reloadedOnStage4.elements["btn-next-stage2"].disabled !== true || reloadedOnStage4.elements["btn-next-stage4"].disabled !== true) process.exit(33);
       if (reloadedOnStage4.elements["stage1-csv-input"].value.includes("EXTRA,Ethanol")) process.exit(34);
 
-      // Press Cmd+R right after clicking Work on a New Project -> stays 100% fresh with zero resurrected data!
+      // Press Cmd+R right after clicking Start new run -> stays 100% fresh with zero resurrected data!
       const reloadedAfterReset = await bootBrowserTabSession();
       if (reloadedAfterReset.elements["panel-stage1"].hidden !== false) process.exit(35);
       if (reloadedAfterReset.elements["kpi-s1-retained"].textContent !== "0") process.exit(36);
@@ -2423,8 +2415,8 @@ def test_pep517_wheel_layout_and_git_plus_https_cli_packaging(tmp_path: Path) ->
     assert not (site_pkgs / "pyproject.toml").exists()
 
     readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert 'uvx --from "virtual-cryoprotectant-workspace[cosmors] @ git+https://' in readme_text
-    assert 'pip install "virtual-cryoprotectant-workspace[cosmors] @ git+https://' in readme_text
+    assert "git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" in readme_text
+    assert "cd virtual-cryoprotectant-workspace && uv sync --extra cosmors && uv run vcw" in readme_text
 
     probe_code = """
 import os, shutil, subprocess, sys

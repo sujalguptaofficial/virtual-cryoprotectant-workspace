@@ -419,6 +419,38 @@ def auto_fulfill_missing_requirements(
         if proc.returncode == 0:
             downloaded.append(f"Core scientific Python packages ({', '.join(missing_core)})")
 
+    allow_sys_bin = (
+        not uses_bundled_wheel_data(workspace_root) and (workspace_root / "pyproject.toml").is_file()
+    ) or os.environ.get("VCW_ALLOW_SYSTEM_BINARY_INSTALL", "").strip() == "1"
+
+    # 2b. Native OpenMP runtime required by LightGBM (libomp on macOS, libgomp1 on Linux)
+    if allow_sys_bin and os.environ.get("VCW_SKIP_SYSTEM_BINARY_INSTALL", "").strip() != "1":
+        if importlib.util.find_spec("lightgbm") is not None:
+            lgb_loads = True
+            try:
+                importlib.import_module("lightgbm")
+            except Exception:
+                lgb_loads = False
+            if not lgb_loads:
+                sys_name = platform.system().lower()
+                if sys_name == "darwin" and shutil.which("brew"):
+                    print("Checking LightGBM OpenMP runtime (libomp): missing, installing via Homebrew...")
+                    if subprocess.run(["brew", "install", "libomp"], check=False, timeout=300).returncode == 0:
+                        downloaded.append("OpenMP runtime library (libomp for LightGBM)")
+                elif sys_name == "linux" and shutil.which("apt-get"):
+                    if hasattr(os, "geteuid") and os.geteuid() == 0:
+                        print("Checking LightGBM OpenMP runtime (libgomp1): missing, installing via apt-get...")
+                        subprocess.run(["apt-get", "update"], check=False, timeout=180)
+                        if (
+                            subprocess.run(
+                                ["apt-get", "install", "-y", "--no-install-recommends", "libgomp1"],
+                                check=False,
+                                timeout=300,
+                            ).returncode
+                            == 0
+                        ):
+                            downloaded.append("OpenMP runtime library (libgomp1 for LightGBM)")
+
     # 3. openCOSMO-RS solver (opencosmorspy)
     importlib.invalidate_caches()
     if importlib.util.find_spec("opencosmorspy") is None and uv_bin and (workspace_root / "pyproject.toml").is_file():
@@ -478,14 +510,32 @@ def auto_fulfill_missing_requirements(
                 downloaded.append("TU Hamburg ORCA .orcacosmo solvation reference profiles")
 
     # 6. Optional GROMACS host binary for source checkouts (never mutate system package managers from an isolated wheel unless opted in)
-    allow_sys_bin = (
-        not uses_bundled_wheel_data(workspace_root) and (workspace_root / "pyproject.toml").is_file()
-    ) or os.environ.get("VCW_ALLOW_SYSTEM_BINARY_INSTALL", "").strip() == "1"
     if allow_sys_bin and os.environ.get("VCW_SKIP_SYSTEM_BINARY_INSTALL", "").strip() != "1" and not _gmx_present():
         sys_name = platform.system().lower()
         if sys_name == "darwin" and shutil.which("brew"):
             print("Checking GROMACS (gmx): missing, installing via Homebrew...")
             subprocess.run(["brew", "install", "gromacs"], check=False, timeout=600)
+        elif sys_name == "linux" and shutil.which("apt-get"):
+            if hasattr(os, "geteuid") and os.geteuid() == 0:
+                print("Checking GROMACS (gmx): missing, installing via apt-get...")
+                subprocess.run(["apt-get", "update"], check=False, timeout=180)
+                subprocess.run(
+                    ["apt-get", "install", "-y", "--no-install-recommends", "gromacs"],
+                    check=False,
+                    timeout=600,
+                )
+            elif shutil.which("sudo"):
+                sudo_ok = (
+                    subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False, timeout=5).returncode == 0
+                )
+                if sudo_ok:
+                    print("Checking GROMACS (gmx): missing, installing via sudo apt-get...")
+                    subprocess.run(["sudo", "apt-get", "update"], check=False, timeout=180)
+                    subprocess.run(
+                        ["sudo", "apt-get", "install", "-y", "--no-install-recommends", "gromacs"],
+                        check=False,
+                        timeout=600,
+                    )
         elif sys_name == "windows" and shutil.which("winget"):
             print("Checking GROMACS (gmx): missing, attempting automatic installation via winget...")
             subprocess.run(
