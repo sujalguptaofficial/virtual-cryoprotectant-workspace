@@ -1,0 +1,1023 @@
+# Copyright 2026 Sujal Gupta
+# SPDX-License-Identifier: AGPL-3.0-only (see LICENSE)
+
+"""Stage 2 solvation script: sigma profiles, COSMO-SAC (VT-2005), openCOSMO-RS, and ORCA 6 .inp decks."""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any, Sequence
+
+import numpy as np
+from rdkit import Chem, RDLogger
+from rdkit.Chem import AllChem, Descriptors, rdMolDescriptors
+
+from vcw import cosmo_sac
+from vcw.schemas import DataOrigin, SolvationRecord, TernaryCocktailRecord
+
+RDLogger.DisableLog("rdApp.*")
+
+PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PACKAGE_ROOT / "data"
+DEFAULT_USER_ORCACOSMO_DIR = Path.home() / ".vcw_local" / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
+DEFAULT_SANDBOX_ORCACOSMO_DIR = PACKAGE_ROOT.parent / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
+
+# Bohr-to-Angstrom conversion factor (CODATA 2018)
+ANGSTROM_PER_BOHR = 0.529177210903
+
+# Bin edges centred on the 51 VT-2005 sigma points
+_SIGMA_EDGES = np.linspace(-0.0255, 0.0255, 52)
+
+
+def _find_orca_binary() -> str | None:
+    """Locate an ORCA executable across PATH, Conda environments, and workstation directories."""
+    found = shutil.which("orca")
+    if found:
+        return found
+    home = Path.home()
+    conda_prefix = os.environ.get("CONDA_PREFIX", "").strip()
+    candidates: list[Path] = []
+    if conda_prefix:
+        candidates.extend([Path(conda_prefix) / "bin" / "orca", Path(conda_prefix) / "Scripts" / "orca.exe"])
+    candidates.extend(
+        [
+            Path("/opt/homebrew/bin/orca"),
+            Path("/usr/local/bin/orca"),
+            Path("/opt/orca/orca"),
+            home / "orca" / "orca",
+            home / "Library" / "orca" / "orca",
+            home / "miniforge3" / "bin" / "orca",
+            home / "miniconda3" / "bin" / "orca",
+            Path("C:/orca/orca.exe"),
+            Path("C:/Program Files/ORCA/orca.exe"),
+        ]
+    )
+    apps_dir = Path("/Applications")
+    if apps_dir.is_dir():
+        for app_orca in sorted(apps_dir.glob("ORCA*")):
+            candidates.extend([app_orca / "orca", app_orca / "bin" / "orca"])
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def _parse_orcacosmo_text(text: str) -> dict[str, Any]:
+    """Read atoms, surface segments and screening charges from ORCA .orcacosmo text."""
+    lines = text.splitlines()
+    n_lines = len(lines)
+    atoms: list[tuple[str, float, float, float]] = []
+    seg_pos_bohr: list[list[float]] = []
+    seg_area_bohr2: list[float] = []
+    seg_charge: list[float] = []
+    seg_charge_corr: list[float] = []
+    method = lines[0].split(":", 1)[1].strip() if lines and ":" in lines[0] else ""
+
+    idx = 0
+    while idx < n_lines:
+        stripped = lines[idx].strip()
+        if stripped == "#XYZ_FILE":
+            n_atoms = int(lines[idx + 1].split()[0])
+            for atom_line in lines[idx + 3 : idx + 3 + n_atoms]:
+                parts = atom_line.split()
+                atoms.append((parts[0].title(), float(parts[1]), float(parts[2]), float(parts[3])))
+            idx += 3 + n_atoms
+            continue
+        if "SURFACE POINTS (A.U.)" in stripped:
+            idx += 3
+            while idx < n_lines and lines[idx].strip():
+                parts = lines[idx].split()
+                seg_pos_bohr.append([float(parts[0]), float(parts[1]), float(parts[2])])
+                seg_area_bohr2.append(float(parts[3]))
+                seg_charge.append(float(parts[5]))
+                idx += 1
+            continue
+        if stripped in ("#COSMO_corrected", "#CPCM_corrected"):
+            idx += 4
+            while idx < n_lines and lines[idx].strip():
+                seg_charge_corr.append(float(lines[idx].split()[0]))
+                idx += 1
+            continue
+        idx += 1
+
+    if not atoms or not seg_area_bohr2:
+        raise ValueError("File does not contain #XYZ_FILE atoms and SURFACE POINTS segments.")
+    charges = np.array(seg_charge_corr if len(seg_charge_corr) == len(seg_charge) else seg_charge, dtype=float)
+    areas_a2 = np.array(seg_area_bohr2, dtype=float) * ANGSTROM_PER_BOHR**2
+    if np.any(areas_a2 <= 0.0) or not np.all(np.isfinite(charges)):
+        raise ValueError("Surface segment areas must be positive and charges finite.")
+    return {
+        "method": method,
+        "atoms": atoms,
+        "seg_pos_a": np.array(seg_pos_bohr, dtype=float) * ANGSTROM_PER_BOHR,
+        "seg_area_a2": areas_a2,
+        "seg_sigma_raw": charges / areas_a2,
+        "charge_set": "corrected" if len(seg_charge_corr) == len(seg_charge) else "uncorrected",
+    }
+
+
+def _smiles_from_orcacosmo_atoms(atoms: Sequence[tuple[str, float, float, float]]) -> str | None:
+    """Perceive bonds from the ORCA geometry and return canonical SMILES, or None when that fails."""
+    from rdkit.Chem import rdDetermineBonds
+
+    xyz_block = f"{len(atoms)}\n\n" + "\n".join(f"{el} {x:.8f} {y:.8f} {z:.8f}" for el, x, y, z in atoms)
+    mol = Chem.MolFromXYZBlock(xyz_block)
+    if mol is None:
+        return None
+    try:
+        rdDetermineBonds.DetermineBonds(mol, charge=0)
+        return Chem.MolToSmiles(Chem.RemoveHs(mol), canonical=True)
+    except Exception:
+        return None
+
+
+def _averaged_sigma(seg_pos_a: np.ndarray, seg_area_a2: np.ndarray, sigma_raw: np.ndarray, r_av_a: float = 0.5) -> np.ndarray:
+    """Klamt surface averaging of raw segment charge densities over radius r_av."""
+    r2 = seg_area_a2 / math.pi
+    denom = r2 + r_av_a**2
+    prefactor = r2 * r_av_a**2 / denom
+    sq_norm = np.sum(seg_pos_a**2, axis=1)
+    out = np.empty_like(sigma_raw)
+    for start in range(0, len(sigma_raw), 256):
+        block = seg_pos_a[start : start + 256]
+        d2 = np.maximum(np.sum(block**2, axis=1)[:, None] + sq_norm[None, :] - 2.0 * block @ seg_pos_a.T, 0.0)
+        weights = prefactor[None, :] * np.exp(-d2 / denom[None, :])
+        out[start : start + 256] = (weights @ sigma_raw) / weights.sum(axis=1)
+    return out
+
+
+def _profile_on_vt2005_grid(sigma: np.ndarray, area_a2: np.ndarray) -> np.ndarray:
+    """Bin segment areas onto the 51-point VT-2005 sigma grid (bin width 0.001 e/A^2)."""
+    hist, _ = np.histogram(np.clip(sigma, -0.0255, 0.0255), bins=_SIGMA_EDGES, weights=area_a2)
+    return hist
+
+
+def _surface_area_split(sigma: np.ndarray, area_a2: np.ndarray) -> tuple[float, float, float]:
+    """Split surface area into donor (sigma < -0.01), nonpolar, and acceptor (sigma > +0.01) parts."""
+    hbd = float(area_a2[sigma < -0.01].sum())
+    hba = float(area_a2[sigma > 0.01].sum())
+    return hbd, float(area_a2.sum()) - hbd - hba, hba
+
+
+_ORCACOSMO_DIR_CACHE: dict[str, tuple[tuple[tuple[str, int], ...], dict[str, Path]]] = {}
+
+
+def resolve_orcacosmo_dir(orcacosmo_dir: Path | str | None = None) -> Path | None:
+    """Locate an external ORCA .orcacosmo folder from explicit argument, VCW_ORCACOSMO_DIR, or local cache."""
+    if orcacosmo_dir is not None:
+        explicit = Path(orcacosmo_dir)
+        return explicit.resolve() if explicit.is_dir() else None
+
+    if "VCW_ORCACOSMO_DIR" in os.environ:
+        raw_val = os.environ["VCW_ORCACOSMO_DIR"].strip()
+        if not raw_val or raw_val.lower() in {"none", "off", "false", "0"}:
+            return None
+        candidate = Path(raw_val)
+        return candidate.resolve() if candidate.is_dir() else None
+
+    if os.environ.get("VCW_DISABLE_ORCA_AUTODETECT") == "1":
+        return None
+
+    if DEFAULT_USER_ORCACOSMO_DIR.is_dir() and any(DEFAULT_USER_ORCACOSMO_DIR.rglob("*.orcacosmo")):
+        return DEFAULT_USER_ORCACOSMO_DIR.resolve()
+    if DEFAULT_SANDBOX_ORCACOSMO_DIR.is_dir() and any(DEFAULT_SANDBOX_ORCACOSMO_DIR.rglob("*.orcacosmo")):
+        return DEFAULT_SANDBOX_ORCACOSMO_DIR.resolve()
+    return None
+
+
+def _scan_orcacosmo_dir(folder: Path, max_files: int = 2000) -> dict[str, Path]:
+    """Map canonical SMILES to .orcacosmo files under a folder, skipping OLD_ directories."""
+    if not folder.is_dir():
+        return {}
+    resolved_key = str(folder.resolve())
+
+    candidates: list[tuple[tuple[int, int, str], Path, int]] = []
+    for path in folder.rglob("*.orcacosmo"):
+        rel_parts = path.relative_to(folder).parts
+        dir_parts = rel_parts[:-1]
+        if any(part.startswith("OLD_") for part in dir_parts):
+            continue
+        try:
+            mtime_ns = path.stat().st_mtime_ns
+        except OSError:
+            continue
+        is_cpp_ref = 1 if "cpp_reference" in dir_parts else 0
+        candidates.append(((is_cpp_ref, len(rel_parts), str(path)), path, mtime_ns))
+
+    candidates.sort(key=lambda item: item[0])
+    selected = candidates[:max_files]
+    dir_sig = tuple((str(p), mt) for _, p, mt in selected)
+
+    cached_entry = _ORCACOSMO_DIR_CACHE.get(resolved_key)
+    if cached_entry is not None and cached_entry[0] == dir_sig:
+        return dict(cached_entry[1])
+
+    found: dict[str, Path] = {}
+    for _, path, _ in selected:
+        try:
+            parsed = _parse_orcacosmo_text(path.read_text(encoding="utf-8", errors="replace"))
+        except (ValueError, IndexError, OSError):
+            continue
+        smiles = _smiles_from_orcacosmo_atoms(parsed["atoms"])
+        if smiles and smiles not in found:
+            found[smiles] = path
+
+    _ORCACOSMO_DIR_CACHE[resolved_key] = (dir_sig, dict(found))
+    return found
+
+
+def probe_orcacosmo_status(orcacosmo_dir: Path | str | None = None) -> dict[str, Any]:
+    """Check external .orcacosmo directory and water solvent availability without running COSMO-RS."""
+    folder = resolve_orcacosmo_dir(orcacosmo_dir)
+    if folder is None:
+        return {
+            "orcacosmo_available": False,
+            "orcacosmo_dir": None,
+            "water_orcacosmo_available": False,
+            "water_orcacosmo_path": None,
+            "profile_count": 0,
+            "available_smiles": [],
+        }
+
+    scanned = _scan_orcacosmo_dir(folder)
+    water_path = scanned.get("O")
+    return {
+        "orcacosmo_available": len(scanned) > 0,
+        "orcacosmo_dir": str(folder),
+        "water_orcacosmo_available": water_path is not None,
+        "water_orcacosmo_path": str(water_path) if water_path is not None else None,
+        "profile_count": len(scanned),
+        "available_smiles": sorted(scanned.keys()),
+    }
+
+
+def _load_opencosmors_engine() -> tuple[Any, Any] | None:
+    """Probe opencosmorspy at runtime so newly installed wheels are picked up without server restart."""
+    try:
+        importlib.invalidate_caches()
+        if importlib.util.find_spec("opencosmorspy") is None:
+            return None
+        cosmors_mod = importlib.import_module("opencosmorspy.cosmors")
+        param_mod = importlib.import_module("opencosmorspy.parameterization")
+        return cosmors_mod.COSMORS, param_mod.openCOSMORS24a
+    except Exception:
+        return None
+
+
+def _opencosmors_ln_gamma(
+    engine: tuple[Any, Any], solute_path: Path, water_path: Path, temps_k: Sequence[float], x_solute: float
+) -> dict[str, float]:
+    """openCOSMORS24a ln(gamma) of the solute in water, pure-component reference state."""
+    import warnings
+
+    cosmors_cls, param_fn = engine
+    crs = cosmors_cls(param_fn())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        crs.add_molecule([str(solute_path)])
+        crs.add_molecule([str(water_path)])
+        for temp in temps_k:
+            crs.add_job(np.array([x_solute, 1.0 - x_solute]), float(temp), refst="pure_component")
+        out = crs.calculate()
+    return {f"{float(t):.2f}": round(float(out["tot"]["lng"][i, 0]), 6) for i, t in enumerate(temps_k)}
+
+
+def _opencosmors_multicomponent_ln_gamma(
+    engine: tuple[Any, Any],
+    profile_paths: Sequence[Path],
+    mole_fractions: Sequence[float],
+    temp_k: float,
+) -> np.ndarray:
+    """openCOSMORS24a ln(gamma) vector for an arbitrary N-component liquid mixture at temp_k."""
+    import warnings
+
+    cosmors_cls, param_fn = engine
+    crs = cosmors_cls(param_fn())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for p in profile_paths:
+            crs.add_molecule([str(p)])
+        crs.add_job(np.asarray(mole_fractions, dtype=float), float(temp_k), refst="pure_component")
+        out = crs.calculate()
+    return np.asarray(out["tot"]["lng"][0], dtype=float)
+
+
+_AMIDE_MODULATOR_SMARTS = Chem.MolFromSmarts("[CX3](=O)[NX3]")
+
+
+def _evaluate_ternary_cocktails(
+    candidates: Sequence[dict[str, Any]],
+    vt_profiles_by_smiles: dict[str, cosmo_sac.SigmaProfile],
+    water_vt: cosmo_sac.SigmaProfile | None,
+    orca_profiles: dict[str, tuple[Path, str]],
+    water_orca: tuple[Path, str] | None,
+    engine: tuple[Any, Any] | None,
+    cpa_wt_pct: float = 30.0,
+    amide_wt_pct: float = 20.0,
+    temp_k: float = 253.15,
+    max_pairs: int = 48,
+) -> list[dict[str, Any]]:
+    """Evaluate ternary [penetrating CPA + amide modulator + water] thermodynamics at sub-zero cocktail wt%."""
+    water_wt_pct = round(100.0 - float(cpa_wt_pct) - float(amide_wt_pct), 4)
+    if water_wt_pct <= 1.0:
+        return []
+
+    pen_solutes: list[tuple[str, str, float]] = []
+    amide_solutes: list[tuple[str, str, float]] = []
+    seen_pen: set[str] = set()
+    seen_am: set[str] = set()
+
+    for cand in candidates:
+        role = str(cand.get("cryo_role") or "penetrating_solute")
+        if role == "extracellular_protectant":
+            continue
+        raw_smi = str(cand.get("canonical_smiles") or cand.get("smiles") or "").strip()
+        name = str(cand.get("chemical_name") or cand.get("catalog_id") or raw_smi).strip()
+        mol = Chem.MolFromSmiles(raw_smi) if raw_smi else None
+        if mol is None:
+            continue
+        can_smi = Chem.MolToSmiles(mol, canonical=True)
+        mw = float(Descriptors.MolWt(mol))
+        if _AMIDE_MODULATOR_SMARTS is not None and mol.HasSubstructMatch(_AMIDE_MODULATOR_SMARTS):
+            if can_smi not in seen_am:
+                seen_am.add(can_smi)
+                amide_solutes.append((name, can_smi, mw))
+        else:
+            if can_smi not in seen_pen:
+                seen_pen.add(can_smi)
+                pen_solutes.append((name, can_smi, mw))
+
+    if not pen_solutes or not amide_solutes:
+        return []
+
+    # Prioritize pairs with real ORCA or VT-2005 profiles so verified pairs are never truncated out
+    candidate_pairs: list[tuple[int, tuple[str, str, float], tuple[str, str, float]]] = []
+    for pen_item in pen_solutes:
+        for am_item in amide_solutes:
+            has_orca = (
+                engine is not None
+                and water_orca is not None
+                and pen_item[1] in orca_profiles
+                and am_item[1] in orca_profiles
+            )
+            has_vt = (
+                water_vt is not None
+                and pen_item[1] in vt_profiles_by_smiles
+                and am_item[1] in vt_profiles_by_smiles
+            )
+            priority = 0 if has_orca else (1 if has_vt else 2)
+            candidate_pairs.append((priority, pen_item, am_item))
+    candidate_pairs.sort(key=lambda item: item[0])
+
+    total_solute_wt = round(float(cpa_wt_pct) + float(amide_wt_pct), 4)
+    water_mw = 18.01528
+    results: list[dict[str, Any]] = []
+
+    for pair_idx, (_prio, (cpa_name, cpa_smi, cpa_mw), (am_name, am_smi, am_mw)) in enumerate(
+        candidate_pairs[:max_pairs], start=1
+    ):
+        n_vec = np.array([cpa_wt_pct / cpa_mw, amide_wt_pct / am_mw, water_wt_pct / water_mw], dtype=float)
+        x_vec = n_vec / float(n_vec.sum())
+
+        n_bin = np.array([total_solute_wt / cpa_mw, water_wt_pct / water_mw], dtype=float)
+        x_bin = n_bin / float(n_bin.sum())
+
+        sac_cpa = vt_profiles_by_smiles.get(cpa_smi)
+        sac_am = vt_profiles_by_smiles.get(am_smi)
+        sac_lng_cpa = sac_lng_am = sac_lng_w = sac_aw = sac_ge = sac_delta = None
+        if sac_cpa is not None and sac_am is not None and water_vt is not None:
+            lng_t = cosmo_sac.ln_gamma(temp_k, x_vec, [sac_cpa, sac_am, water_vt])
+            lng_b = cosmo_sac.ln_gamma(temp_k, x_bin, [sac_cpa, water_vt])
+            sac_lng_cpa = round(float(lng_t[0]), 6)
+            sac_lng_am = round(float(lng_t[1]), 6)
+            sac_lng_w = round(float(lng_t[2]), 6)
+            sac_aw = round(float(x_vec[2] * math.exp(float(lng_t[2]))), 6)
+            sac_ge = round(float(np.dot(x_vec, lng_t)), 6)
+            sac_delta = round(float(lng_t[0] - lng_b[0]), 6)
+
+        ocrs_cpa = orca_profiles.get(cpa_smi)
+        ocrs_am = orca_profiles.get(am_smi)
+        crs_lng_cpa = crs_lng_am = crs_lng_w = crs_aw = crs_ge = crs_delta = None
+        if engine is not None and ocrs_cpa is not None and ocrs_am is not None and water_orca is not None:
+            lng_t_crs = _opencosmors_multicomponent_ln_gamma(
+                engine, [ocrs_cpa[0], ocrs_am[0], water_orca[0]], x_vec, temp_k
+            )
+            lng_b_crs = _opencosmors_multicomponent_ln_gamma(
+                engine, [ocrs_cpa[0], water_orca[0]], x_bin, temp_k
+            )
+            crs_lng_cpa = round(float(lng_t_crs[0]), 6)
+            crs_lng_am = round(float(lng_t_crs[1]), 6)
+            crs_lng_w = round(float(lng_t_crs[2]), 6)
+            crs_aw = round(float(x_vec[2] * math.exp(float(lng_t_crs[2]))), 6)
+            crs_ge = round(float(np.dot(x_vec, lng_t_crs)), 6)
+            crs_delta = round(float(lng_t_crs[0] - lng_b_crs[0]), 6)
+
+        if crs_lng_cpa is not None:
+            status = "opencosmors_orca"
+            h_cpa, h_am, h_w, h_aw, h_ge, h_delta = (
+                crs_lng_cpa,
+                crs_lng_am,
+                crs_lng_w,
+                crs_aw,
+                crs_ge,
+                crs_delta,
+            )
+            reason = None
+        elif sac_lng_cpa is not None:
+            status = "cosmo_sac_vt2005"
+            h_cpa, h_am, h_w, h_aw, h_ge, h_delta = (
+                sac_lng_cpa,
+                sac_lng_am,
+                sac_lng_w,
+                sac_aw,
+                sac_ge,
+                sac_delta,
+            )
+            reason = None
+        else:
+            status = "pending_external_qc"
+            h_cpa = h_am = h_w = h_aw = h_ge = h_delta = None
+            reason = "Ternary activity coefficients require quantum sigma profiles for CPA, amide, and water."
+
+        rec = TernaryCocktailRecord(
+            cocktail_id=f"TERN_{pair_idx:03d}",
+            penetrating_cpa_name=cpa_name,
+            penetrating_cpa_smiles=cpa_smi,
+            amide_modulator_name=am_name,
+            amide_modulator_smiles=am_smi,
+            penetrating_cpa_wt_pct=round(float(cpa_wt_pct), 1),
+            amide_modulator_wt_pct=round(float(amide_wt_pct), 1),
+            water_wt_pct=round(water_wt_pct, 1),
+            mole_fractions=[round(float(v), 5) for v in x_vec],
+            status=status,  # type: ignore[arg-type]
+            provenance=status,  # type: ignore[arg-type]
+            ln_gamma_cpa_253k=h_cpa,
+            ln_gamma_amide_253k=h_am,
+            ln_gamma_water_253k=h_w,
+            water_activity_253k=h_aw,
+            excess_gibbs_ge_rt_253k=h_ge,
+            synergy_delta_lng_cpa_253k=h_delta,
+            cosmo_sac_ln_gamma_cpa_253k=sac_lng_cpa,
+            cosmo_sac_ln_gamma_amide_253k=sac_lng_am,
+            cosmo_sac_water_activity_253k=sac_aw,
+            cosmo_sac_ge_rt_253k=sac_ge,
+            cosmo_sac_synergy_delta_lng_cpa_253k=sac_delta,
+            opencosmors_ln_gamma_cpa_253k=crs_lng_cpa,
+            opencosmors_ln_gamma_amide_253k=crs_lng_am,
+            opencosmors_water_activity_253k=crs_aw,
+            opencosmors_ge_rt_253k=crs_ge,
+            opencosmors_synergy_delta_lng_cpa_253k=crs_delta,
+            reason=reason,
+        )
+        results.append(rec.model_dump(mode="json"))
+
+    results.sort(
+        key=lambda item: (
+            0 if item["status"] != "pending_external_qc" else 1,
+            float(item["excess_gibbs_ge_rt_253k"]) if item["excess_gibbs_ge_rt_253k"] is not None else 999.0,
+        )
+    )
+    return results
+
+
+def build_orca_command(orca_binary: str, input_filename: str) -> list[str]:
+    """Argument list for an ORCA run (no shell; the input file sits in the working directory)."""
+    return [str(orca_binary), str(input_filename)]
+
+
+def _run_orca_for_profile(orca_binary: str, inp_filename: str, inp_text: str, out_dir: Path, timeout_s: int = 3600) -> Path | None:
+    """Experimental: run ORCA on one input deck and return a produced .orcacosmo file, if any."""
+    with tempfile.TemporaryDirectory(prefix="vcw_orca_") as tmp:
+        tmp_path = Path(tmp)
+        (tmp_path / inp_filename).write_text(inp_text, encoding="utf-8")
+        completed = subprocess.run(
+            build_orca_command(orca_binary, inp_filename),
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            shell=False,
+        )
+        produced = sorted(tmp_path.glob("*.orcacosmo"))
+        if completed.returncode != 0 or not produced:
+            return None
+        target = out_dir / produced[0].name
+        shutil.copyfile(produced[0], target)
+        return target
+
+
+def _build_orca6_cpcm_input(catalog_id: str, chemical_name: str, canonical_smiles: str) -> tuple[str, str]:
+    """ORCA 6 BP86/def2-TZVPD conductor-limit CPCM single point on an RDKit MMFF94 geometry."""
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", catalog_id.strip()).strip("_").lower() or "solute"
+    filename = f"{safe_slug}_orca6_cpcm.inp"
+
+    mol = Chem.MolFromSmiles(canonical_smiles)
+    coord_lines: list[str] = []
+    net_charge = 0
+    multiplicity = 1
+    if mol is not None:
+        net_charge = int(Chem.GetFormalCharge(mol))
+        multiplicity = sum(int(a.GetNumRadicalElectrons()) for a in mol.GetAtoms()) + 1
+        mol_3d = Chem.AddHs(mol)
+        params = AllChem.ETKDGv3()
+        params.randomSeed = 42
+        if AllChem.EmbedMolecule(mol_3d, params) != 0:
+            params.useRandomCoords = True
+            AllChem.EmbedMolecule(mol_3d, params)
+        props = AllChem.MMFFGetMoleculeProperties(mol_3d, mmffVariant="MMFF94")
+        ff = AllChem.MMFFGetMoleculeForceField(mol_3d, props) if props is not None else AllChem.UFFGetMoleculeForceField(mol_3d)
+        if ff is not None:
+            ff.Minimize(maxIts=300)
+        conf = mol_3d.GetConformer()
+        for atom_idx in range(mol_3d.GetNumAtoms()):
+            sym = mol_3d.GetAtomWithIdx(atom_idx).GetSymbol()
+            pos = conf.GetAtomPosition(atom_idx)
+            coord_lines.append(f"  {sym:<2s}  {pos.x:12.6f}  {pos.y:12.6f}  {pos.z:12.6f}")
+
+    deck = "\n".join(
+        [
+            "# Virtual Cryoprotectant Workspace: ORCA 6 CPCM input (generated, not run here)",
+            f"# Compound: {chemical_name} ({catalog_id}) | Canonical SMILES: {canonical_smiles}",
+            "# Geometry: RDKit ETKDGv3 + MMFF94. Optimize first if you need a DFT geometry.",
+            "# The openCOSMO-RS project documents the exact ORCA steps that write .orcacosmo files.",
+            "! DFT BP86 def2-TZVPD CPCM TightSCF",
+            "%cpcm",
+            "  epsilon infinity",
+            "  smd false",
+            "end",
+            f"* xyz {net_charge} {multiplicity}",
+            *coord_lines,
+            "*",
+            "",
+        ]
+    )
+    return filename, deck
+
+
+def _compute_rdkit_cavity_volume_a3(canonical_smiles: str) -> float:
+    """Compute a 3D molecular cavity volume in A^3 from an RDKit MMFF94 conformer when an uploaded profile omits Vcosmo."""
+    mol = Chem.MolFromSmiles(canonical_smiles)
+    if mol is None:
+        raise ValueError(f"Invalid SMILES for cavity volume calculation: {canonical_smiles!r}")
+    mol_3d = Chem.AddHs(mol)
+    params = AllChem.ETKDGv3()
+    params.randomSeed = 42
+    if AllChem.EmbedMolecule(mol_3d, params) != 0:
+        params.useRandomCoords = True
+        AllChem.EmbedMolecule(mol_3d, params)
+    props = AllChem.MMFFGetMoleculeProperties(mol_3d, mmffVariant="MMFF94")
+    ff = AllChem.MMFFGetMoleculeForceField(mol_3d, props) if props is not None else AllChem.UFFGetMoleculeForceField(mol_3d)
+    if ff is not None:
+        ff.Minimize(maxIts=300)
+    vdw_vol = float(AllChem.ComputeMolVolume(mol_3d, gridSpacing=0.2, boxMargin=2.0))
+    return round(vdw_vol * 1.25, 5)
+
+
+def _parse_uploaded_vt2005_map(
+    raw_uploads: dict[str, str] | None,
+    vt2005_dir: Path | None,
+    warnings_out: list[str],
+) -> dict[str, cosmo_sac.SigmaProfile]:
+    """Parse uploaded two-column VT-2005 / .sigma files keyed by canonical SMILES or CAS."""
+    out: dict[str, cosmo_sac.SigmaProfile] = {}
+    if not raw_uploads:
+        return out
+    vt_index: dict[str, dict[str, object]] = {}
+    if vt2005_dir is not None:
+        try:
+            vt_index = cosmo_sac.load_vt2005_index(vt2005_dir)
+        except Exception:
+            vt_index = {}
+
+    cas_re = re.compile(r"^\d{2,7}-\d{2}-\d$")
+    for idx, (raw_key, file_text) in enumerate(raw_uploads.items()):
+        key_str = str(raw_key or "").strip()
+        can_smi: str | None = None
+        cas_val = ""
+        if cas_re.match(key_str):
+            cas_val = key_str
+            can_smi = cosmo_sac.CAS_TO_SMILES.get(cas_val)
+        else:
+            mol = Chem.MolFromSmiles(key_str)
+            if mol is not None:
+                can_smi = Chem.MolToSmiles(mol, canonical=True)
+                cas_val = cosmo_sac.SMILES_TO_CAS.get(can_smi, "")
+        if not can_smi:
+            warnings_out.append(f"Uploaded VT-2005 profile {idx + 1}: key {raw_key!r} could not be mapped to SMILES; ignored.")
+            continue
+
+        try:
+            sigma_arr, area_arr = cosmo_sac.parse_vt2005_profile_text(str(file_text))
+        except ValueError as exc:
+            warnings_out.append(f"Uploaded VT-2005 profile for {can_smi}: {exc}; ignored.")
+            continue
+
+        header_v = cosmo_sac.extract_header_vcosmo_a3(str(file_text))
+        if header_v is not None:
+            v_cosmo = header_v
+        elif cas_val and cas_val in vt_index:
+            v_cosmo = float(vt_index[cas_val]["v_cosmo_a3"])
+        else:
+            v_cosmo = _compute_rdkit_cavity_volume_a3(can_smi)
+
+        out[can_smi] = cosmo_sac.SigmaProfile(
+            name=can_smi,
+            cas=cas_val or "uploaded",
+            vt2005_index=0,
+            formula="",
+            v_cosmo_a3=v_cosmo,
+            sigma=sigma_arr,
+            area_a2=area_arr,
+            profile_source="uploaded",
+        )
+    return out
+
+
+def evaluate_solvation_stage(
+    candidates: list[dict[str, Any]],
+    temps_k: list[float] = [298.15, 253.15],
+    uploaded_orcacosmo: dict[str, str] | None = None,
+    run_orca: bool = False,
+    solute_mole_fraction: float = 0.20,
+    uploaded_vt2005: dict[str, str] | None = None,
+    uploaded_sigma_profiles: dict[str, str] | None = None,
+    ternary_cpa_wt_pct: float = 30.0,
+    ternary_amide_wt_pct: float = 20.0,
+) -> dict[str, Any]:
+    """Sigma profiles and ln(gamma) of each candidate in water from real surface data only."""
+    temps_list = [float(t) for t in (temps_k or [298.15, 253.15])]
+    for temp in temps_list:
+        if not math.isfinite(temp) or not (150.0 <= temp <= 450.0):
+            raise ValueError(f"Temperature {temp} K is outside 150..450 K.")
+    if not (0.0 < float(solute_mole_fraction) < 1.0):
+        raise ValueError("solute_mole_fraction must lie strictly between 0 and 1.")
+    x_solute = float(solute_mole_fraction)
+    eval_temps = list(dict.fromkeys([*temps_list, 298.15, 253.15]))
+
+    warnings_out: list[str] = []
+    vt2005_dir = cosmo_sac.resolve_vt2005_dir()
+
+    merged_vt_uploads: dict[str, str] = {}
+    if uploaded_sigma_profiles:
+        merged_vt_uploads.update(uploaded_sigma_profiles)
+    if uploaded_vt2005:
+        merged_vt_uploads.update(uploaded_vt2005)
+    vt_uploaded_profiles = _parse_uploaded_vt2005_map(merged_vt_uploads, vt2005_dir, warnings_out)
+
+    engine = _load_opencosmors_engine()
+    orca_bin = _find_orca_binary()
+    env_dir = resolve_orcacosmo_dir()
+    work_dir_ctx = tempfile.TemporaryDirectory(prefix="vcw_profiles_")
+    work_dir = Path(work_dir_ctx.name)
+
+    orca_profiles: dict[str, tuple[Path, str]] = {}
+    if env_dir is not None:
+        for smi, path in _scan_orcacosmo_dir(env_dir).items():
+            orca_profiles[smi] = (path, path.name)
+
+    for idx, (key_smiles, file_text) in enumerate((uploaded_orcacosmo or {}).items()):
+        key_mol = Chem.MolFromSmiles(str(key_smiles))
+        if key_mol is None:
+            warnings_out.append(f"Uploaded profile {idx + 1}: key {key_smiles!r} is not valid SMILES; ignored.")
+            continue
+        key_can = Chem.MolToSmiles(key_mol, canonical=True)
+        text_str = str(file_text)
+        if "#XYZ_FILE" not in text_str and "SURFACE POINTS" not in text_str:
+            try:
+                extra_vt = _parse_uploaded_vt2005_map({key_can: text_str}, vt2005_dir, [])
+                if key_can in extra_vt:
+                    vt_uploaded_profiles[key_can] = extra_vt[key_can]
+                    continue
+            except Exception:
+                pass
+        try:
+            parsed_up = _parse_orcacosmo_text(text_str)
+        except (ValueError, IndexError) as exc:
+            warnings_out.append(f"Uploaded profile for {key_can}: could not be parsed ({exc}); ignored.")
+            continue
+        geom_smiles = _smiles_from_orcacosmo_atoms(parsed_up["atoms"])
+        if geom_smiles is not None and geom_smiles != key_can:
+            warnings_out.append(
+                f"Uploaded profile for {key_can}: geometry in the file is {geom_smiles}; ignored."
+            )
+            continue
+        target = work_dir / f"upload_{idx:02d}.orcacosmo"
+        target.write_text(text_str, encoding="utf-8")
+        orca_profiles[key_can] = (target, "uploaded")
+
+    water_orca = orca_profiles.get("O")
+    water_vt = vt_uploaded_profiles.get("O") or cosmo_sac.profile_for_smiles("O", vt2005_dir)
+
+    water_sigma_profile: list[float] | None = None
+    water_sigma_source: str | None = None
+    water_areas_dict: dict[str, float] | None = None
+    if water_vt is not None:
+        w_hbd, w_np, w_hba = _surface_area_split(water_vt.sigma, water_vt.area_a2)
+        water_sigma_profile = [round(float(v), 6) for v in water_vt.area_a2]
+        water_sigma_source = water_vt.profile_source
+        water_areas_dict = {
+            "total_area_a2": round(water_vt.total_area_a2, 3),
+            "hbd_area_a2": round(w_hbd, 3),
+            "nonpolar_area_a2": round(w_np, 3),
+            "hba_area_a2": round(w_hba, 3),
+        }
+    elif water_orca is not None:
+        w_parsed = _parse_orcacosmo_text(water_orca[0].read_text(encoding="utf-8", errors="replace"))
+        w_sig_avg = _averaged_sigma(w_parsed["seg_pos_a"], w_parsed["seg_area_a2"], w_parsed["seg_sigma_raw"])
+        w_prof = _profile_on_vt2005_grid(w_sig_avg, w_parsed["seg_area_a2"])
+        w_hbd, w_np, w_hba = _surface_area_split(w_sig_avg, w_parsed["seg_area_a2"])
+        water_sigma_profile = [round(float(v), 6) for v in w_prof]
+        water_sigma_source = water_orca[1]
+        water_areas_dict = {
+            "total_area_a2": round(float(w_parsed["seg_area_a2"].sum()), 3),
+            "hbd_area_a2": round(w_hbd, 3),
+            "nonpolar_area_a2": round(w_np, 3),
+            "hba_area_a2": round(w_hba, 3),
+        }
+
+    records: list[dict[str, Any]] = []
+    resolved_vt_by_smiles: dict[str, cosmo_sac.SigmaProfile] = {}
+    counts = {"cosmo_sac_vt2005": 0, "opencosmors_orca": 0, "pending_external_qc": 0}
+    try:
+        for idx, cand in enumerate(candidates):
+            cat_id = str(cand.get("catalog_id") or f"CAND_{idx + 1:03d}")
+            chem_name = str(cand.get("chemical_name") or cat_id)
+            raw_smi = str(cand.get("canonical_smiles") or cand.get("smiles") or "").strip()
+            cas_hint = str(cand.get("cas_number") or cand.get("cas") or "").strip() or None
+            role = str(cand.get("cryo_role") or "penetrating_solute")
+            mol = Chem.MolFromSmiles(raw_smi) if raw_smi else None
+            if mol is None or mol.GetNumAtoms() == 0:
+                raise ValueError(f"Cannot evaluate solvation for invalid SMILES '{raw_smi}' ({cat_id}).")
+            canonical_smiles = Chem.MolToSmiles(mol, canonical=True)
+            orca_filename, orca_deck = _build_orca6_cpcm_input(cat_id, chem_name, canonical_smiles)
+
+            vt_prof = vt_uploaded_profiles.get(canonical_smiles) or cosmo_sac.profile_for_smiles(
+                canonical_smiles, vt2005_dir, cas_hint=cas_hint
+            )
+            if vt_prof is not None and canonical_smiles not in cosmo_sac.SMILES_TO_CAS and vt_prof.formula:
+                mol_formula = rdMolDescriptors.CalcMolFormula(mol)
+                vt_base_formula = vt_prof.formula.split("-", 1)[0].upper()
+                if mol_formula.upper() != vt_base_formula:
+                    vt_prof = None
+            if vt_prof is not None:
+                resolved_vt_by_smiles[canonical_smiles] = vt_prof
+            sac_block: dict[str, Any] = {
+                "available": False,
+                "ln_gamma_298k": None,
+                "ln_gamma_253k": None,
+                "ln_gamma_by_temp_k": {f"{t:.2f}": None for t in temps_list},
+            }
+            if vt_prof is not None and water_vt is not None:
+                sac_vals = {
+                    f"{t:.2f}": round(float(cosmo_sac.ln_gamma(t, [x_solute, 1.0 - x_solute], [vt_prof, water_vt])[0]), 6)
+                    for t in eval_temps
+                }
+                sac_block = {
+                    "available": True,
+                    "engine": "cosmo_sac_vt2005",
+                    "model": "COSMO-SAC (Lin and Sandler 2002), VT-2005 constants",
+                    "profile_source": vt_prof.profile_source,
+                    "license_note": cosmo_sac.VT2005_LICENSE_NOTE,
+                    "ln_gamma_by_temp_k": {f"{t:.2f}": sac_vals[f"{t:.2f}"] for t in temps_list},
+                    "ln_gamma_298k": sac_vals["298.15"],
+                    "ln_gamma_253k": sac_vals["253.15"],
+                    "reason": None,
+                }
+            elif vt2005_dir is None and not vt_uploaded_profiles:
+                sac_block["reason"] = (
+                    "No VT-2005 profile directory found (set VCW_VT2005_DIR or upload a sigma profile)."
+                )
+            elif water_vt is None:
+                sac_block["reason"] = "No VT-2005 water sigma profile is available as the solvent."
+            else:
+                sac_block["reason"] = "No VT-2005 sigma profile is available for this structure."
+
+            if run_orca and orca_bin and canonical_smiles not in orca_profiles:
+                try:
+                    produced = _run_orca_for_profile(orca_bin, orca_filename, orca_deck, work_dir)
+                except (subprocess.TimeoutExpired, OSError) as exc:
+                    produced = None
+                    warnings_out.append(f"ORCA run for {cat_id} failed: {exc}")
+                if produced is not None:
+                    orca_profiles[canonical_smiles] = (produced, produced.name)
+                else:
+                    warnings_out.append(f"ORCA run for {cat_id} produced no .orcacosmo file.")
+
+            crs_block: dict[str, Any] = {
+                "available": False,
+                "ln_gamma_298k": None,
+                "ln_gamma_253k": None,
+                "ln_gamma_by_temp_k": {f"{t:.2f}": None for t in temps_list},
+            }
+            solute_orca = orca_profiles.get(canonical_smiles)
+            if solute_orca is None:
+                crs_block["reason"] = "No real ORCA .orcacosmo profile for this structure."
+            elif water_orca is None:
+                crs_block["reason"] = "No real ORCA .orcacosmo profile for water, which is needed as the solvent."
+            elif engine is None:
+                crs_block["reason"] = "opencosmorspy is not installed (optional, pip install opencosmorspy)."
+            else:
+                crs_vals = _opencosmors_ln_gamma(engine, solute_orca[0], water_orca[0], eval_temps, x_solute)
+                crs_block = {
+                    "available": True,
+                    "engine": "opencosmors_orca",
+                    "model": "openCOSMO-RS, parameter set openCOSMORS24a",
+                    "profile_source": solute_orca[1],
+                    "water_profile_source": water_orca[1],
+                    "ln_gamma_by_temp_k": {f"{t:.2f}": crs_vals[f"{t:.2f}"] for t in temps_list},
+                    "ln_gamma_298k": crs_vals["298.15"],
+                    "ln_gamma_253k": crs_vals["253.15"],
+                    "reason": None,
+                }
+
+            sigma_profile = None
+            sigma_source = None
+            areas: tuple[float, float, float] | None = None
+            total_area = None
+            if solute_orca is not None:
+                parsed = _parse_orcacosmo_text(solute_orca[0].read_text(encoding="utf-8", errors="replace"))
+                sig_avg = _averaged_sigma(parsed["seg_pos_a"], parsed["seg_area_a2"], parsed["seg_sigma_raw"])
+                sigma_profile = _profile_on_vt2005_grid(sig_avg, parsed["seg_area_a2"])
+                areas = _surface_area_split(sig_avg, parsed["seg_area_a2"])
+                total_area = float(parsed["seg_area_a2"].sum())
+                sigma_source = solute_orca[1]
+            elif vt_prof is not None:
+                sigma_profile = vt_prof.area_a2
+                areas = _surface_area_split(vt_prof.sigma, vt_prof.area_a2)
+                total_area = vt_prof.total_area_a2
+                sigma_source = vt_prof.profile_source
+
+            if crs_block["available"]:
+                status, headline = "opencosmors_orca", crs_block
+                rec_license_note = cosmo_sac.VT2005_LICENSE_NOTE if sac_block["available"] else None
+                rec_reason = None
+            elif sac_block["available"]:
+                status, headline = "cosmo_sac_vt2005", sac_block
+                rec_license_note = cosmo_sac.VT2005_LICENSE_NOTE
+                rec_reason = None
+            else:
+                status, headline = "pending_external_qc", None
+                rec_license_note = None
+                rec_reason = f"{sac_block['reason']} {crs_block['reason']}".strip()
+            counts[status] += 1
+
+            rec = SolvationRecord(
+                catalog_id=cat_id,
+                chemical_name=chem_name,
+                canonical_smiles=canonical_smiles,
+                cryo_role=role,
+                status=status,  # type: ignore[arg-type]
+                provenance=status,  # type: ignore[arg-type]
+                data_origin=DataOrigin(status),
+                ln_gamma_engine=headline["model"] if headline else None,
+                profile_source=headline["profile_source"] if headline else None,
+                sigma_profile_source=sigma_source,
+                license_note=rec_license_note,
+                reason=rec_reason,
+                total_area_a2=round(total_area, 3) if (total_area is not None and status != "pending_external_qc") else None,
+                total_volume_a3=round(vt_prof.v_cosmo_a3, 3) if (vt_prof is not None and status == "cosmo_sac_vt2005") else None,
+                hbd_area_a2=round(areas[0], 3) if (areas is not None and status != "pending_external_qc") else None,
+                nonpolar_area_a2=round(areas[1], 3) if (areas is not None and status != "pending_external_qc") else None,
+                hba_area_a2=round(areas[2], 3) if (areas is not None and status != "pending_external_qc") else None,
+                sigma_profile=(
+                    [round(float(v), 6) for v in sigma_profile]
+                    if (sigma_profile is not None and status != "pending_external_qc")
+                    else None
+                ),
+                ln_gamma_298k=headline["ln_gamma_298k"] if headline else None,
+                ln_gamma_253k=headline["ln_gamma_253k"] if headline else None,
+                ln_gamma_by_temp_k=headline["ln_gamma_by_temp_k"] if headline else {f"{t:.2f}": None for t in temps_list},
+                cosmo_sac_ln_gamma_298k=sac_block["ln_gamma_298k"],
+                cosmo_sac_ln_gamma_253k=sac_block["ln_gamma_253k"],
+                cosmo_sac_reason=sac_block.get("reason"),
+                opencosmors_ln_gamma_298k=crs_block["ln_gamma_298k"],
+                opencosmors_ln_gamma_253k=crs_block["ln_gamma_253k"],
+                opencosmors_reason=crs_block.get("reason"),
+                cosmo_sac=sac_block,
+                opencosmors=crs_block,
+                orca_inp_filename=orca_filename,
+                orca_inp_content=orca_deck,
+            )
+            records.append(rec.model_dump(mode="json"))
+
+        ternary_cocktails = _evaluate_ternary_cocktails(
+            candidates=candidates,
+            vt_profiles_by_smiles=resolved_vt_by_smiles,
+            water_vt=water_vt,
+            orca_profiles=orca_profiles,
+            water_orca=water_orca,
+            engine=engine,
+            cpa_wt_pct=float(ternary_cpa_wt_pct),
+            amide_wt_pct=float(ternary_amide_wt_pct),
+            temp_k=253.15,
+        )
+    finally:
+        work_dir_ctx.cleanup()
+
+    engine_status = {
+        "cosmo_sac": water_vt is not None,
+        "cosmo_sac_ready": water_vt is not None,
+        "cosmo_sac_available": water_vt is not None,
+        "cosmo_sac_vt2005": water_vt is not None,
+        "vt2005_found": vt2005_dir is not None,
+        "vt2005_dir": str(vt2005_dir) if vt2005_dir is not None else None,
+        "vt2005_path": str(vt2005_dir) if vt2005_dir is not None else None,
+        "vt2005_license_note": cosmo_sac.VT2005_LICENSE_NOTE,
+        "license_note": cosmo_sac.VT2005_LICENSE_NOTE,
+        "opencosmors": engine is not None,
+        "opencosmors_available": engine is not None,
+        "opencosmors_installed": engine is not None,
+        "opencosmors_module": engine is not None,
+        "orcacosmo_dir": str(env_dir) if env_dir is not None else None,
+        "water_orcacosmo": water_orca is not None,
+        "water_orcacosmo_found": water_orca is not None,
+        "real_water_orcacosmo": water_orca is not None,
+        "orca": orca_bin is not None,
+        "orca_available": orca_bin is not None,
+        "orca_binary_found": orca_bin is not None,
+        "orca_binary": orca_bin,
+    }
+
+    if counts["opencosmors_orca"] > 0:
+        engine_mode = "opencosmors_orca"
+    elif counts["cosmo_sac_vt2005"] > 0:
+        engine_mode = "cosmo_sac_vt2005"
+    else:
+        engine_mode = "pending_external_qc"
+
+    return {
+        "engine_mode": engine_mode,
+        "opencosmors_available": engine is not None,
+        "vt2005_found": vt2005_dir is not None,
+        "vt2005_dir": str(vt2005_dir) if vt2005_dir is not None else None,
+        "vt2005_license_note": cosmo_sac.VT2005_LICENSE_NOTE,
+        "engines": engine_status,
+        "engine_status": engine_status,
+        "temps_k": temps_list,
+        "solute_mole_fraction": x_solute,
+        "sigma_grid": [round(float(s), 4) for s in cosmo_sac.SIGMA_GRID],
+        "sigma_grid_note": "51 points, -0.025 to +0.025 e/A^2, step 0.001 (VT-2005 grid)",
+        "water_sigma_profile": water_sigma_profile,
+        "water_sigma_profile_source": water_sigma_source,
+        "water_areas_a2": water_areas_dict,
+        "warnings": warnings_out,
+        "records": records,
+        "candidates": records,
+        "ternary_cocktails": ternary_cocktails,
+        "ternary_composition_wt_pct": {
+            "penetrating_cpa_wt_pct": round(float(ternary_cpa_wt_pct), 1),
+            "amide_modulator_wt_pct": round(float(ternary_amide_wt_pct), 1),
+            "water_wt_pct": round(100.0 - float(ternary_cpa_wt_pct) - float(ternary_amide_wt_pct), 1),
+            "temperature_k": 253.15,
+        },
+        "summary": {
+            "total_evaluated": len(records),
+            "cosmo_sac_vt2005_count": counts["cosmo_sac_vt2005"],
+            "opencosmors_orca_count": counts["opencosmors_orca"],
+            "pending_external_qc_count": counts["pending_external_qc"],
+            "ternary_cocktails_evaluated": len(ternary_cocktails),
+            "ternary_verified_count": sum(1 for t in ternary_cocktails if t["status"] != "pending_external_qc"),
+        },
+    }
+
+
+def _main(argv: Sequence[str] | None = None) -> int:
+    import argparse
+    import json
+    from vcw.stage1_curation import curate_catalog_csv as _curate
+
+    parser = argparse.ArgumentParser(description="Run Stage 2 COSMO-SAC and openCOSMO-RS solvation evaluation.")
+    parser.add_argument(
+        "csv_path",
+        nargs="?",
+        default=str(DATA_DIR / "pubchem_cryo_benchmark.csv"),
+        help="Path to input catalog CSV.",
+    )
+    parser.add_argument("--json", action="store_true", help="Print JSON output.")
+    args = parser.parse_args(argv)
+
+    cands = _curate(Path(args.csv_path).read_text(encoding="utf-8"))["candidates"]
+    out = evaluate_solvation_stage(cands)
+    if args.json:
+        print(json.dumps({"summary": out["summary"], "records": out["records"], "ternary_cocktails": out["ternary_cocktails"]}, indent=2))
+    else:
+        s = out["summary"]
+        print(
+            f"Stage 2 complete: {s['total_evaluated']} solutes "
+            f"(COSMO-SAC={s['cosmo_sac_vt2005_count']}, openCOSMO-RS={s['opencosmors_orca_count']}, "
+            f"pending={s['pending_external_qc_count']}); "
+            f"ternary cocktails verified={s['ternary_verified_count']}/{s['ternary_cocktails_evaluated']}."
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

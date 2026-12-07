@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="author" content="Sujal Gupta">
+  <meta name="description" content="Virtual Cryoprotectant Workspace by Sujal Gupta. RDKit catalog curation, COSMO-SAC and openCOSMO-RS solvation thermodynamics, pre-MD 3D GROMACS box generation, and 96-well formulation recipe design.">
+  <title>Virtual Cryoprotectant Workspace | Sujal Gupta</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%23141619'/%3E%3Cpolygon points='18,4 30,11 30,25 18,32 6,25 6,11' fill='none' stroke='%23dfb456' stroke-width='2.2'/%3E%3Ccircle cx='18' cy='18' r='4.3' fill='%2310b981'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,SOFT,WONK,wght@9..144,50,0,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css?v=1.9.0">
+</head>
+<body data-locked="true">
+  <canvas id="cryo-ambient-canvas" aria-hidden="true"></canvas>
+
+  <div class="app-shell">
+    <header class="top-header">
+      <div class="brand-cluster">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.7">
+            <polygon points="18,3 31,10.5 31,25.5 18,33 5,25.5 5,10.5" class="mark-hex" />
+            <circle cx="18" cy="18" r="4.2" class="mark-core" />
+            <line x1="18" y1="3" x2="18" y2="13.8" />
+            <line x1="31" y1="25.5" x2="21.6" y2="20.1" />
+            <line x1="5" y1="25.5" x2="14.4" y2="20.1" />
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <div class="brand-title-row">
+            <h1 class="brand-title">Virtual Cryoprotectant Workspace</h1>
+          </div>
+          <p class="brand-byline">Computational cryobiology and vitrification workbench by <a href="https://sujalgupta.vercel.app" target="_blank" rel="noopener noreferrer" class="author-link">Sujal Gupta</a></p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" id="btn-verify-system" class="btn btn-outline btn-pill btn-sm">System check</button>
+      </div>
+    </header>
+
+    <div class="workspace-gate-wrap" id="workspace-gate-wrap">
+      <div class="readiness-strip" id="runtime-strip" aria-label="Runtime engine readiness">
+        <span class="strip-label">System engines:</span>
+        <button type="button" class="engine-badge" data-engine-open="rdkit" id="badge-rdkit">RDKit: checking</button>
+        <button type="button" class="engine-badge" data-engine-open="lightgbm" id="badge-lightgbm">LightGBM: checking</button>
+        <button type="button" class="engine-badge" data-engine-open="cosmo_sac_vt2005" id="badge-vt2005">COSMO-SAC: checking</button>
+        <button type="button" class="engine-badge" data-engine-open="opencosmors" id="badge-opencosmors">openCOSMO-RS: checking</button>
+        <button type="button" class="engine-badge" data-engine-open="gromacs" id="badge-gromacs">GROMACS: checking</button>
+        <button type="button" class="engine-badge is-export" data-engine-open="orca" id="badge-orca">ORCA 6: .inp export</button>
+        <span class="engine-badge engine-os" id="badge-os">OS: checking</span>
+        <span class="strip-spacer"></span>
+        <button type="button" class="btn btn-ghost btn-xs" id="btn-engine-guide">Install guide</button>
+      </div>
+
+      <nav class="stage-tabs" role="tablist" aria-label="Cryoprotectant pipeline stages">
+        <button type="button" class="stage-tab is-active" role="tab" aria-selected="true" aria-controls="panel-stage1" id="tab-stage1" data-tab="stage1">
+          <span class="stage-step" id="step-label-stage1">Stage 01</span>
+          <span class="stage-name">Catalog curation (RDKit)</span>
+        </button>
+        <button type="button" class="stage-tab" role="tab" aria-selected="false" aria-controls="panel-stage2" id="tab-stage2" data-tab="stage2">
+          <span class="stage-step" id="step-label-stage2">Stage 02</span>
+          <span class="stage-name">Sigma-profile and solvation</span>
+        </button>
+        <button type="button" class="stage-tab" role="tab" aria-selected="false" aria-controls="panel-stage3" id="tab-stage3" data-tab="stage3">
+          <span class="stage-step" id="step-label-stage3">Stage 03</span>
+          <span class="stage-name">Pre-MD 3D and GROMACS box</span>
+        </button>
+        <button type="button" class="stage-tab" role="tab" aria-selected="false" aria-controls="panel-stage4" id="tab-stage4" data-tab="stage4">
+          <span class="stage-step" id="step-label-stage4">Stage 04</span>
+          <span class="stage-name">96-well recipes and plate preview</span>
+        </button>
+      </nav>
+
+      <div id="status-banner" class="status-banner" role="alert" hidden>
+        <span id="status-banner-text" class="status-banner-text"></span>
+        <button type="button" id="btn-status-close" class="status-banner-close" aria-label="Dismiss notification">&times;</button>
+      </div>
+
+      <main class="workspace-main">
+        <!-- STAGE 1 -->
+        <section id="panel-stage1" class="stage-panel is-active" role="tabpanel" aria-labelledby="tab-stage1">
+          <div class="panel-header">
+            <div>
+              <div class="eyebrow-pill"><span>01: RDKit catalog curation</span></div>
+              <h2 class="panel-title">Stage 1: catalog curation with RDKit</h2>
+              <p class="panel-subtitle">Deduplicate vendor structures by canonical SMILES and InChIKey, quarantine salts, radicals, PAINS, and reactive functional groups (peroxides, epoxides, acyl halides, free aldehydes, isocyanates), and separate penetrating solutes from extracellular protectants.</p>
+            </div>
+            <div class="panel-header-actions">
+              <button type="button" class="btn btn-outline btn-code-preview" data-code-module="stage1">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <polyline points="5,4 1.5,8 5,12" />
+                  <polyline points="11,4 14.5,8 11,12" />
+                  <line x1="9.5" y1="2.5" x2="6.5" y2="13.5" />
+                </svg>
+                <span>Preview Stage 1 Python script</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card stage-controls-card">
+            <div class="stage1-input-grid">
+              <div class="dropzone-column">
+                <div class="field-header">
+                  <label for="stage1-csv-input" class="field-label">Vendor catalog CSV input</label>
+                  <div class="inline-actions">
+                    <button type="button" id="btn-load-demo-catalog" class="btn btn-secondary btn-sm">Load 22-compound demo catalog</button>
+                    <button type="button" id="btn-load-pubchem-catalog" class="btn btn-outline btn-sm">Load 32-row PubChem benchmark</button>
+                    <label for="stage1-file-input" class="btn btn-ghost btn-sm file-label-btn">Choose .csv file</label>
+                    <input type="file" id="stage1-file-input" accept=".csv,text/csv" hidden>
+                  </div>
+                </div>
+                <div id="stage1-dropzone" class="csv-dropzone">
+                  <textarea id="stage1-csv-input" class="mono-textarea" rows="6" spellcheck="false" placeholder="Drop a vendor .csv file here (columns: name, smiles) or click Load 22-compound demo catalog."></textarea>
+                  <div class="dropzone-hint">Drag and drop any <code>.csv</code> catalog onto this box or edit rows directly.</div>
+                </div>
+              </div>
+
+              <div class="thresholds-column">
+                <h3 class="card-section-title">Physicochemical curation bounds</h3>
+                <div class="threshold-grid">
+                  <div class="form-field">
+                    <label for="s1-max-pen-mw">Max penetrating MW (g/mol)</label>
+                    <input type="number" id="s1-max-pen-mw" value="180.0" min="40" max="500" step="5">
+                  </div>
+                  <div class="form-field">
+                    <label for="s1-max-logp">Max penetrating LogP</label>
+                    <input type="number" id="s1-max-logp" value="0.5" min="-5" max="5" step="0.1">
+                  </div>
+                  <div class="form-field">
+                    <label for="s1-min-hbonds">Min H-bonds (HBD + HBA)</label>
+                    <input type="number" id="s1-min-hbonds" value="1" min="0" max="20" step="1">
+                  </div>
+                  <div class="form-field">
+                    <label for="s1-max-extra-mw">Max extracellular MW (g/mol)</label>
+                    <input type="number" id="s1-max-extra-mw" value="600.0" min="200" max="1500" step="10">
+                  </div>
+                </div>
+                <p class="helper-note">Compounds above the penetrating MW cutoff up to max extracellular MW with <code>LogP &lt;= -1.0</code> and <code>TPSA &gt;= 90 A^2</code> are retained as extracellular protectants (such as trehalose and sucrose).</p>
+                <div class="action-bar">
+                  <button type="button" id="btn-run-stage1" class="btn btn-primary btn-pill">Execute Stage 1 filter</button>
+                  <button type="button" id="btn-download-clean-csv" class="btn btn-outline btn-pill" disabled>Download clean CSV</button>
+                  <button type="button" id="btn-next-stage2" class="btn btn-stage-next btn-pill" disabled>
+                    <span id="label-next-stage2">Move to Stage 2</span>
+                    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                      <line x1="2.5" y1="8" x2="13" y2="8" />
+                      <polyline points="8.5,3.5 13,8 8.5,12.5" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-strip" id="stage1-kpis">
+            <div class="kpi-card">
+              <span class="kpi-label">Input catalog rows</span>
+              <span class="kpi-value mono" id="kpi-s1-total">0</span>
+            </div>
+            <div class="kpi-card kpi-card-green">
+              <span class="kpi-label">Retained candidates</span>
+              <span class="kpi-value mono accent-green" id="kpi-s1-retained">0</span>
+            </div>
+            <div class="kpi-card kpi-card-indigo">
+              <span class="kpi-label">Penetrating solutes</span>
+              <span class="kpi-value mono accent-indigo" id="kpi-s1-pen">0</span>
+            </div>
+            <div class="kpi-card kpi-card-teal">
+              <span class="kpi-label">Extracellular protectants</span>
+              <span class="kpi-value mono accent-teal" id="kpi-s1-extra">0</span>
+            </div>
+            <div class="kpi-card kpi-card-crimson">
+              <span class="kpi-label">Rejected or quarantined</span>
+              <span class="kpi-value mono accent-crimson" id="kpi-s1-quar">0</span>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-heading-row">
+              <h3 class="section-heading">Retained cryoprotectant candidates (2D RDKit coordinates)</h3>
+              <span class="muted-meta" id="s1-retained-caption">Run Stage 1 to inspect curated 2D molecular structures.</span>
+            </div>
+            <div id="stage1-cards-grid" class="molecule-grid">
+              <div class="empty-state-card">Load the 22-compound demo catalog and click <strong>Execute Stage 1 filter</strong> to generate 2D RDKit depictions and dual-class assignments.</div>
+            </div>
+          </div>
+
+          <details id="stage1-quarantine-details" class="card audit-details" open>
+            <summary class="audit-summary">
+              <span>Quarantined compounds audit log</span>
+              <div class="audit-summary-right">
+                <span class="pill-count mono" id="s1-quarantine-badge">0 rows</span>
+                <button type="button" id="btn-download-quarantined-csv" class="btn btn-ghost btn-xs" disabled>Download quarantined CSV</button>
+              </div>
+            </summary>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Row</th>
+                    <th>Compound name</th>
+                    <th>Submitted SMILES</th>
+                    <th>Audit code / rejection reason</th>
+                  </tr>
+                </thead>
+                <tbody id="stage1-quarantine-tbody">
+                  <tr>
+                    <td colspan="4" class="empty-cell">No quarantined rows recorded yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+
+        <!-- STAGE 2 -->
+        <section id="panel-stage2" class="stage-panel" role="tabpanel" aria-labelledby="tab-stage2" hidden>
+          <div class="panel-header">
+            <div>
+              <div class="eyebrow-pill"><span>02: Continuum solvation thermodynamics</span></div>
+              <h2 class="panel-title">Stage 2: sigma profiles and activity coefficients</h2>
+              <p class="panel-subtitle">Compare each candidate's sigma profile <code>P(sigma)</code> against water, evaluate binary <code>ln(gamma)</code> at 298.15 K and 253.15 K, and quantify ternary vitrification cocktail cross-solute hydrogen-bond complexation (<code>30 wt% CPA + 20 wt% amide + 50 wt% water</code> at 253.15 K) with <code>COSMO-SAC</code> (NIST VT-2005) and <code>openCOSMO-RS</code> (<code>openCOSMORS24a</code>).</p>
+            </div>
+            <div class="panel-header-actions">
+              <button type="button" class="btn btn-outline btn-code-preview" data-code-module="stage2">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <polyline points="5,4 1.5,8 5,12" />
+                  <polyline points="11,4 14.5,8 11,12" />
+                  <line x1="9.5" y1="2.5" x2="6.5" y2="13.5" />
+                </svg>
+                <span>Preview Stage 2 Python script</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card stage-controls-card">
+            <div class="toolbar-row">
+              <div class="toolbar-group">
+                <button type="button" id="btn-run-stage2" class="btn btn-primary btn-pill">Execute Stage 2 solvation</button>
+                <button type="button" id="btn-next-stage3" class="btn btn-stage-next btn-pill" disabled>
+                  <span id="label-next-stage3">Move to Stage 3</span>
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <line x1="2.5" y1="8" x2="13" y2="8" />
+                    <polyline points="8.5,3.5 13,8 8.5,12.5" />
+                  </svg>
+                </button>
+                <label class="checkbox-inline" for="stage2-run-orca" id="stage2-run-orca-wrap" hidden>
+                  <input type="checkbox" id="stage2-run-orca">
+                  <span>Run ORCA locally for uncached molecules (slow)</span>
+                </label>
+              </div>
+              <div class="toolbar-group">
+                <label for="stage2-compound-select" class="field-label-inline">Overlay candidate:</label>
+                <select id="stage2-compound-select" class="select-input">
+                  <option value="">Run Stage 2 to populate profiles</option>
+                </select>
+              </div>
+            </div>
+            <p class="helper-note" id="s2-candidate-source">Uses the Stage 1 candidates. If Stage 1 has not been run, the server curates the demo catalog first.</p>
+
+            <details class="orca-upload-details" id="s2-orca-upload-details">
+              <summary class="field-label">Add your own ORCA .orcacosmo files</summary>
+              <p class="helper-note">Each file must be a real ORCA CPCM output (<code>.orcacosmo</code>). Pick the Stage 1 molecule each file belongs to. Include a water file mapped to <code>O</code>, because openCOSMO-RS needs a water profile as the solvent. Files are parsed as text and never executed. Limit: 20 files, 2 MB each.</p>
+              <div class="inline-actions">
+                <label for="s2-orca-file-input" class="btn btn-secondary btn-sm file-label-btn">Choose .orcacosmo files</label>
+                <input type="file" id="s2-orca-file-input" accept=".orcacosmo" multiple hidden>
+                <button type="button" id="btn-s2-clear-orca" class="btn btn-ghost btn-sm">Clear files</button>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>File</th>
+                      <th>Size</th>
+                      <th>Molecule (SMILES)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="s2-orca-file-tbody">
+                    <tr>
+                      <td colspan="3" class="empty-cell">No .orcacosmo files added.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </div>
+
+          <div class="card chart-card">
+            <div class="chart-header">
+              <div>
+                <h3 class="card-section-title">Sigma profile <code>P(sigma)</code> vs water</h3>
+                <p class="chart-caption">Dashed lines at <code>-0.01</code> and <code>+0.01 e/A^2</code> split the surface into hydrogen-bond donor (<code>sigma &lt; -0.01</code>), nonpolar, and hydrogen-bond acceptor (<code>sigma &gt; +0.01</code>) regions. Only molecules with a real profile are drawn.</p>
+                <div class="chart-prov-row" id="s2-plot-provenance"></div>
+              </div>
+              <div class="chart-header-right">
+                <button type="button" id="btn-s2-inspect-all" class="btn btn-outline btn-pill btn-sm btn-inspect-all" aria-pressed="false" disabled>Inspect all Stage 1 compounds</button>
+                <div class="chart-legend" id="s2-single-legend">
+                  <span class="legend-item"><span class="legend-swatch swatch-water"></span>Water reference</span>
+                  <span class="legend-item" id="s2-legend-solute-item"><span class="legend-swatch swatch-solute"></span><span id="s2-legend-solute">Selected candidate</span></span>
+                </div>
+              </div>
+            </div>
+            <div class="chart-multi-legend" id="s2-multi-legend" hidden></div>
+            <div class="canvas-wrap sigma-canvas-wrap">
+              <canvas id="sigma-canvas" width="960" height="360"></canvas>
+              <div id="sigma-hover-readout" class="canvas-readout mono">Move cursor across plot to inspect exact sigma and P(sigma) values.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-split">
+              <div>
+                <h3 class="card-section-title">Activity coefficients in water and surface areas</h3>
+                <p class="helper-note" id="s2-table-caption"><code>ln(gamma)</code> of the solute at mole fraction 0.2 in water, at 298.15 K and 253.15 K. Molecules without a real sigma profile get no number: they are marked <code>Pending ORCA calculation</code> and come with an ORCA 6 <code>BP86 def2-TZVPD CPCM</code> input deck you can run yourself.</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th rowspan="2">Compound</th>
+                    <th rowspan="2">HBD area (A^2)</th>
+                    <th rowspan="2">Nonpolar area (A^2)</th>
+                    <th rowspan="2">HBA area (A^2)</th>
+                    <th colspan="2" class="th-group">COSMO-SAC ln(gamma)</th>
+                    <th colspan="2" class="th-group">openCOSMO-RS ln(gamma)</th>
+                    <th rowspan="2">Source</th>
+                    <th rowspan="2">ORCA deck</th>
+                  </tr>
+                  <tr>
+                    <th>298.15 K</th>
+                    <th>253.15 K</th>
+                    <th>298.15 K</th>
+                    <th>253.15 K</th>
+                  </tr>
+                </thead>
+                <tbody id="stage2-table-body">
+                  <tr>
+                    <td colspan="10" class="empty-cell">Click <strong>Execute Stage 2 solvation</strong> to evaluate COSMO-RS screening charge profiles and aqueous activity coefficients.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card" id="stage2-ternary-card">
+            <div class="card-header-split">
+              <div>
+                <h3 class="card-section-title">Ternary vitrification cocktail complexation (<code>50 wt%</code> total solute at <code>253.15 K</code>)</h3>
+                <p class="helper-note" id="s2-ternary-caption">Evaluates <code>30.0 wt%</code> penetrating solute + <code>20.0 wt%</code> amide modulator + <code>50.0 wt%</code> water at <code>253.15 K</code>. Negative <code>Delta ln(gamma_CPA)</code> indicates cross-solute hydrogen-bond complexation stabilizing the primary cryoprotectant relative to a <code>50.0 wt%</code> binary solution.</p>
+              </div>
+              <div class="audit-summary-right">
+                <span class="pill-count mono" id="s2-ternary-badge">0 pairs</span>
+                <button type="button" id="btn-download-ternary-csv" class="btn btn-ghost btn-xs" disabled>Download ternary CSV</button>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Penetrating solute (30 wt%)</th>
+                    <th>Amide modulator (20 wt%)</th>
+                    <th>ln(gamma_CPA, 253 K)</th>
+                    <th>ln(gamma_amide, 253 K)</th>
+                    <th>Delta ln(gamma_CPA) vs binary</th>
+                    <th>Water activity a_w</th>
+                    <th>G^E / RT (253 K)</th>
+                    <th>Engine</th>
+                  </tr>
+                </thead>
+                <tbody id="stage2-ternary-tbody">
+                  <tr>
+                    <td colspan="8" class="empty-cell">Run Stage 2 on candidates containing both penetrating solutes and amides to evaluate ternary cocktail thermodynamics.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- STAGE 3 -->
+        <section id="panel-stage3" class="stage-panel" role="tabpanel" aria-labelledby="tab-stage3" hidden>
+          <div class="panel-header">
+            <div>
+              <div class="eyebrow-pill"><span>03: Pre-MD conformer, ligand .itp, and TIP4P/Ice box</span></div>
+              <h2 class="panel-title">Stage 3: pre-MD 3D conformer, ligand .itp topology, and TIP4P/Ice box</h2>
+              <p class="panel-subtitle">Embed 3D conformers with <code>ETKDGv3</code>, relax bond strain under <code>MMFF94</code> (or <code>UFF</code>), and export automated ligand force-field <code>.itp</code> + system <code>.top</code> topologies paired with 4-site <code>TIP4P/Ice</code> cryogenic water (<code>Abascal et al. 2005, Tm = 272.2 K</code>), <code>3.0 nm</code> <code>.gro</code> coordinates, and <code>253.15 K</code> <code>.mdp</code> inputs ready for <code>gmx grompp</code> + <code>gmx mdrun</code>.</p>
+            </div>
+            <div class="panel-header-actions">
+              <button type="button" class="btn btn-outline btn-code-preview" data-code-module="stage3">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <polyline points="5,4 1.5,8 5,12" />
+                  <polyline points="11,4 14.5,8 11,12" />
+                  <line x1="9.5" y1="2.5" x2="6.5" y2="13.5" />
+                </svg>
+                <span>Preview Stage 3 Python script</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card stage-controls-card">
+            <div class="toolbar-row">
+              <div class="toolbar-group">
+                <button type="button" id="btn-run-stage3" class="btn btn-primary btn-pill">Prepare 3D conformers and .gro box</button>
+                <button type="button" id="btn-next-stage4" class="btn btn-stage-next btn-pill" disabled>
+                  <span id="label-next-stage4">Move to Stage 4</span>
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <line x1="2.5" y1="8" x2="13" y2="8" />
+                    <polyline points="8.5,3.5 13,8 8.5,12.5" />
+                  </svg>
+                </button>
+                <span class="pill-count mono" id="s3-gmx-pill">TIP4P/Ice: checking</span>
+              </div>
+              <div class="toolbar-group">
+                <label for="stage3-compound-select" class="field-label-inline">Inspect 3D box:</label>
+                <select id="stage3-compound-select" class="select-input">
+                  <option value="">Run Stage 3 to populate conformers</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="studio-split-grid">
+            <div class="card viewer3d-card">
+              <div class="viewer3d-header">
+                <div>
+                  <h3 class="card-section-title" id="s3-viewer-title">Pre-MD 3D conformer and initial solvent shell</h3>
+                  <p class="chart-caption">Static pre-MD structure check (drag to rotate, scroll to zoom). Dashed teal lines mark polar donor/acceptor contacts under <code>2.9 A</code> in the initial placement.</p>
+                  <div class="chart-prov-row" id="s3-viewer-provenance"></div>
+                </div>
+                <span class="pill-count mono accent-teal" id="s3-hbond-count">0 H-bonds &lt; 2.9 A</span>
+              </div>
+
+              <div class="canvas-wrap viewer3d-canvas-wrap">
+                <canvas id="viewer3d-canvas" width="560" height="400"></canvas>
+              </div>
+
+              <div class="viewer3d-controls">
+                <div class="slider-control">
+                  <label for="s3-shell-radius">Solvent shell radius: <strong class="mono" id="s3-shell-radius-val">4.2 A</strong></label>
+                  <input type="range" id="s3-shell-radius" min="0" max="7.5" step="0.1" value="4.2">
+                </div>
+                <label class="checkbox-inline" for="s3-autospin">
+                  <input type="checkbox" id="s3-autospin" checked>
+                  <span>Auto-spin</span>
+                </label>
+                <label class="checkbox-inline" for="s3-show-hbonds">
+                  <input type="checkbox" id="s3-show-hbonds" checked>
+                  <span>Contacts (&lt; 2.9 A)</span>
+                </label>
+                <button type="button" id="btn-s3-reset-view" class="btn btn-ghost btn-xs">Reset view</button>
+              </div>
+            </div>
+
+            <div class="card energy-export-card">
+              <div class="card-header-split">
+                <div>
+                  <h3 class="card-section-title">Selected box metrics and GROMACS exports</h3>
+                  <p class="helper-note" id="s3-selected-meta">Select a prepared solute to export coordinate and NPT equilibration files.</p>
+                </div>
+                <div class="inline-actions">
+                  <button type="button" id="btn-download-gro" class="btn btn-outline btn-sm" disabled>Download .gro</button>
+                  <button type="button" id="btn-download-itp" class="btn btn-outline btn-sm" disabled>Download .itp</button>
+                  <button type="button" id="btn-download-top" class="btn btn-outline btn-sm" disabled>Download .top</button>
+                  <button type="button" id="btn-download-mdp" class="btn btn-outline btn-sm" disabled>Download .mdp</button>
+                </div>
+              </div>
+
+              <div class="mini-metrics-grid" id="s3-mini-metrics">
+                <div class="mini-metric">
+                  <span class="mini-label">Force field</span>
+                  <span class="mini-val mono" id="s3-m-ff">-</span>
+                </div>
+                <div class="mini-metric">
+                  <span class="mini-label">Radius of gyration</span>
+                  <span class="mini-val mono" id="s3-m-rg">-</span>
+                </div>
+                <div class="mini-metric">
+                  <span class="mini-label">Periodic box</span>
+                  <span class="mini-val mono" id="s3-m-box">3.0 x 3.0 x 3.0 nm</span>
+                </div>
+                <div class="mini-metric">
+                  <span class="mini-label">Solvent source</span>
+                  <span class="mini-val mono" id="s3-m-src">-</span>
+                </div>
+              </div>
+
+              <h4 class="subtable-heading">Conformer energy relaxation (<code>Initial -&gt; Minimized kcal/mol</code>)</h4>
+              <div class="table-scroll">
+                <table class="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>Compound</th>
+                      <th>Field</th>
+                      <th>Initial</th>
+                      <th>Min.</th>
+                      <th>Delta E</th>
+                      <th>Rg (A)</th>
+                      <th>Box H2O</th>
+                      <th>Solvent</th>
+                    </tr>
+                  </thead>
+                  <tbody id="stage3-table-body">
+                    <tr>
+                      <td colspan="8" class="empty-cell">Run Stage 3 to compute pre-MD 3D conformers and energies.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- STAGE 4 -->
+        <section id="panel-stage4" class="stage-panel" role="tabpanel" aria-labelledby="tab-stage4" hidden>
+          <div class="panel-header">
+            <div>
+              <div class="eyebrow-pill"><span>04: 96-well recipe synthesis and plate preview</span></div>
+              <h2 class="panel-title">Stage 4: 96-well recipe generator and pre-lab plate preview</h2>
+              <p class="panel-subtitle">Combine Stage 1 solutes and Stage 2 sub-zero solvation affinity into 96 mass-balanced formulations (<code>A1..H12</code>, <code>100.0 wt%</code> each: 72 multi-solute glass candidates, 12 boundary titration wells, and 12 positive/ice single-solute controls) with stoichiometric osmolality, stepwise loading tiers, and critical warming rate (<code>CWR</code>) devitrification screening.</p>
+            </div>
+            <div class="panel-header-actions">
+              <button type="button" class="btn btn-outline btn-code-preview" data-code-module="stage4">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <polyline points="5,4 1.5,8 5,12" />
+                  <polyline points="11,4 14.5,8 11,12" />
+                  <line x1="9.5" y1="2.5" x2="6.5" y2="13.5" />
+                </svg>
+                <span>Preview Stage 4 Python script</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card stage-controls-card" id="stage4-controls-card">
+            <div class="stage4-controls-grid">
+              <div class="s4-source-col">
+                <span class="field-label">Recipe calibration mode</span>
+                <div class="segmented-group" role="radiogroup" aria-label="Stage 4 calibration dataset">
+                  <button type="button" class="seg-btn is-active" id="btn-s4-mode-lit" data-s4-mode="literature">Pre-lab recipe synthesis</button>
+                  <button type="button" class="seg-btn" id="btn-s4-mode-upload" data-s4-mode="upload">Update from lab plate CSV</button>
+                </div>
+                <p class="helper-note" id="s4-mode-caption">Pre-lab mode calibrates binary wt% glass thresholds on 23 published cryobiology measurements (Hopkins et al., Cryobiology 2012) and synthesizes 96 candidate mixtures from your Stage 1 solutes.</p>
+
+                <div id="s4-upload-box" class="s4-upload-box csv-dropzone" hidden>
+                  <div class="field-header">
+                    <span class="muted-meta">Rows must sum to <code>100.0 +/- 0.1 wt%</code>. Wells marked <code>empty</code> are masked out. Optional <code>viability_pct</code> activates cell-viability gating.</span>
+                    <div class="inline-actions">
+                      <button type="button" id="btn-load-hopkins-plate" class="btn btn-outline btn-xs">Load Hopkins 2012 CWR benchmark</button>
+                      <button type="button" id="btn-load-sample-plate" class="btn btn-secondary btn-xs">Load example viability plate</button>
+                      <label for="s4-file-input" class="btn btn-ghost btn-xs file-label-btn">Upload .csv</label>
+                      <input type="file" id="s4-file-input" accept=".csv,text/csv" hidden>
+                    </div>
+                  </div>
+                  <textarea id="s4-plate-csv-input" class="mono-textarea" rows="4" spellcheck="false" placeholder="well_id,penetrating_cpa_name,penetrating_cpa_pct,amide_modulator_name,amide_modulator_pct,extracellular_sugar_name,extracellular_sugar_pct,water_pct,state,viability_pct"></textarea>
+                  <div class="dropzone-hint">Drag and drop any measured 96-well <code>.csv</code> plate onto this box or paste rows directly.</div>
+                </div>
+              </div>
+
+              <div class="s4-sliders-col">
+                <div class="slider-control">
+                  <label for="s4-beta">Diversity / exploration weight (beta): <strong class="mono" id="s4-beta-val">1.2</strong></label>
+                  <input type="range" id="s4-beta" min="0.0" max="3.0" step="0.1" value="1.2">
+                </div>
+                <div class="slider-control" id="s4-viability-control">
+                  <label for="s4-viability-floor">Minimum cell viability floor: <strong class="mono" id="s4-viability-val">70%</strong></label>
+                  <input type="range" id="s4-viability-floor" min="30" max="95" step="1" value="70">
+                  <span class="muted-meta" id="s4-viability-note" hidden>Upload measured plate CSV with viability to activate</span>
+                </div>
+                <div class="action-bar">
+                  <button type="button" id="btn-run-stage4" class="btn btn-primary btn-pill">Generate 96-well recipes</button>
+                  <button type="button" id="btn-animate-plate" class="btn btn-gold btn-pill" disabled>Animate plate preview</button>
+                  <button type="button" id="btn-export-plate-csv" class="btn btn-outline btn-pill" disabled>Export 96-well CSV</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="plate-vessel-grid" id="stage4-plate-vessel-grid">
+            <!-- 96-WELL VECTOR SVG PLATE WITH COOLING ANIMATION -->
+            <div class="card plate-card">
+              <div class="plate-card-header">
+                <div>
+                  <div class="vessel-title-row">
+                    <h3 class="card-section-title">96-well formulation plate (<code>A1..H12</code>)</h3>
+                    <span class="pill-count mono accent-teal" id="plate-anim-badge">Ready</span>
+                  </div>
+                  <p class="chart-caption" id="plate-anim-caption">Click any well to inspect its recipe, or click <strong>Animate plate preview</strong> above to watch dispensing and plunge cooling to -140 C.</p>
+                </div>
+                <div class="segmented-group seg-sm" id="s4-color-mode-group" role="group" aria-label="Color microplate by view">
+                  <button type="button" class="seg-btn is-active" data-plate-metric="cooling_state">Cooling preview</button>
+                  <button type="button" class="seg-btn" data-plate-metric="glass_prob">Glass prob</button>
+                  <button type="button" class="seg-btn" data-plate-metric="cwr_risk">Warming CWR</button>
+                  <button type="button" class="seg-btn" data-plate-metric="uncertainty">Uncertainty</button>
+                  <button type="button" class="seg-btn" data-plate-metric="viability">Viability</button>
+                </div>
+              </div>
+
+              <div class="plate-svg-container">
+                <svg id="plate-96-svg" viewBox="0 0 760 510" role="grid" aria-label="96-well formulation microplate"></svg>
+              </div>
+
+              <div class="plate-scale-bar" id="plate-state-legend">
+                <span class="legend-item"><span class="state-dot state-dot-glass"></span>Clear glass (vitrified)</span>
+                <span class="legend-item"><span class="state-dot state-dot-haze"></span>Translucent haze</span>
+                <span class="legend-item"><span class="state-dot state-dot-ice"></span>Crystalline ice</span>
+                <span class="plate-extrap-legend" id="plate-extrap-legend">
+                  <span class="extrap-ring-swatch" aria-hidden="true"></span>
+                  <span>Out-of-domain exploration</span>
+                </span>
+              </div>
+
+              <div class="plate-scale-bar" id="plate-continuous-scale" hidden>
+                <span class="mono" id="plate-scale-min">0.00</span>
+                <div class="plate-gradient-track" id="plate-gradient-track"></div>
+                <span class="mono" id="plate-scale-max">1.00</span>
+                <span class="muted-meta" id="plate-scale-caption">Metric: predicted vitrification probability</span>
+              </div>
+            </div>
+
+            <!-- ANIMATED VOLUMETRIC CRYOVIAL / FORMULATION VESSEL -->
+            <div class="card vessel-card">
+              <div class="vessel-header">
+                <div>
+                  <div class="vessel-title-row">
+                    <h3 class="card-section-title">Graduated volumetric cryovial</h3>
+                    <span class="well-pill mono" id="vessel-well-id">Well A1</span>
+                  </div>
+                  <p class="chart-caption" id="vessel-components-title">Click any well on the plate or adjust sliders to test custom pours.</p>
+                </div>
+              </div>
+
+              <div class="vessel-stage">
+                <div class="cryovial-visual-wrap">
+                  <svg id="cryovial-svg" viewBox="0 0 220 340" width="188" height="292" aria-label="Animated volumetric cryoprotectant formulation vessel">
+                    <defs>
+                      <clipPath id="vial-interior-clip">
+                        <path d="M62,42 L158,42 L158,248 Q158,308 110,318 Q62,308 62,248 Z" />
+                      </clipPath>
+                      <linearGradient id="glass-sheen" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.38" />
+                        <stop offset="28%" stop-color="#ffffff" stop-opacity="0.08" />
+                        <stop offset="82%" stop-color="#000000" stop-opacity="0.04" />
+                        <stop offset="100%" stop-color="#ffffff" stop-opacity="0.24" />
+                      </linearGradient>
+                    </defs>
+
+                    <rect x="54" y="16" width="112" height="20" rx="5" class="vial-cap" />
+                    <line x1="60" y1="22" x2="160" y2="22" class="vial-cap-ridge" />
+                    <line x1="60" y1="29" x2="160" y2="29" class="vial-cap-ridge" />
+
+                    <rect id="vial-pour-stream" x="107" y="38" width="6" height="0" rx="3" class="vial-pour-stream" />
+
+                    <g clip-path="url(#vial-interior-clip)">
+                      <rect x="60" y="40" width="100" height="280" class="vial-empty-back" />
+                      <rect id="layer-water" x="60" y="318" width="100" height="0" class="liquid-layer layer-water" />
+                      <rect id="layer-sugar" x="60" y="318" width="100" height="0" class="liquid-layer layer-sugar" />
+                      <rect id="layer-amide" x="60" y="318" width="100" height="0" class="liquid-layer layer-amide" />
+                      <rect id="layer-cpa" x="60" y="318" width="100" height="0" class="liquid-layer layer-cpa" />
+                      <ellipse id="vial-meniscus" cx="110" cy="42" rx="48" ry="3.5" class="vial-meniscus" />
+                      <rect x="62" y="42" width="96" height="278" fill="url(#glass-sheen)" pointer-events="none" />
+                    </g>
+
+                    <path d="M62,36 L62,248 Q62,308 110,318 Q158,308 158,248 L158,36" class="vial-outline" fill="none" />
+
+                    <g class="vial-ticks mono">
+                      <line x1="142" y1="48" x2="158" y2="48" />
+                      <text x="165" y="52">100%</text>
+                      <line x1="146" y1="102" x2="158" y2="102" />
+                      <text x="165" y="106">80%</text>
+                      <line x1="146" y1="156" x2="158" y2="156" />
+                      <text x="165" y="160">60%</text>
+                      <line x1="146" y1="210" x2="158" y2="210" />
+                      <text x="165" y="214">40%</text>
+                      <line x1="146" y1="264" x2="158" y2="264" />
+                      <text x="165" y="268">20%</text>
+                    </g>
+                  </svg>
+                </div>
+
+                <div class="vessel-readout-col">
+                  <div class="fraction-list">
+                    <div class="fraction-row">
+                      <span class="fraction-dot dot-cpa"></span>
+                      <div class="fraction-meta">
+                        <span class="fraction-name" id="lbl-cpa-name">Penetrating CPA</span>
+                        <span class="fraction-val mono" id="val-cpa-pct">0.0%</span>
+                      </div>
+                    </div>
+                    <div class="fraction-row">
+                      <span class="fraction-dot dot-amide"></span>
+                      <div class="fraction-meta">
+                        <span class="fraction-name" id="lbl-amide-name">Amide modulator</span>
+                        <span class="fraction-val mono" id="val-amide-pct">0.0%</span>
+                      </div>
+                    </div>
+                    <div class="fraction-row">
+                      <span class="fraction-dot dot-sugar"></span>
+                      <div class="fraction-meta">
+                        <span class="fraction-name" id="lbl-sugar-name">Extracellular sugar</span>
+                        <span class="fraction-val mono" id="val-sugar-pct">0.0%</span>
+                      </div>
+                    </div>
+                    <div class="fraction-row">
+                      <span class="fraction-dot dot-water"></span>
+                      <div class="fraction-meta">
+                        <span class="fraction-name">Aqueous buffer / water</span>
+                        <span class="fraction-val mono" id="val-water-pct">100.0%</span>
+                      </div>
+                    </div>
+                    <div class="fraction-total-row mono">
+                      <span>Mass balance sum</span>
+                      <strong id="val-total-pct">100.0 wt%</strong>
+                    </div>
+                  </div>
+
+                  <div class="well-predictions-box">
+                    <div class="pred-head">
+                      <span>Pre-lab preview for well</span>
+                      <div class="prov-row">
+                        <span class="prov-badge prov-model" id="pred-state-badge">Model preview</span>
+                        <span class="prov-badge prov-display" id="pred-extrap-badge" hidden>Exploration</span>
+                      </div>
+                    </div>
+                    <p class="pred-domain-note" id="pred-domain-note" hidden></p>
+                    <div class="pred-line">
+                      <span>Glass probability</span>
+                      <strong class="mono" id="pred-glass">-</strong>
+                    </div>
+                    <div class="pred-line">
+                      <span>Ensemble uncertainty</span>
+                      <strong class="mono" id="pred-uncert">-</strong>
+                    </div>
+                    <div class="pred-line">
+                      <span>Solute ln(gamma, 253 K)</span>
+                      <strong class="mono" id="pred-lngamma">-</strong>
+                    </div>
+                    <div class="pred-line">
+                      <span>Mixture G^E / RT (253 K)</span>
+                      <strong class="mono" id="pred-gert">-</strong>
+                    </div>
+                    <div class="pred-line">
+                      <span>Osmolality / loading</span>
+                      <strong class="mono" id="pred-osmolality">-</strong>
+                    </div>
+                    <div class="pred-line">
+                      <span>Est. CWR (warming)</span>
+                      <strong class="mono" id="pred-cwr">-</strong>
+                    </div>
+                    <div class="pred-line">
+                      <span>Predicted viability</span>
+                      <strong class="mono" id="pred-viab">-</strong>
+                    </div>
+                    <div class="pred-line">
+                      <span>Ranking score</span>
+                      <strong class="mono" id="pred-ucb">-</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="custom-pour-panel">
+                <div class="field-header">
+                  <span class="field-label">Interactive custom pour mixer (<code>Water %</code> auto-balances to <code>100.0%</code>)</span>
+                  <div class="inline-actions">
+                    <button type="button" id="btn-score-custom-pour" class="btn btn-primary btn-xs">Score custom mix</button>
+                    <button type="button" id="btn-reset-well-pour" class="btn btn-ghost btn-xs">Restore well recipe</button>
+                  </div>
+                </div>
+                <div class="pour-sliders-grid">
+                  <div class="slider-control">
+                    <select id="pour-cpa-select" class="select-input pour-select-input" aria-label="Custom penetrating CPA"></select>
+                    <label for="pour-cpa">Penetrating CPA: <span class="mono" id="pour-cpa-lbl">0.0%</span></label>
+                    <input type="range" id="pour-cpa" min="0" max="85" step="0.5" value="0">
+                  </div>
+                  <div class="slider-control">
+                    <select id="pour-amide-select" class="select-input pour-select-input" aria-label="Custom amide modulator"></select>
+                    <label for="pour-amide">Amide modulator: <span class="mono" id="pour-amide-lbl">0.0%</span></label>
+                    <input type="range" id="pour-amide" min="0" max="65" step="0.5" value="0">
+                  </div>
+                  <div class="slider-control">
+                    <select id="pour-sugar-select" class="select-input pour-select-input" aria-label="Custom extracellular sugar"></select>
+                    <label for="pour-sugar">Extracellular sugar: <span class="mono" id="pour-sugar-lbl">0.0%</span></label>
+                    <input type="range" id="pour-sugar" min="0" max="75" step="0.5" value="0">
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-strip kpi-strip-4" id="stage4-data-banner">
+            <div class="kpi-card">
+              <span class="kpi-label">Calibration rows used</span>
+              <span class="kpi-value mono" id="kpi-s4-rows">23</span>
+            </div>
+            <div class="kpi-card kpi-card-indigo">
+              <div class="kpi-label-row">
+                <span class="kpi-label">Calibration dataset</span>
+                <button type="button" id="btn-inspect-calibration" class="btn-inline-link">Inspect rows</button>
+              </div>
+              <span class="kpi-value kpi-text accent-indigo" id="kpi-s4-source">Hopkins et al. (2012, % w/w)</span>
+            </div>
+            <div class="kpi-card kpi-card-amber">
+              <span class="kpi-label">Empty wells masked</span>
+              <span class="kpi-value mono accent-amber" id="kpi-s4-masked">0</span>
+            </div>
+            <div class="kpi-card kpi-card-green">
+              <span class="kpi-label">Wells in measured domain</span>
+              <span class="kpi-value mono accent-green" id="kpi-s4-indomain">-</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-split">
+              <div>
+                <h3 class="card-section-title">Generated 96-well formulation recipes</h3>
+                <p class="helper-note">Click any recipe row to highlight its well on the microplate and pour its exact <code>100.0 wt%</code> composition into the graduated cryovial.</p>
+              </div>
+              <span class="pill-count mono" id="s4-recipe-count">0 recipes</span>
+            </div>
+            <div class="table-scroll recipe-table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Well</th>
+                    <th>Zone / role</th>
+                    <th>Penetrating solute (wt%)</th>
+                    <th>Amide modulator (wt%)</th>
+                    <th>Extracellular sugar (wt%)</th>
+                    <th>Water (wt%)</th>
+                    <th>ln(gamma, 253 K)</th>
+                    <th>Osmolality</th>
+                    <th>Est. CWR (C/min)</th>
+                    <th>Predicted state</th>
+                    <th>P(glass)</th>
+                  </tr>
+                </thead>
+                <tbody id="stage4-recipes-tbody">
+                  <tr>
+                    <td colspan="11" class="empty-cell">Click <strong>Generate 96-well recipes</strong> above to build the formulation schedule.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details id="stage4-calibration-details" class="card audit-details">
+            <summary class="audit-summary">
+              <span>Calibration reference dataset and published vitrification benchmarks</span>
+              <div class="audit-summary-right">
+                <span class="pill-count mono" id="s4-cal-badge">30 rows</span>
+                <button type="button" id="btn-download-calibration-csv" class="btn btn-ghost btn-xs">Download calibration CSV</button>
+              </div>
+            </summary>
+            <div class="audit-body-note">
+              <p class="helper-note" id="s4-cal-caption">Pre-lab synthesis trains on 23 published <code>% w/w</code> binary solute measurements (Hopkins et al., Cryobiology 2012, PMC3500404). Seven published multi-component organ-vitrification cocktails reported in molar or <code>% w/v</code> units (<code>DP6</code>, <code>VS1</code>, <code>VS4</code>, <code>VS55</code>, <code>VS83</code>, <code>M22</code>) are listed alongside without assuming unmeasured solution densities.</p>
+            </div>
+            <div class="table-scroll recipe-table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Formulation</th>
+                    <th>Published composition</th>
+                    <th>Units</th>
+                    <th>State</th>
+                    <th>Cooling / CCR</th>
+                    <th>CWR / Tg</th>
+                    <th>Model role</th>
+                    <th>Source / DOI</th>
+                  </tr>
+                </thead>
+                <tbody id="stage4-calibration-tbody">
+                  <tr>
+                    <td colspan="9" class="empty-cell">Loading published cryobiology calibration records...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+
+          <div class="card domain-box" id="stage4-domain-banner">
+            <div class="cv-box-header">
+              <h3 class="card-section-title">Applicability domain</h3>
+              <span class="prov-badge prov-lit" id="s4-domain-badge">Not run</span>
+            </div>
+            <p class="helper-note" id="s4-domain-summary">Shows how many of the 96 generated recipes interpolate within measured solute wt% bounds versus exploring multi-solute combinations.</p>
+          </div>
+
+          <details id="stage4-cv-details" class="card audit-details cv-details">
+            <summary class="audit-summary">
+              <span>Internal cross-validation diagnostics (optional check for uploaded assay plates)</span>
+              <span class="prov-badge prov-model" id="s4-cv-status">Not run</span>
+            </summary>
+            <div class="cv-box-inner" id="stage4-cv-banner">
+              <div class="cv-metrics-row" id="s4-cv-metrics">
+                <div class="mini-metric">
+                  <span class="mini-label">ROC-AUC</span>
+                  <span class="mini-val mono" id="kpi-s4-auc">-</span>
+                </div>
+                <div class="mini-metric">
+                  <span class="mini-label">Brier score</span>
+                  <span class="mini-val mono" id="kpi-s4-brier">-</span>
+                </div>
+                <div class="mini-metric">
+                  <span class="mini-label">Spearman rho</span>
+                  <span class="mini-val mono" id="kpi-s4-spearman">-</span>
+                </div>
+              </div>
+              <p class="helper-note" id="s4-cv-reason">Generate 96-well recipes or upload a >= 20-well lab plate CSV to inspect internal cross-validation metrics.</p>
+              <p class="helper-note" id="s4-viability-status"></p>
+            </div>
+          </details>
+        </section>
+      </main>
+
+      <footer class="workspace-footer">
+        <span>Virtual Cryoprotectant Workspace by <a href="https://sujalgupta.vercel.app" target="_blank" rel="noopener noreferrer" class="author-link">Sujal Gupta</a></span>
+        <span class="footer-sep">|</span>
+        <a href="mailto:sujalguptaofficial@gmail.com">sujalguptaofficial@gmail.com</a>
+      </footer>
+    </div>
+  </div>
+
+  <!-- SYSTEM READINESS & DELETED-FILE DIAGNOSTIC MODAL -->
+  <div id="preflight-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="preflight-modal-title" hidden>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="preflight-modal-title" class="modal-title">Workspace file and dependency check</h2>
+          <p id="preflight-modal-subtitle" class="modal-subtitle">Verifies required Python packages and reference datasets before running calculations, and diagnoses deleted or missing files.</p>
+        </div>
+        <button type="button" id="btn-preflight-close" class="btn-close" data-close-modal="preflight-modal" aria-label="Close diagnostic dialog">&times;</button>
+      </div>
+
+      <div id="preflight-modal-alert" class="modal-alert" hidden>
+        <span id="preflight-modal-alert-text" class="modal-alert-text"></span>
+        <button type="button" class="status-banner-close modal-alert-close" data-dismiss-alert="preflight-modal-alert" aria-label="Dismiss notification">&times;</button>
+      </div>
+
+      <div id="preflight-items-grid" class="engine-guide-grid"></div>
+
+      <div class="modal-footer-actions">
+        <span id="preflight-copy-feedback" class="muted-meta"></span>
+        <button type="button" id="btn-preflight-open-guide" class="btn btn-outline btn-pill btn-sm">Open full install guide</button>
+        <button type="button" id="btn-preflight-recheck" class="btn btn-primary btn-pill btn-sm">Re-check files now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RUNTIME ENGINES & INSTALL GUIDE MODAL -->
+  <div id="engine-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="engine-modal-title" hidden>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="engine-modal-title" class="modal-title">System engines and copy-paste install guide</h2>
+          <p id="engine-modal-subtitle" class="modal-subtitle">Copy and paste any command below into your terminal to download optional solvation profiles or MD binaries automatically. Returning to this browser tab updates detection live.</p>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="engine-modal" aria-label="Close engine guide">&times;</button>
+      </div>
+
+      <div id="engine-modal-alert" class="modal-alert" hidden>
+        <span id="engine-modal-alert-text" class="modal-alert-text"></span>
+        <button type="button" class="status-banner-close modal-alert-close" data-dismiss-alert="engine-modal-alert" aria-label="Dismiss notification">&times;</button>
+      </div>
+
+      <div id="engine-guide-grid" class="engine-guide-grid"></div>
+
+      <div class="modal-footer-actions">
+        <span id="engine-copy-feedback" class="muted-meta"></span>
+        <button type="button" id="btn-engine-recheck" class="btn btn-primary btn-pill btn-sm">Re-check engines now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ORCA 6 .INP DECK MODAL -->
+  <div id="orca-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="orca-modal-title" hidden>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="orca-modal-title" class="modal-title">ORCA 6 CPCM quantum chemistry input deck</h2>
+          <p id="orca-modal-subtitle" class="modal-subtitle">BP86 def2-TZVPD conductor-like polarizable continuum calculation for uncached solute surface segments.</p>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="orca-modal" aria-label="Close ORCA deck preview">&times;</button>
+      </div>
+
+      <pre id="orca-deck-pre" class="code-pre"></pre>
+
+      <div class="modal-footer-actions">
+        <button type="button" id="btn-copy-orca" class="btn btn-outline btn-pill">Copy .inp deck</button>
+        <button type="button" id="btn-download-orca" class="btn btn-primary btn-pill">Download ORCA 6 .inp file</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- STAGE-FOCUSED PYTHON SCRIPT DRAWER -->
+  <div id="code-drawer" class="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="code-drawer-title" hidden>
+    <aside class="code-drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <h2 id="code-drawer-title" class="modal-title">Stage Python script</h2>
+          <p id="code-drawer-subtitle" class="modal-subtitle">Focused backend Python implementation for this stage.</p>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="code-drawer" aria-label="Close Python script viewer">&times;</button>
+      </div>
+
+      <div id="code-drawer-content" class="drawer-content-wrap">
+        <div class="drawer-toolbar">
+          <button type="button" id="btn-copy-python" class="btn btn-outline btn-sm">Copy Python script</button>
+          <button type="button" id="btn-open-terminal" class="btn btn-primary btn-sm" hidden>Open script in system terminal</button>
+          <span id="terminal-feedback" class="muted-meta"></span>
+        </div>
+        <pre id="code-drawer-pre" class="code-pre drawer-code-pre"><code id="code-drawer-code"></code></pre>
+      </div>
+    </aside>
+  </div>
+
+  <script src="/static/app.js?v=1.9.0" defer></script>
+</body>
+</html>

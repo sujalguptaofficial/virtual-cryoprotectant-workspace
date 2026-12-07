@@ -1,0 +1,4329 @@
+/* Virtual Cryoprotectant Workspace by Sujal Gupta | SPDX-License-Identifier: AGPL-3.0-only */
+(function () {
+  "use strict";
+
+  const MAX_ORCA_FILES = 20;
+  const MAX_ORCA_FILE_BYTES = 2 * 1024 * 1024;
+
+  const STAGE_SCRIPT_META = {
+    stage1: {
+      title: "Stage 1 Python script: RDKit catalog curation",
+      subtitle: "Canonical SMILES and InChIKey deduplication, reactive SMARTS and PAINS quarantine, and 2D coordinate depiction."
+    },
+    stage2: {
+      title: "Stage 2 Python script: sigma-profile and ternary solvation",
+      subtitle: "Klamt surface charge averaging, binary and ternary COSMO-SAC (VT-2005) and openCOSMO-RS (openCOSMORS24a), and ORCA 6 CPCM decks."
+    },
+    stage3: {
+      title: "Stage 3 Python script: pre-MD 3D conformer, ligand .itp, and TIP4P/Ice box",
+      subtitle: "ETKDGv3 3D conformers, MMFF94/UFF ligand .itp + .top topologies, and 4-site TIP4P/Ice GROMACS solvation."
+    },
+    stage4: {
+      title: "Stage 4 Python script: 96-well recipe, osmolality, and CWR generator",
+      subtitle: "Multi-component 100.0 wt% recipe synthesis, osmolality and Hopkins 2012 CWR screening, and LightGBM ensemble ranking."
+    }
+  };
+
+  const PREFLIGHT_STORAGE_KEY = "vcw_preflight_ok_v1";
+
+  const state = {
+    systemStatus: {
+      isLocalhost: false,
+      rdkitAvailable: true,
+      lightgbmAvailable: true,
+      vt2005Available: false,
+      gmxAvailable: false,
+      opencosmorsAvailable: false,
+      waterOrcacosmoAvailable: false,
+      orcaAvailable: false,
+      orcaMode: "inp_deck_export",
+      osLabel: "Host"
+    },
+    preflight: {
+      readyToWork: true,
+      verified: false,
+      alreadyVerified: false,
+      missingRequired: [],
+      deletedOptional: []
+    },
+    enginesDetail: {},
+    demoData: {
+      vendorCatalogCsv: "",
+      pubchemBenchmarkCsv: "",
+      samplePlateCsv: "",
+      hopkinsCwrCsv: "",
+      literatureVitrificationCsv: ""
+    },
+    activeTab: "stage1",
+    pipelineBusy: false,
+    customMixBusy: false,
+    flowAdvancing: false,
+    stage1RunId: 0,
+    stage1Signature: "",
+    stage2Signature: "",
+    stage3Signature: "",
+    stage2ForRunId: -1,
+    stage3ForRunId: -1,
+    stage4ForRunId: -1,
+    stage1Result: null,
+    stage2Result: null,
+    stage3Result: null,
+    stage4Result: null,
+    stage4Mode: "literature",
+    plateMetric: "cooling_state",
+    selectedWellId: "A1",
+    plateAnim: {
+      running: false,
+      phase: "idle",
+      filledCol: 12,
+      tempC: -140,
+      timerId: null
+    },
+    orcaFiles: [],
+    activeDrawerModule: "stage1",
+    currentDrawerSource: "",
+    currentOrcaDeck: { filename: "solute_orca6.inp", content: "" },
+    stage2InspectAll: false,
+    sigmaHoverX: null,
+    viewer3d: {
+      rotX: -0.38,
+      rotY: 0.62,
+      zoom: 1.0,
+      dragging: false,
+      lastX: 0,
+      lastY: 0,
+      autoSpin: true,
+      showHbonds: true,
+      shellRadius: 4.2,
+      animHandle: null
+    }
+  };
+
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function esc(val) {
+    if (val === null || val === undefined) return "";
+    return String(val)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function isNum(val) {
+    return val !== null && val !== undefined && val !== "" && Number.isFinite(Number(val));
+  }
+
+  function fmtNum(val, digits) {
+    return isNum(val) ? Number(val).toFixed(digits) : "-";
+  }
+
+  function pick(obj, keys) {
+    if (!obj) return null;
+    for (let i = 0; i < keys.length; i++) {
+      const parts = keys[i].split(".");
+      let cur = obj;
+      for (let p = 0; p < parts.length && cur !== null && cur !== undefined; p++) {
+        cur = cur[parts[p]];
+      }
+      if (cur !== null && cur !== undefined && cur !== "") return cur;
+    }
+    return null;
+  }
+
+  function missingHtml(reason) {
+    return '<span class="val-missing" title="' + esc(reason || "Not available") + '">-</span>';
+  }
+
+  function numOrMissing(val, digits, reason, suffix) {
+    return isNum(val) ? esc(Number(val).toFixed(digits) + (suffix || "")) : missingHtml(reason);
+  }
+
+  function setMissing(el, reason) {
+    if (!el) return;
+    el.innerHTML = missingHtml(reason);
+  }
+
+  const PROVENANCE = {
+    cosmo_sac_vt2005: { label: "COSMO-SAC (VT-2005)", cls: "prov-cosmosac" },
+    opencosmors_orca: { label: "openCOSMO-RS (ORCA)", cls: "prov-orca" },
+    pending_external_qc: { label: "Pending ORCA .inp", cls: "prov-pending" },
+    literature_measured: { label: "Literature prior", cls: "prov-lit" },
+    uploaded_assay: { label: "Lab plate CSV", cls: "prov-user" },
+    model_prediction: { label: "Pre-lab preview", cls: "prov-model" },
+    computed_rdkit: { label: "RDKit 2D/3D", cls: "prov-rdkit" },
+    display_placement_not_md: { label: "Static placement (pre-MD)", cls: "prov-display" },
+    gromacs_solvate: { label: "gmx solvate box", cls: "prov-orca" }
+  };
+
+  function provBadge(kind, labelOverride, title) {
+    const spec = PROVENANCE[kind] || { label: kind || "Source", cls: "prov-lit" };
+    const label = labelOverride || spec.label;
+    const tip = title ? ' title="' + esc(title) + '"' : "";
+    return '<span class="prov-badge ' + spec.cls + '"' + tip + ">" + esc(label) + "</span>";
+  }
+
+  function sanitizeSvgMarkup(rawSvg) {
+    if (!rawSvg || typeof rawSvg !== "string") return "";
+    try {
+      const doc = new DOMParser().parseFromString(rawSvg, "image/svg+xml");
+      const svgEl = doc.querySelector("svg");
+      if (!svgEl) return "";
+      doc.querySelectorAll("script, foreignObject, iframe, object, embed").forEach(function (n) {
+        n.remove();
+      });
+      svgEl.querySelectorAll("*").forEach(function (el) {
+        Array.from(el.attributes).forEach(function (attr) {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith("on") || (name.endsWith("href") && attr.value.trim().toLowerCase().startsWith("javascript:"))) {
+            el.removeAttribute(attr.name);
+          }
+        });
+      });
+      svgEl.removeAttribute("width");
+      svgEl.removeAttribute("height");
+      return new XMLSerializer().serializeToString(svgEl);
+    } catch (_err) {
+      return "";
+    }
+  }
+
+  function downloadTextFile(filename, content, mimeType) {
+    const blob = new Blob([content || ""], { type: mimeType || "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 800);
+  }
+
+  function showBanner(message, kind) {
+    const banner = $("status-banner");
+    if (!banner) return;
+    const textEl = $("status-banner-text");
+    if (!message) {
+      banner.hidden = true;
+      if (textEl) {
+        textEl.textContent = "";
+        if (!banner.children || banner.children.length === 0) banner.textContent = "";
+      } else {
+        banner.textContent = "";
+      }
+      banner.className = "status-banner";
+      return;
+    }
+    banner.hidden = false;
+    if (textEl) {
+      textEl.textContent = message;
+      if (!banner.children || banner.children.length === 0) banner.textContent = message;
+    } else {
+      banner.textContent = message;
+    }
+    banner.className = "status-banner" + (kind === "error" ? " is-error" : kind === "ok" ? " is-ok" : "");
+  }
+
+  function setDismissibleBox(boxEl, textEl, message, baseClass, isOk) {
+    if (!boxEl) return;
+    if (!message) {
+      boxEl.hidden = true;
+      if (textEl) {
+        textEl.textContent = "";
+        if (!boxEl.children || boxEl.children.length === 0) boxEl.textContent = "";
+      } else {
+        boxEl.textContent = "";
+      }
+      if (baseClass) boxEl.className = baseClass;
+      return;
+    }
+    boxEl.hidden = false;
+    if (baseClass) boxEl.className = baseClass + (isOk ? " is-ok" : "");
+    if (textEl) {
+      textEl.textContent = message;
+      if (!boxEl.children || boxEl.children.length === 0) boxEl.textContent = message;
+    } else {
+      boxEl.textContent = message;
+    }
+  }
+
+  const MODAL_IDS = ["preflight-modal", "engine-modal", "orca-modal", "code-drawer"];
+
+  function openModal(id) {
+    for (let i = 0; i < MODAL_IDS.length; i++) {
+      if (MODAL_IDS[i] !== id) {
+        const other = $(MODAL_IDS[i]);
+        if (other) other.hidden = true;
+      }
+    }
+    const el = $(id);
+    if (el) el.hidden = false;
+  }
+
+  function closeModal(id) {
+    if (id === "preflight-modal" && state.preflight && state.preflight.readyToWork === false) {
+      return;
+    }
+    const el = $(id);
+    if (el) el.hidden = true;
+  }
+
+  /* Ambient background: subtle hexagonal water lattice relaxing into amorphous glass near the pointer */
+  function initAmbientCryoCanvas() {
+    const canvas = $("cryo-ambient-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let width = 0;
+    let height = 0;
+    let nodes = [];
+    let edges = [];
+    let solutes = [];
+    const pointer = { x: -9999, y: -9999, sx: -9999, sy: -9999 };
+
+    const soluteTemplates = [
+      { label: "DMSO", atoms: [[0, 0, "#c59b38"], [0, -10, "#b91c1c"], [-9, 7, "#374151"], [9, 7, "#374151"]] },
+      { label: "Ethylene glycol", atoms: [[-7, -3, "#374151"], [7, 3, "#374151"], [-14, 5, "#b91c1c"], [14, -5, "#b91c1c"]] },
+      { label: "Formamide", atoms: [[0, 0, "#374151"], [0, -10, "#b91c1c"], [9, 6, "#0f766e"]] },
+      { label: "Glycerol", atoms: [[-8, 2, "#374151"], [0, -3, "#374151"], [8, 2, "#374151"], [0, -12, "#b91c1c"]] }
+    ];
+
+    function buildLattice() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      nodes = [];
+      edges = [];
+      const spacing = 74;
+      const rowStep = spacing * 0.866;
+      const cols = Math.ceil(width / spacing) + 2;
+      const rows = Math.ceil(height / rowStep) + 2;
+      const grid = [];
+
+      for (let r = 0; r < rows; r++) {
+        const rowArr = [];
+        for (let c = 0; c < cols; c++) {
+          const hx = (c - 0.5) * spacing + (r % 2 === 1 ? spacing * 0.5 : 0);
+          const hy = (r - 0.5) * rowStep;
+          const phase = (r * 13.7 + c * 7.3) % (Math.PI * 2);
+          const amp = 14 + ((r * 5 + c * 11) % 10);
+          rowArr.push(nodes.length);
+          nodes.push({ hx: hx, hy: hy, x: hx, y: hy, gx: Math.cos(phase) * amp, gy: Math.sin(phase * 1.3) * amp, phase: phase, glass: 0 });
+        }
+        grid.push(rowArr);
+      }
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const i = grid[r][c];
+          if (c + 1 < cols && (r + c) % 3 !== 0) edges.push([i, grid[r][c + 1]]);
+          if (r + 1 < rows) {
+            edges.push([i, grid[r + 1][c]]);
+            const diagCol = r % 2 === 1 ? c + 1 : c - 1;
+            if (diagCol >= 0 && diagCol < cols && (r + c) % 2 === 0) edges.push([i, grid[r + 1][diagCol]]);
+          }
+        }
+      }
+
+      solutes = soluteTemplates.map(function (tpl, i) {
+        return {
+          label: tpl.label,
+          atoms: tpl.atoms,
+          x: ((i + 0.6) / soluteTemplates.length) * width,
+          y: ((i * 0.37 + 0.18) % 0.85) * height + 40,
+          vx: (i % 2 === 0 ? 1 : -1) * (0.10 + (i % 3) * 0.03),
+          vy: (i % 3 === 0 ? 1 : -1) * (0.07 + (i % 2) * 0.03),
+          angle: i * 1.1,
+          spin: (i % 2 === 0 ? 1 : -1) * 0.0018
+        };
+      });
+    }
+
+    function drawFrame(ts) {
+      const t = ts * 0.0005;
+      if (pointer.sx < -5000) {
+        pointer.sx = pointer.x;
+        pointer.sy = pointer.y;
+      } else {
+        pointer.sx += (pointer.x - pointer.sx) * 0.08;
+        pointer.sy += (pointer.y - pointer.sy) * 0.08;
+      }
+
+      ctx.clearRect(0, 0, width, height);
+
+      const radius = 230;
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const dx = n.hx - pointer.sx;
+        const dy = n.hy - pointer.sy;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const targetGlass = dist < radius ? Math.pow(1 - dist / radius, 1.8) : 0;
+        n.glass += (targetGlass - n.glass) * 0.09;
+        n.x = n.hx + Math.sin(t + n.phase) * 1.8 + n.gx * n.glass;
+        n.y = n.hy + Math.cos(t * 0.9 + n.phase) * 1.8 + n.gy * n.glass;
+      }
+
+      ctx.lineWidth = 0.8;
+      for (let e = 0; e < edges.length; e++) {
+        const a = nodes[edges[e][0]];
+        const b = nodes[edges[e][1]];
+        const g = (a.glass + b.glass) * 0.5;
+        ctx.strokeStyle = g > 0.08
+          ? "rgba(197, 155, 56, " + (0.06 + g * 0.11).toFixed(3) + ")"
+          : "rgba(20, 20, 20, 0.035)";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        ctx.fillStyle = n.glass > 0.12 ? "rgba(15, 118, 110, 0.15)" : "rgba(20, 20, 20, 0.055)";
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, 1.4 + n.glass * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.font = "500 10px 'Fraunces', Georgia, serif";
+      for (let s = 0; s < solutes.length; s++) {
+        const mol = solutes[s];
+        if (!reducedMotion) {
+          mol.x += mol.vx;
+          mol.y += mol.vy;
+          mol.angle += mol.spin;
+        }
+        if (mol.x < -40) mol.x = width + 40;
+        if (mol.x > width + 40) mol.x = -40;
+        if (mol.y < -40) mol.y = height + 40;
+        if (mol.y > height + 40) mol.y = -40;
+
+        ctx.save();
+        ctx.translate(mol.x, mol.y);
+        ctx.globalAlpha = 0.075;
+        ctx.rotate(mol.angle);
+        ctx.strokeStyle = "#374151";
+        ctx.lineWidth = 1.2;
+        for (let k = 1; k < mol.atoms.length; k++) {
+          ctx.beginPath();
+          ctx.moveTo(mol.atoms[0][0], mol.atoms[0][1]);
+          ctx.lineTo(mol.atoms[k][0], mol.atoms[k][1]);
+          ctx.stroke();
+        }
+        for (let k = 0; k < mol.atoms.length; k++) {
+          ctx.fillStyle = mol.atoms[k][2];
+          ctx.beginPath();
+          ctx.arc(mol.atoms[k][0], mol.atoms[k][1], 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    window.addEventListener("resize", function () {
+      buildLattice();
+      if (reducedMotion) drawFrame(0);
+    });
+    window.addEventListener("mousemove", function (ev) {
+      pointer.x = ev.clientX;
+      pointer.y = ev.clientY;
+    });
+    window.addEventListener("mouseleave", function () {
+      pointer.x = -9999;
+      pointer.y = -9999;
+    });
+
+    buildLattice();
+
+    if (reducedMotion) {
+      drawFrame(0);
+      return;
+    }
+
+    function step(ts) {
+      if (!document.hidden) drawFrame(ts);
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  /* API access, one-time startup preflight, and deleted-file diagnostics */
+  function readStoredPreflightOk() {
+    try {
+      return Boolean(typeof localStorage !== "undefined" && localStorage && localStorage.getItem(PREFLIGHT_STORAGE_KEY) === "1");
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function writeStoredPreflightOk(ok) {
+    try {
+      if (typeof localStorage === "undefined" || !localStorage) return;
+      if (ok) {
+        localStorage.setItem(PREFLIGHT_STORAGE_KEY, "1");
+      } else if (typeof localStorage.removeItem === "function") {
+        localStorage.removeItem(PREFLIGHT_STORAGE_KEY);
+      } else {
+        localStorage.setItem(PREFLIGHT_STORAGE_KEY, "0");
+      }
+    } catch (_e) {
+      // Ignore storage restrictions
+    }
+  }
+
+  function copyCommandText(cmd, feedbackId) {
+    if (!cmd) return;
+    const fb = feedbackId ? $(feedbackId) : null;
+    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(cmd).then(
+        function () {
+          if (fb) fb.textContent = "Copied command to clipboard. Paste it into your terminal.";
+        },
+        function () {
+          if (fb) fb.textContent = "Select and copy the command shown above.";
+        }
+      );
+    } else if (fb) {
+      fb.textContent = "Copied command.";
+    }
+  }
+
+  function renderCmdBoxHtml(osTag, cmdText, allowCopy) {
+    const copyBtn = allowCopy
+      ? '<button type="button" class="btn btn-outline btn-xs btn-copy-cmd" data-copy-cmd="' + esc(cmdText) + '">Copy</button>'
+      : "";
+    return (
+      '<div class="cmd-box">' +
+        "<span><strong>" + esc(osTag) + ":</strong> <code>" + esc(cmdText) + "</code></span>" +
+        copyBtn +
+      "</div>"
+    );
+  }
+
+  function renderOsCommandBoxes(item, allowCopy) {
+    const macCmd = String((item && (item.install_mac || item.install_hint)) || "uv sync --inexact").trim();
+    const linuxCmd = String((item && item.install_linux) || macCmd).trim();
+    const winCmd = String((item && item.install_windows) || macCmd).trim();
+    if (linuxCmd && linuxCmd !== macCmd) {
+      return (
+        renderCmdBoxHtml("macOS", macCmd, allowCopy) +
+        renderCmdBoxHtml("Linux", linuxCmd, allowCopy) +
+        renderCmdBoxHtml("Windows (PowerShell)", winCmd, allowCopy)
+      );
+    }
+    return (
+      renderCmdBoxHtml("macOS / Linux", macCmd, allowCopy) +
+      renderCmdBoxHtml("Windows (PowerShell)", winCmd, allowCopy)
+    );
+  }
+
+  let modalPollTimer = null;
+
+  function isDiagnosticModalOpen() {
+    const pf = $("preflight-modal");
+    const eng = $("engine-modal");
+    return Boolean((pf && !pf.hidden) || (eng && !eng.hidden));
+  }
+
+  function scheduleModalAutoRefresh() {
+    if (modalPollTimer !== null) {
+      clearTimeout(modalPollTimer);
+      modalPollTimer = null;
+    }
+    if (!isDiagnosticModalOpen()) return;
+    modalPollTimer = setTimeout(async function () {
+      modalPollTimer = null;
+      if (!isDiagnosticModalOpen()) return;
+      if (!document.hidden && !state.pipelineBusy && !state.customMixBusy) {
+        await refreshSystemStatus({ fromFocus: true });
+      }
+      if (isDiagnosticModalOpen()) {
+        scheduleModalAutoRefresh();
+      }
+    }, 2500);
+  }
+
+  async function diagnoseAfterUnexpectedError(fallbackMsg) {
+    try {
+      const resp = await fetch("/api/system/diagnose", { method: "GET", credentials: "same-origin" });
+      if (!resp.ok) return;
+      const diag = await resp.json();
+      const hasMissing =
+        diag.ready_to_work === false ||
+        (Array.isArray(diag.missing_required) && diag.missing_required.length > 0) ||
+        (Array.isArray(diag.deleted_optional) && diag.deleted_optional.length > 0);
+      if (hasMissing) {
+        presentPreflightModal(diag, { fromError: true, fallbackMessage: fallbackMsg });
+      }
+    } catch (_e) {
+      // Server unreachable; banner already informs user
+    }
+  }
+
+  async function apiFetch(url, options) {
+    const opts = Object.assign({ method: "GET", headers: {} }, options || {});
+    opts.credentials = "same-origin";
+    const headers = Object.assign({}, opts.headers);
+
+    if (opts.body && typeof opts.body === "object" && (typeof FormData === "undefined" || !(opts.body instanceof FormData))) {
+      headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(opts.body);
+    }
+    opts.headers = headers;
+
+    const resp = await fetch(url, opts);
+    let data = {};
+    const ctype = resp.headers.get("content-type") || "";
+    if (ctype.includes("application/json")) {
+      try {
+        data = await resp.json();
+      } catch (_e) {
+        data = {};
+      }
+    }
+
+    if (!resp.ok) {
+      const detailCode = typeof data.detail === "string" ? data.detail : (data.detail && data.detail.detail) || "";
+      let errMsg = data.message || (typeof data.detail === "string" ? data.detail : "");
+      if (!errMsg && Array.isArray(data.detail) && data.detail.length > 0) {
+        errMsg = data.detail.map(function (d) { return d.msg || ""; }).join("; ");
+      }
+      if (!errMsg) errMsg = "Request failed (HTTP " + resp.status + ").";
+
+      if (
+        resp.status === 503 ||
+        detailCode === "MISSING_DEPENDENCY" ||
+        detailCode === "MISSING_REQUIRED_FILES"
+      ) {
+        presentPreflightModal(data, { fromError: true, fallbackMessage: errMsg });
+      } else if (resp.status >= 500 && url.indexOf("/api/system/") === -1) {
+        diagnoseAfterUnexpectedError(errMsg);
+      }
+
+      const err = new Error(errMsg);
+      err.status = resp.status;
+      err.detailCode = detailCode;
+      err.payload = data;
+      throw err;
+    }
+
+    return data;
+  }
+
+  function isQuietError(err) {
+    return (
+      err.status === 503 ||
+      err.detailCode === "MISSING_DEPENDENCY" ||
+      err.detailCode === "MISSING_REQUIRED_FILES"
+    );
+  }
+
+  function setWorkspaceLocked(locked) {
+    document.body.setAttribute("data-locked", locked ? "true" : "false");
+    const verifyBtn = $("btn-verify-system");
+    if (verifyBtn) {
+      verifyBtn.textContent = locked ? "System check: action needed" : "System check";
+    }
+  }
+
+  function normalizeDiagnosticItems(payload) {
+    if (payload && Array.isArray(payload.missing_required) && payload.missing_required.length > 0) {
+      return payload.missing_required;
+    }
+    const out = [];
+    if (payload && Array.isArray(payload.deleted_files)) {
+      payload.deleted_files.forEach(function (f) {
+        out.push({
+          kind: "file",
+          name: f,
+          status: "deleted_or_removed",
+          reason: "Required workspace file '" + f + "' was deleted or removed.",
+          install_mac: payload.install_mac || ("git checkout HEAD -- " + f),
+          install_linux: payload.install_linux || payload.install_mac || ("git checkout HEAD -- " + f),
+          install_windows: payload.install_windows || ("git checkout HEAD -- '" + f + "'")
+        });
+      });
+    }
+    if (payload && payload.missing_package) {
+      out.push({
+        kind: "package",
+        name: payload.missing_package,
+        status: "deleted_or_removed",
+        reason: payload.message || ("Required Python package '" + payload.missing_package + "' is missing."),
+        install_mac: payload.install_mac || "uv sync --inexact",
+        install_linux: payload.install_linux || payload.install_mac || "uv sync --inexact",
+        install_windows: payload.install_windows || "uv sync --inexact"
+      });
+    }
+    return out;
+  }
+
+  function presentPreflightModal(payload, opts) {
+    const options = opts || {};
+    const reqItems = normalizeDiagnosticItems(payload);
+    const optItems = (payload && Array.isArray(payload.deleted_optional)) ? payload.deleted_optional : [];
+    const blocking = Boolean(
+      (payload && payload.ready_to_work === false) ||
+      reqItems.length > 0
+    );
+
+    state.preflight.readyToWork = !blocking;
+    state.preflight.missingRequired = reqItems;
+    state.preflight.deletedOptional = optItems;
+
+    const titleEl = $("preflight-modal-title");
+    const subEl = $("preflight-modal-subtitle");
+    const closeBtn = $("btn-preflight-close");
+    const alertBox = $("preflight-modal-alert");
+    const alertText = $("preflight-modal-alert-text");
+    const grid = $("preflight-items-grid");
+    const fb = $("preflight-copy-feedback");
+    if (fb) fb.textContent = "";
+
+    if (blocking) {
+      writeStoredPreflightOk(false);
+      setWorkspaceLocked(true);
+      if (closeBtn) closeBtn.hidden = true;
+      if (titleEl) titleEl.textContent = "Required files or packages missing";
+      if (subEl) {
+        subEl.textContent =
+          "One or more required workspace files or scientific Python packages were deleted or are not installed. Paste the command below into your terminal, then click Re-check files now.";
+      }
+      const alertMsg =
+        (payload && (payload.message || payload.summary_message)) ||
+        options.fallbackMessage ||
+        "Required files were deleted or removed. Restore them with the command below.";
+      setDismissibleBox(alertBox, alertText, alertMsg, "modal-alert", false);
+    } else if (optItems.length > 0) {
+      setWorkspaceLocked(false);
+      if (closeBtn) closeBtn.hidden = false;
+      if (titleEl) titleEl.textContent = "Solvation or MD engine files removed";
+      if (subEl) {
+        subEl.textContent =
+          "Previously detected external profile or binary files were deleted or removed. Paste the command below in your terminal to download them again.";
+      }
+      const optMsg =
+        (payload && (payload.message || payload.summary_message)) ||
+        "External solvation or MD files were deleted or removed. Paste the command below in your terminal to restore them.";
+      setDismissibleBox(alertBox, alertText, optMsg, "modal-alert", false);
+    } else {
+      writeStoredPreflightOk(true);
+      setWorkspaceLocked(false);
+      if (closeBtn) closeBtn.hidden = false;
+      if (titleEl) titleEl.textContent = "All required files and packages verified";
+      if (subEl) {
+        subEl.textContent =
+          "This check runs automatically once on first launch and diagnoses missing files automatically if an error ever occurs.";
+      }
+      setDismissibleBox(
+        alertBox,
+        alertText,
+        (payload && payload.summary_message) || "All required workspace files and scientific Python packages are present and ready.",
+        "modal-alert",
+        true
+      );
+    }
+
+    const displayItems = reqItems.concat(optItems);
+    if (grid) {
+      if (displayItems.length === 0) {
+        grid.className = "engine-guide-grid preflight-grid-single";
+        grid.innerHTML =
+          '<div class="engine-guide-card">' +
+            '<div class="engine-card-top">' +
+              "<strong>Core Python runtime and 5 reference datasets</strong>" +
+              '<span class="prov-badge prov-cosmosac">Verified</span>' +
+            "</div>" +
+            '<p class="helper-note">RDKit, LightGBM, scikit-learn, SciPy, NumPy, pandas, Stage 1 to 4 Python modules, and all benchmark CSV files are intact on disk.</p>' +
+          "</div>";
+      } else {
+        grid.className = "engine-guide-grid" + (displayItems.length === 1 ? " preflight-grid-single" : "");
+        grid.innerHTML = displayItems.map(function (item) {
+          const isDeleted = item.status === "deleted_or_removed";
+          const badgeHtml = isDeleted
+            ? '<span class="prov-badge prov-alert">Deleted or removed</span>'
+            : '<span class="prov-badge prov-alert">Install required</span>';
+          return (
+            '<div class="engine-guide-card is-highlighted">' +
+              '<div class="engine-card-top">' +
+                "<strong>" + esc(item.name || "Required component") + "</strong>" +
+                badgeHtml +
+              "</div>" +
+              '<p class="helper-note">' + esc(item.reason || "Component is missing from disk.") + "</p>" +
+              renderOsCommandBoxes(item, true) +
+            "</div>"
+          );
+        }).join("");
+      }
+    }
+
+    openModal("preflight-modal");
+    scheduleModalAutoRefresh();
+  }
+
+  /* Runtime engines modal and live detection badges */
+  const DEFAULT_ENGINE_CARDS = [
+    {
+      key: "rdkit",
+      title: "RDKit cheminformatics",
+      required: true,
+      role: "2D structure curation, SMARTS quarantine, ETKDGv3 3D conformers, and MMFF94 relaxation.",
+      install_mac: "uv sync --inexact",
+      install_linux: "uv sync --inexact",
+      install_windows: "uv sync --inexact"
+    },
+    {
+      key: "lightgbm",
+      title: "LightGBM + scikit-learn",
+      required: true,
+      role: "Stage 4 formulation scoring ensemble and 5-fold out-of-fold validation.",
+      install_mac: "uv sync --inexact",
+      install_linux: "uv sync --inexact",
+      install_windows: "uv sync --inexact"
+    },
+    {
+      key: "cosmo_sac_vt2005",
+      title: "COSMO-SAC + NIST VT-2005",
+      required: false,
+      role: "Pure-Python COSMO-SAC solver reading local NIST VT-2005 sigma profiles in Stage 2.",
+      install_mac: "mkdir -p \"$HOME/.vcw_local\" && rm -rf \"$HOME/.vcw_local/COSMOSAC\" && git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git \"$HOME/.vcw_local/COSMOSAC\" && git -C \"$HOME/.vcw_local/COSMOSAC\" sparse-checkout set profiles/VT2005",
+      install_linux: "mkdir -p \"$HOME/.vcw_local\" && rm -rf \"$HOME/.vcw_local/COSMOSAC\" && git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git \"$HOME/.vcw_local/COSMOSAC\" && git -C \"$HOME/.vcw_local/COSMOSAC\" sparse-checkout set profiles/VT2005",
+      install_windows: "New-Item -ItemType Directory -Force \"$HOME\\.vcw_local\" | Out-Null; if (Test-Path \"$HOME\\.vcw_local\\COSMOSAC\") { Remove-Item -Recurse -Force \"$HOME\\.vcw_local\\COSMOSAC\" }; git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git \"$HOME\\.vcw_local\\COSMOSAC\"; git -C \"$HOME\\.vcw_local\\COSMOSAC\" sparse-checkout set profiles/VT2005"
+    },
+    {
+      key: "opencosmors",
+      title: "openCOSMO-RS (openCOSMORS24a)",
+      required: false,
+      role: "Continuum solvation solver plus TU Hamburg ORCA .orcacosmo solvent and solute reference profiles.",
+      install_mac: "uv sync --extra cosmors --inexact && mkdir -p \"$HOME/.vcw_local\" && rm -rf \"$HOME/.vcw_local/openCOSMO-RS_py\" && git clone --depth 1 --filter=blob:none --sparse https://github.com/TUHH-TVT/openCOSMO-RS_py.git \"$HOME/.vcw_local/openCOSMO-RS_py\" && git -C \"$HOME/.vcw_local/openCOSMO-RS_py\" sparse-checkout set tests/COSMO_ORCA",
+      install_linux: "uv sync --extra cosmors --inexact && mkdir -p \"$HOME/.vcw_local\" && rm -rf \"$HOME/.vcw_local/openCOSMO-RS_py\" && git clone --depth 1 --filter=blob:none --sparse https://github.com/TUHH-TVT/openCOSMO-RS_py.git \"$HOME/.vcw_local/openCOSMO-RS_py\" && git -C \"$HOME/.vcw_local/openCOSMO-RS_py\" sparse-checkout set tests/COSMO_ORCA",
+      install_windows: "uv sync --extra cosmors --inexact; New-Item -ItemType Directory -Force \"$HOME\\.vcw_local\" | Out-Null; if (Test-Path \"$HOME\\.vcw_local\\openCOSMO-RS_py\") { Remove-Item -Recurse -Force \"$HOME\\.vcw_local\\openCOSMO-RS_py\" }; git clone --depth 1 --filter=blob:none --sparse https://github.com/TUHH-TVT/openCOSMO-RS_py.git \"$HOME\\.vcw_local\\openCOSMO-RS_py\"; git -C \"$HOME\\.vcw_local\\openCOSMO-RS_py\" sparse-checkout set tests/COSMO_ORCA"
+    },
+    {
+      key: "gromacs",
+      title: "GROMACS (gmx solvate / grompp)",
+      required: false,
+      role: "Explicit 4-site TIP4P/Ice box packing in Stage 3 paired with automated ligand .itp/.top exports.",
+      install_mac: "brew install gromacs",
+      install_linux: "sudo apt-get update && sudo apt-get install -y gromacs",
+      install_windows: "winget install --id GROMACS.GROMACS -e"
+    },
+    {
+      key: "orca",
+      title: "ORCA 6 quantum chemistry",
+      required: false,
+      role: "Stage 2 exports ready-to-run ORCA 6 .inp decks built in; local binary execution is optional.",
+      install_mac: "Optional: Stage 2 exports .inp decks built in (or add local orca binary from https://orcaforum.kofo.mpg.de to PATH)",
+      install_linux: "Optional: Stage 2 exports .inp decks built in (or add local orca binary from https://orcaforum.kofo.mpg.de to PATH)",
+      install_windows: "Optional: Stage 2 exports .inp decks built in (or add local orca.exe from https://orcaforum.kofo.mpg.de to PATH)",
+      isNoteOnly: true
+    }
+  ];
+
+  function openEngineModal(focusKey, depErrorPayload) {
+    const alertBox = $("engine-modal-alert");
+    const alertText = $("engine-modal-alert-text");
+    const fb = $("engine-copy-feedback");
+    if (fb) fb.textContent = "";
+
+    if (depErrorPayload && (depErrorPayload.message || depErrorPayload.missing_package)) {
+      setDismissibleBox(
+        alertBox,
+        alertText,
+        depErrorPayload.message || ("Required package '" + depErrorPayload.missing_package + "' is missing."),
+        "modal-alert",
+        false
+      );
+    } else {
+      setDismissibleBox(alertBox, alertText, "", "modal-alert", false);
+    }
+
+    const grid = $("engine-guide-grid");
+    if (grid) {
+      grid.innerHTML = DEFAULT_ENGINE_CARDS.map(function (card) {
+        const srv = (state.enginesDetail && state.enginesDetail[card.key]) || {};
+        const req = srv.required !== undefined ? Boolean(srv.required) : card.required;
+        let avail = srv.available !== undefined ? Boolean(srv.available) : false;
+        if (card.key === "rdkit") avail = state.systemStatus.rdkitAvailable;
+        if (card.key === "lightgbm") avail = state.systemStatus.lightgbmAvailable;
+        if (card.key === "cosmo_sac_vt2005") avail = state.systemStatus.vt2005Available;
+        if (card.key === "opencosmors") avail = state.systemStatus.opencosmorsAvailable && state.systemStatus.waterOrcacosmoAvailable;
+        if (card.key === "gromacs") avail = state.systemStatus.gmxAvailable;
+        if (card.key === "orca") avail = state.systemStatus.orcaAvailable;
+
+        let statusBadge = "";
+        if (card.key === "orca" && !avail) {
+          statusBadge = '<span class="prov-badge prov-orca">.inp deck export ready</span>';
+        } else if (card.key === "opencosmors" && state.systemStatus.opencosmorsAvailable && !state.systemStatus.waterOrcacosmoAvailable) {
+          statusBadge = '<span class="prov-badge prov-lit">Solver ready (add .orcacosmo)</span>';
+        } else if (avail) {
+          statusBadge = '<span class="prov-badge prov-cosmosac">Detected</span>';
+        } else if (req) {
+          statusBadge = '<span class="prov-badge prov-alert">Install required</span>';
+        } else {
+          statusBadge = '<span class="prov-badge prov-lit">Optional</span>';
+        }
+
+        const tierTag = req ? "Auto-detected (required)" : "Auto-detected (optional)";
+        const roleTxt = srv.role || card.role;
+        const macCmd = (srv.install_mac || srv.install_hint || card.install_mac).trim();
+        const linuxCmd = (srv.install_linux || card.install_linux || macCmd).trim();
+        const winCmd = (srv.install_windows || card.install_windows).trim();
+        const canCopy = !card.isNoteOnly && macCmd.indexOf("Optional:") !== 0;
+        const highlight = focusKey && String(focusKey).toLowerCase().indexOf(card.key.split("_")[0]) !== -1
+          ? " is-highlighted"
+          : "";
+
+        return (
+          '<div class="engine-guide-card' + highlight + '">' +
+            '<div class="engine-card-top">' +
+              "<strong>" + esc(card.title) + "</strong>" +
+              statusBadge +
+            "</div>" +
+            '<div class="muted-meta">' + esc(tierTag) + "</div>" +
+            '<p class="helper-note">' + esc(roleTxt) + "</p>" +
+            renderOsCommandBoxes({ install_mac: macCmd, install_linux: linuxCmd, install_windows: winCmd }, canCopy) +
+          "</div>"
+        );
+      }).join("");
+    }
+    openModal("engine-modal");
+    scheduleModalAutoRefresh();
+  }
+
+  function setEngineBadge(id, text, stateClass) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = text;
+    el.className = "engine-badge " + stateClass;
+  }
+
+  function engineFlag(data, flatKeys, engineKey) {
+    const flat = pick(data, flatKeys);
+    if (flat !== null) return Boolean(flat);
+    const eng = data && data.engines ? data.engines[engineKey] : null;
+    if (eng && typeof eng === "object") return Boolean(eng.available);
+    return Boolean(eng);
+  }
+
+  async function refreshSystemStatus(opts) {
+    const options = opts || {};
+    try {
+      const data = await apiFetch("/api/system/status");
+      const rdkitOk = engineFlag(data, ["rdkit_available"], "rdkit");
+      const lgbmOk = engineFlag(data, ["lightgbm_available"], "lightgbm");
+      const vtOk = engineFlag(data, ["vt2005_available"], "cosmo_sac_vt2005");
+      const cosmoOk = engineFlag(data, ["opencosmors_available"], "opencosmors");
+      const waterOrcaOk = Boolean(
+        data.water_orcacosmo_available ??
+        (data.engines && data.engines.opencosmors && data.engines.opencosmors.water_orcacosmo_available)
+      );
+      const gmxOk = engineFlag(data, ["gromacs_available", "gmx_available"], "gromacs");
+      const orcaOk = engineFlag(data, ["orca_available"], "orca");
+      const orcaMode = data.orca_mode || (data.engines && data.engines.orca && data.engines.orca.mode) || (orcaOk ? "binary_ready" : "inp_deck_export");
+      const osLabel = data.os_label || "Host";
+
+      state.enginesDetail = data.engines || {};
+      state.systemStatus = {
+        isLocalhost: Boolean(data.is_localhost),
+        rdkitAvailable: rdkitOk,
+        lightgbmAvailable: lgbmOk,
+        vt2005Available: vtOk,
+        gmxAvailable: gmxOk,
+        opencosmorsAvailable: cosmoOk,
+        waterOrcacosmoAvailable: waterOrcaOk,
+        orcaAvailable: orcaOk,
+        orcaMode: orcaMode,
+        osLabel: osLabel
+      };
+
+      setEngineBadge("badge-rdkit", rdkitOk ? "RDKit: detected" : "RDKit: missing", rdkitOk ? "is-ready" : "is-missing");
+      setEngineBadge("badge-lightgbm", lgbmOk ? "LightGBM: detected" : "LightGBM: missing", lgbmOk ? "is-ready" : "is-missing");
+      setEngineBadge("badge-vt2005", vtOk ? "COSMO-SAC: detected" : "COSMO-SAC: optional", vtOk ? "is-ready" : "is-optional");
+      setEngineBadge(
+        "badge-opencosmors",
+        cosmoOk ? (waterOrcaOk ? "openCOSMO-RS: profiles ready" : "openCOSMO-RS: detected") : "openCOSMO-RS: optional",
+        cosmoOk ? "is-ready" : "is-optional"
+      );
+      setEngineBadge("badge-gromacs", gmxOk ? "GROMACS: detected" : "GROMACS: optional", gmxOk ? "is-ready" : "is-optional");
+      setEngineBadge(
+        "badge-orca",
+        orcaOk || orcaMode === "binary_ready" ? "ORCA 6: detected" : "ORCA 6: .inp export",
+        orcaOk || orcaMode === "binary_ready" ? "is-ready" : "is-export"
+      );
+      const osBadge = $("badge-os");
+      osBadge.textContent = "OS: " + osLabel;
+      osBadge.className = "engine-badge engine-os is-ready";
+
+      $("s3-gmx-pill").textContent = gmxOk ? "TIP4P/Ice: auto gmx solvate" : "TIP4P/Ice: pre-MD shell (gmx optional)";
+      $("stage2-run-orca-wrap").hidden = !(orcaOk && state.systemStatus.isLocalhost);
+      $("btn-open-terminal").hidden = !state.systemStatus.isLocalhost;
+
+      const preflight = data.preflight || null;
+      const readyNow = preflight
+        ? Boolean(preflight.ready_to_work)
+        : Boolean(rdkitOk && lgbmOk);
+
+      const wasBlocked = state.preflight.readyToWork === false;
+      state.preflight = {
+        readyToWork: readyNow,
+        verified: preflight ? Boolean(preflight.verified) : readyNow,
+        alreadyVerified: preflight ? Boolean(preflight.already_verified) : readStoredPreflightOk(),
+        missingRequired: preflight && Array.isArray(preflight.missing_required) ? preflight.missing_required : [],
+        deletedOptional: preflight && Array.isArray(preflight.deleted_optional) ? preflight.deleted_optional : []
+      };
+
+      if (!readyNow) {
+        presentPreflightModal(
+          preflight || {
+            ready_to_work: false,
+            missing_package: !rdkitOk ? "rdkit" : "lightgbm",
+            message: "Required Python dependencies are missing. Run uv sync in your terminal."
+          },
+          { fromStartup: true }
+        );
+      } else {
+        writeStoredPreflightOk(true);
+        setWorkspaceLocked(false);
+        const pfModal = $("preflight-modal");
+        if (wasBlocked && pfModal && !pfModal.hidden) {
+          closeModal("preflight-modal");
+          showBanner("All required files and dependencies verified. Workspace ready.", "ok");
+        } else if (options.openManualCheck) {
+          presentPreflightModal(preflight || { ready_to_work: true }, { fromManual: true });
+        }
+        if ((options.fromFocus || options.fromRecheck || wasBlocked) && !state.demoData.vendorCatalogCsv) {
+          await loadDemoDataBundle(false);
+        }
+      }
+
+      const engModal = $("engine-modal");
+      if (engModal && !engModal.hidden && (options.fromRecheck || options.fromFocus)) {
+        openEngineModal("", null);
+      }
+      return data;
+    } catch (err) {
+      if (err.status === undefined) {
+        showBanner("Cannot reach the local workspace API. Check that run_workspace.py is running.", "error");
+      }
+      return null;
+    }
+  }
+
+  async function loadDemoDataBundle(showErrorOnFail) {
+    try {
+      const d = await apiFetch("/api/demo-data");
+      state.demoData.vendorCatalogCsv = d.demo_vendor_catalog_csv || d.catalog_csv || "";
+      state.demoData.pubchemBenchmarkCsv = d.pubchem_cryo_benchmark_csv || "";
+      state.demoData.samplePlateCsv = d.sample_96well_upload_csv || d.sample_plate_csv || "";
+      state.demoData.hopkinsCwrCsv = d.hopkins2012_cwr_benchmark_csv || "";
+      state.demoData.literatureVitrificationCsv = d.literature_vitrification_csv || d.literature_csv || "";
+      if (state.demoData.vendorCatalogCsv && !$("stage1-csv-input").value.trim()) {
+        $("stage1-csv-input").value = state.demoData.vendorCatalogCsv;
+      }
+      if (!state.stage4Result && state.demoData.literatureVitrificationCsv) {
+        renderCalibrationFromCsvText(state.demoData.literatureVitrificationCsv);
+      }
+      syncStageFlowButtons();
+      return d;
+    } catch (err) {
+      if (showErrorOnFail && !isQuietError(err)) {
+        showBanner(err.message, "error");
+      }
+      return null;
+    }
+  }
+
+  /* Tabs and cross-stage progression */
+  function scrollWorkspaceTop() {
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      try {
+        window.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
+      } catch (_e) {
+        window.scrollTo(0, 0);
+      }
+    }
+  }
+
+  function isStage1Ready() {
+    const cands = stage1Candidates();
+    return Boolean(
+      cands &&
+      cands.length > 0 &&
+      state.stage1Signature &&
+      state.stage1Signature === currentStage1Signature()
+    );
+  }
+
+  function isStage2Ready() {
+    const recs = getStage2Records();
+    return Boolean(
+      isStage1Ready() &&
+      state.stage2Result &&
+      recs.length > 0 &&
+      state.stage2ForRunId === state.stage1RunId &&
+      state.stage2Signature === currentStage2Signature()
+    );
+  }
+
+  function isStage3Ready() {
+    const recs = getStage3Records();
+    return Boolean(
+      isStage1Ready() &&
+      state.stage3Result &&
+      recs.length > 0 &&
+      state.stage3ForRunId === state.stage1RunId &&
+      state.stage3Signature === currentStage3Signature()
+    );
+  }
+
+  function isStage1SignatureFresh() {
+    return Boolean(
+      state.stage1Result &&
+      state.stage1Signature &&
+      state.stage1Signature === currentStage1Signature()
+    );
+  }
+
+  const SIGMA_MULTI_PALETTE = [
+    "#2563eb",
+    "#dc2626",
+    "#7c3aed",
+    "#d97706",
+    "#059669",
+    "#db2777",
+    "#4f46e5",
+    "#ea580c",
+    "#0284c7",
+    "#9333ea",
+    "#65a30d",
+    "#be123c",
+    "#0891b2",
+    "#b45309",
+    "#1d4ed8",
+    "#c026d3",
+    "#15803d",
+    "#b91c1c",
+    "#4338ca",
+    "#a16207",
+    "#0369a1",
+    "#6d28d9",
+    "#be185d",
+    "#374151"
+  ];
+
+  function getStage2ProfileEntries() {
+    const recs = getStage2Records();
+    const entries = [];
+    for (let i = 0; i < recs.length; i++) {
+      const r = recs[i];
+      if (r && Array.isArray(r.sigma_profile) && r.sigma_profile.length > 0) {
+        entries.push({
+          rec: r,
+          idx: i,
+          color: SIGMA_MULTI_PALETTE[entries.length % SIGMA_MULTI_PALETTE.length]
+        });
+      }
+    }
+    return entries;
+  }
+
+  function canInspectAllStage2Profiles() {
+    return Boolean(isStage2Ready() && getStage2ProfileEntries().length > 0);
+  }
+
+  function syncStageFlowButtons() {
+    const busy = Boolean(state.pipelineBusy || state.flowAdvancing || state.customMixBusy);
+    const b2 = $("btn-next-stage2");
+    const b3 = $("btn-next-stage3");
+    const b4 = $("btn-next-stage4");
+    if (b2) b2.disabled = busy || !isStage1Ready();
+    if (b3) b3.disabled = busy || !isStage2Ready();
+    if (b4) b4.disabled = busy || !isStage3Ready();
+
+    const s2Entries = isStage2Ready() ? getStage2ProfileEntries() : [];
+    const s2CanInspect = s2Entries.length > 0;
+    const wasInspectAll = Boolean(state.stage2InspectAll);
+    if (!s2CanInspect && state.stage2InspectAll) {
+      state.stage2InspectAll = false;
+    }
+    const inspectAllBtn = $("btn-s2-inspect-all");
+    if (inspectAllBtn) {
+      const enabled = !busy && s2CanInspect;
+      const active = Boolean(enabled && state.stage2InspectAll);
+      inspectAllBtn.disabled = !enabled;
+      inspectAllBtn.classList.toggle("is-active", active);
+      inspectAllBtn.setAttribute("aria-pressed", active ? "true" : "false");
+      if (active) {
+        inspectAllBtn.textContent = "Single-compound view (" + s2Entries.length + " overlaid)";
+      } else if (s2CanInspect) {
+        inspectAllBtn.textContent = "Inspect all Stage 1 compounds (" + s2Entries.length + ")";
+      } else {
+        inspectAllBtn.textContent = "Inspect all Stage 1 compounds";
+      }
+    }
+    if (wasInspectAll && !state.stage2InspectAll) {
+      const multiLegend = $("s2-multi-legend");
+      if (multiLegend) multiLegend.hidden = true;
+      const singleLegend = $("s2-single-legend");
+      if (singleLegend) singleLegend.hidden = false;
+      const singleSoluteItem = $("s2-legend-solute-item");
+      if (singleSoluteItem) singleSoluteItem.hidden = false;
+      if (state.activeTab === "stage2") drawSigmaCanvas();
+    }
+
+    const dlClean = $("btn-download-clean-csv");
+    if (dlClean) {
+      dlClean.disabled = busy || !isStage1Ready() || !(state.stage1Result && state.stage1Result.clean_csv);
+    }
+    const dlQuar = $("btn-download-quarantined-csv");
+    if (dlQuar) {
+      const quarRows = state.stage1Result && Array.isArray(state.stage1Result.quarantined) ? state.stage1Result.quarantined : [];
+      dlQuar.disabled = busy || !isStage1SignatureFresh() || quarRows.length === 0 || !(state.stage1Result && state.stage1Result.quarantined_csv);
+    }
+  }
+
+  function updateStageTabProgress() {
+    const s1Fresh = isStage1Ready();
+    const s1Count = s1Fresh ? state.stage1Result.candidates.length : 0;
+    const s2Fresh = isStage2Ready();
+    const s2Recs = s2Fresh ? getStage2Records() : [];
+    const s2Verified = s2Recs.filter(function (r) { return recordProvenance(r) !== "pending_external_qc"; }).length;
+    const s3Fresh = isStage3Ready();
+    const s3Count = s3Fresh ? getStage3Records().length : 0;
+    const s4Fresh = Boolean(state.stage4Result && state.stage4ForRunId === state.stage1RunId && s1Fresh);
+    const s4Count = s4Fresh && Array.isArray(state.stage4Result.wells) ? state.stage4Result.wells.length : 0;
+
+    const specs = [
+      ["tab-stage1", "step-label-stage1", s1Fresh && s1Count > 0, s1Fresh ? ("Stage 01 | " + s1Count + " kept") : "Stage 01"],
+      ["tab-stage2", "step-label-stage2", s2Fresh && s2Recs.length > 0, s2Fresh ? ("Stage 02 | " + s2Verified + "/" + s2Recs.length + " profiles") : "Stage 02"],
+      ["tab-stage3", "step-label-stage3", s3Fresh && s3Count > 0, s3Fresh ? ("Stage 03 | " + s3Count + " boxes") : "Stage 03"],
+      ["tab-stage4", "step-label-stage4", s4Fresh && s4Count > 0, s4Fresh ? ("Stage 04 | " + s4Count + " wells") : "Stage 04"]
+    ];
+    specs.forEach(function (item) {
+      const tabEl = $(item[0]);
+      const lblEl = $(item[1]);
+      if (tabEl) tabEl.classList.toggle("is-done", item[2]);
+      if (lblEl) lblEl.textContent = item[3];
+    });
+    syncStageFlowButtons();
+  }
+
+  function switchTab(tabId) {
+    state.activeTab = tabId;
+    document.querySelectorAll(".stage-tab").forEach(function (btn) {
+      const active = btn.getAttribute("data-tab") === tabId;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    ["stage1", "stage2", "stage3", "stage4"].forEach(function (id) {
+      const panel = $("panel-" + id);
+      panel.hidden = id !== tabId;
+      panel.classList.toggle("is-active", id === tabId);
+    });
+    if (tabId === "stage2") {
+      refreshSmilesDatalist();
+      drawSigmaCanvas();
+    } else if (tabId === "stage3") {
+      ensureViewer3dLoop();
+      drawViewer3dFrame();
+    } else if (tabId === "stage4") {
+      syncCustomPourSoluteOptions();
+      renderPlateSvg();
+    }
+    syncStageFlowButtons();
+  }
+
+  const STAGE_FLOW_BUTTON_IDS = ["btn-next-stage2", "btn-next-stage3", "btn-next-stage4", "btn-s2-inspect-all"];
+
+  function setStageFlowButtonsDisabled(disabled) {
+    if (disabled) {
+      STAGE_FLOW_BUTTON_IDS.forEach(function (id) {
+        const el = $(id);
+        if (el) el.disabled = true;
+      });
+    } else {
+      syncStageFlowButtons();
+    }
+  }
+
+  function setFlowButtonLabel(labelId, text) {
+    const el = $(labelId);
+    if (el) el.textContent = text;
+  }
+
+  function parseNumericField(id, emptyFallback, asInt) {
+    const raw = String($(id).value ?? "").trim();
+    if (!raw) return emptyFallback;
+    const parsed = asInt ? parseInt(raw, 10) : parseFloat(raw);
+    return Number.isNaN(parsed) ? emptyFallback : parsed;
+  }
+
+  async function runStage(btnId, busyText, idleText, url, payload, onResult, okText) {
+    if (state.pipelineBusy || state.customMixBusy) return false;
+    const isStage4 = url.indexOf("stage4") !== -1;
+    if (!isStage4 && state.systemStatus.rdkitAvailable === false) {
+      presentPreflightModal({
+        ready_to_work: false,
+        missing_package: "rdkit",
+        message: "RDKit is required for Stages 1 to 3. Paste 'uv sync' in your terminal and click Re-check files now."
+      });
+      return false;
+    }
+    if (isStage4 && state.systemStatus.lightgbmAvailable === false) {
+      presentPreflightModal({
+        ready_to_work: false,
+        missing_package: "lightgbm",
+        message: "LightGBM is required for Stage 4 recipe scoring. Paste 'uv sync' in your terminal and click Re-check files now."
+      });
+      return false;
+    }
+    state.pipelineBusy = true;
+    const btn = $(btnId);
+    btn.disabled = true;
+    setStageFlowButtonsDisabled(true);
+    btn.textContent = busyText;
+    showBanner("", "");
+    try {
+      const res = await apiFetch(url, { method: "POST", body: payload });
+      onResult(res);
+      showBanner(okText(res), "ok");
+      return true;
+    } catch (err) {
+      if (!isQuietError(err)) showBanner(err.message, "error");
+      return false;
+    } finally {
+      state.pipelineBusy = false;
+      btn.disabled = false;
+      if (!state.flowAdvancing) setStageFlowButtonsDisabled(false);
+      btn.textContent = idleText;
+    }
+  }
+
+  function stage1Candidates() {
+    return state.stage1Result && Array.isArray(state.stage1Result.candidates) ? state.stage1Result.candidates : null;
+  }
+
+  function currentStage1Signature() {
+    const csvText = $("stage1-csv-input").value.trim();
+    return JSON.stringify([
+      csvText,
+      parseNumericField("s1-max-pen-mw", 180.0, false),
+      parseNumericField("s1-max-logp", 0.5, false),
+      parseNumericField("s1-min-hbonds", 1, true),
+      parseNumericField("s1-max-extra-mw", 600.0, false)
+    ]);
+  }
+
+  function currentStage2Signature() {
+    return JSON.stringify([
+      state.stage1RunId,
+      Boolean(state.systemStatus.orcaAvailable && $("stage2-run-orca").checked),
+      state.orcaFiles.map(function (f) {
+        return [f.name, f.size, String(f.smiles || "").trim(), String(f.text || "")];
+      })
+    ]);
+  }
+
+  function currentStage3Signature() {
+    return JSON.stringify([
+      state.stage1RunId,
+      Boolean(state.systemStatus.gmxAvailable)
+    ]);
+  }
+
+  /* Stage 1: catalog curation */
+  async function executeStage1() {
+    const csvText = $("stage1-csv-input").value.trim();
+    if (!csvText) {
+      showBanner("Paste catalog rows or click Load 22-compound demo catalog first.", "error");
+      return false;
+    }
+    const sig = currentStage1Signature();
+    const payload = {
+      csv_text: csvText,
+      max_penetrating_mw: parseNumericField("s1-max-pen-mw", 180.0, false),
+      max_penetrating_logp: parseNumericField("s1-max-logp", 0.5, false),
+      min_h_bonds: parseNumericField("s1-min-hbonds", 1, true),
+      max_extracellular_mw: parseNumericField("s1-max-extra-mw", 600.0, false)
+    };
+    return await runStage("btn-run-stage1", "Running RDKit curation...", "Execute Stage 1 filter", "/api/pipeline/stage1", payload,
+      function (res) {
+        state.stage1Result = res;
+        state.stage1RunId += 1;
+        state.stage1Signature = sig;
+        renderStage1Result(res);
+        refreshSmilesDatalist();
+        syncCustomPourSoluteOptions();
+        updateStageTabProgress();
+      },
+      function (res) { return "Stage 1 complete: " + (res.candidates || []).length + " cryoprotectant candidates retained."; });
+  }
+
+  function renderStage1Result(res) {
+    const candidates = res.candidates || [];
+    const quarantined = res.quarantined || [];
+    const penCount = candidates.filter(function (c) { return c.cryo_role === "penetrating_solute"; }).length;
+    const extraCount = candidates.filter(function (c) { return c.cryo_role === "extracellular_protectant"; }).length;
+
+    $("kpi-s1-total").textContent = String(res.total_rows ?? (candidates.length + quarantined.length));
+    $("kpi-s1-retained").textContent = String(candidates.length);
+    $("kpi-s1-pen").textContent = String(penCount);
+    $("kpi-s1-extra").textContent = String(extraCount);
+    $("kpi-s1-quar").textContent = String(quarantined.length);
+
+    $("btn-download-clean-csv").disabled = candidates.length === 0 || !res.clean_csv;
+    $("btn-download-quarantined-csv").disabled = quarantined.length === 0 || !res.quarantined_csv;
+    $("s1-retained-caption").textContent =
+      candidates.length + " compounds kept (" + penCount + " penetrating, " + extraCount + " extracellular). Properties computed by RDKit.";
+    $("s1-quarantine-badge").textContent = quarantined.length + " rows";
+    $("s2-candidate-source").textContent = candidates.length > 0
+      ? ("Active Stage 1 input: " + candidates.length + " curated compounds (" + penCount + " penetrating, " + extraCount + " extracellular).")
+      : "Zero Stage 1 candidates passed curation. Relax Stage 1 bounds or load another catalog.";
+
+    const grid = $("stage1-cards-grid");
+    if (candidates.length === 0) {
+      grid.innerHTML = '<div class="empty-state-card">No compounds passed the current Stage 1 thresholds.</div>';
+    } else {
+      grid.innerHTML = candidates.map(function (c) {
+        const isExtra = c.cryo_role === "extracellular_protectant";
+        const safeSvg = sanitizeSvgMarkup(c.svg_2d);
+        const hbonds = Number(c.hbd || 0) + Number(c.hba || 0);
+        return (
+          '<article class="' + (isExtra ? "mol-card molecule-card is-extracellular" : "mol-card molecule-card") + '">' +
+            '<div class="mol-card-top">' +
+              "<div>" +
+                '<div class="mol-name">' + esc(c.chemical_name || c.name) + "</div>" +
+                '<div class="muted-meta mono">' + esc(c.catalog_id || "") + "</div>" +
+              "</div>" +
+              '<span class="role-badge ' + (isExtra ? "role-extracellular" : "role-penetrating") + '">' +
+                (isExtra ? "Extracellular" : "Penetrating") + "</span>" +
+            "</div>" +
+            '<div class="mol-svg-frame chem-svg-well">' + (safeSvg || '<span class="muted-meta">2D drawing not available</span>') + "</div>" +
+            '<div class="mol-smiles mono" title="' + esc(c.canonical_smiles) + '">' + esc(c.canonical_smiles) + "</div>" +
+            '<div class="mol-props-grid">' +
+              '<div class="mol-prop-item"><span>MW</span><strong>' + fmtNum(c.mw, 1) + "</strong></div>" +
+              '<div class="mol-prop-item"><span>LogP</span><strong>' + fmtNum(c.logp, 2) + "</strong></div>" +
+              '<div class="mol-prop-item"><span>HBD/A</span><strong>' + esc(c.hbd) + "/" + esc(c.hba) + " (" + hbonds + ")</strong></div>" +
+              '<div class="mol-prop-item"><span>TPSA</span><strong>' + fmtNum(c.tpsa, 1) + "</strong></div>" +
+            "</div>" +
+            '<div class="prov-row">' + provBadge("computed_rdkit") + "</div>" +
+          "</article>"
+        );
+      }).join("");
+    }
+
+    const qBody = $("stage1-quarantine-tbody");
+    if (quarantined.length === 0) {
+      qBody.innerHTML = '<tr><td colspan="4" class="empty-cell">No compounds quarantined.</td></tr>';
+    } else {
+      qBody.innerHTML = quarantined.map(function (q) {
+        return (
+          "<tr>" +
+            '<td class="mono">' + esc(q.row_number ?? "-") + "</td>" +
+            "<td>" + esc(q.chemical_name || q.catalog_id || "-") + "</td>" +
+            '<td class="mono">' + esc(q.raw_smiles || "-") + "</td>" +
+            '<td><span class="prov-badge prov-alert">' + esc(q.reason_code || "QUARANTINED") + "</span> " +
+              '<span class="muted-meta">' + esc(q.reason_detail || q.matched_rule || "") + "</span></td>" +
+          "</tr>"
+        );
+      }).join("");
+    }
+  }
+
+  /* Stage 2: sigma profiles, COSMO-SAC and openCOSMO-RS */
+  function refreshSmilesDatalist() {
+    let dl = $("s2-smiles-datalist");
+    if (!dl) {
+      dl = document.createElement("datalist");
+      dl.id = "s2-smiles-datalist";
+      document.body.appendChild(dl);
+    }
+    const opts = [{ smiles: "O", name: "Water" }];
+    (stage1Candidates() || []).forEach(function (c) {
+      opts.push({ smiles: c.canonical_smiles, name: c.chemical_name });
+    });
+    dl.innerHTML = opts.map(function (o) {
+      return '<option value="' + esc(o.smiles) + '">' + esc(o.name) + "</option>";
+    }).join("");
+  }
+
+  function guessSmilesForFile(fileName) {
+    let stem = fileName.toLowerCase().replace(/\.orcacosmo$/, "");
+    stem = stem.replace(/_cnfs\d+_c\d+$/, "").replace(/_c\d+$/, "").replace(/_conf\d+$/, "");
+    stem = stem.replace(/^[a-z0-9]+_\d+_/, "");
+    const base = stem.replace(/[^a-z0-9]/g, "");
+    if (base === "water" || base === "h2o") return "O";
+    const cands = stage1Candidates() || [];
+    for (let i = 0; i < cands.length; i++) {
+      const nm = String(cands[i].chemical_name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (nm && nm === base) return cands[i].canonical_smiles;
+    }
+    return "";
+  }
+
+  function renderOrcaFileTable() {
+    const tbody = $("s2-orca-file-tbody");
+    if (state.orcaFiles.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="3" class="empty-cell">No .orcacosmo files added.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = state.orcaFiles.map(function (f, idx) {
+      return (
+        "<tr>" +
+          '<td class="mono">' + esc(f.name) + "</td>" +
+          '<td class="mono">' + (f.size / 1024).toFixed(1) + " KB</td>" +
+          '<td><input type="text" class="select-input mono" list="s2-smiles-datalist" data-orca-file-idx="' + idx +
+            '" value="' + esc(f.smiles) + '" placeholder="SMILES, for example O for water" aria-label="SMILES for ' + esc(f.name) + '"></td>' +
+        "</tr>"
+      );
+    }).join("");
+  }
+
+  function addOrcaFiles(fileList) {
+    const files = Array.from(fileList || []);
+    const rejected = [];
+    const readers = files.map(function (file) {
+      return new Promise(function (resolve) {
+        if (!/\.orcacosmo$/i.test(file.name)) {
+          rejected.push(file.name + " (not .orcacosmo)");
+          resolve(null);
+          return;
+        }
+        if (file.size > MAX_ORCA_FILE_BYTES) {
+          rejected.push(file.name + " (over 2 MB)");
+          resolve(null);
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = function (ev) {
+          resolve({ name: file.name, size: file.size, text: String(ev.target.result || ""), smiles: guessSmilesForFile(file.name) });
+        };
+        reader.onerror = function () {
+          rejected.push(file.name + " (could not be read)");
+          resolve(null);
+        };
+        reader.readAsText(file);
+      });
+    });
+    Promise.all(readers).then(function (results) {
+      let addedCount = 0;
+      results.forEach(function (r) {
+        if (!r) return;
+        if (state.orcaFiles.length >= MAX_ORCA_FILES) {
+          rejected.push(r.name + " (limit is 20 files)");
+          return;
+        }
+        state.orcaFiles.push(r);
+        addedCount += 1;
+      });
+      renderOrcaFileTable();
+      updateStageTabProgress();
+      if (rejected.length > 0) {
+        showBanner("Some files were not added: " + rejected.join(", ") + ".", "error");
+      } else if (addedCount > 0) {
+        showBanner(
+          "Loaded " + addedCount + " .orcacosmo profile" + (addedCount === 1 ? "" : "s") +
+            ". Confirm SMILES mapping and click Execute Stage 2 solvation.",
+          "ok"
+        );
+      }
+    });
+  }
+
+  function buildUploadedProfiles() {
+    const out = {};
+    const unmapped = [];
+    const duplicates = [];
+    state.orcaFiles.forEach(function (f) {
+      const smi = String(f.smiles || "").trim();
+      if (!smi) {
+        unmapped.push(f.name);
+      } else if (Object.prototype.hasOwnProperty.call(out, smi)) {
+        if (duplicates.indexOf(smi) === -1) duplicates.push(smi);
+      } else {
+        out[smi] = f.text;
+      }
+    });
+    return { profiles: out, unmapped: unmapped, duplicates: duplicates };
+  }
+
+  async function executeStage2() {
+    if (state.pipelineBusy) return false;
+    const uploads = buildUploadedProfiles();
+    if (uploads.unmapped.length > 0) {
+      showBanner("Pick a SMILES for each .orcacosmo file before running Stage 2: " + uploads.unmapped.join(", "), "error");
+      return false;
+    }
+    if (uploads.duplicates.length > 0) {
+      showBanner(
+        "Keep one lowest-energy .orcacosmo conformer per SMILES (duplicate mappings: " + uploads.duplicates.join(", ") + ").",
+        "error"
+      );
+      return false;
+    }
+    if (!(await ensureFreshStage1ForButton("btn-run-stage2", "Execute Stage 2 solvation"))) return false;
+    const activeRunId = state.stage1RunId;
+    const activeS2Sig = currentStage2Signature();
+    const payload = {
+      candidates: stage1Candidates(),
+      temps_k: [298.15, 253.15]
+    };
+    if (Object.keys(uploads.profiles).length > 0) payload.uploaded_orcacosmo = uploads.profiles;
+    if (state.systemStatus.orcaAvailable && $("stage2-run-orca").checked) payload.run_orca = true;
+
+    return await runStage("btn-run-stage2", "Computing activity coefficients...", "Execute Stage 2 solvation", "/api/pipeline/stage2", payload,
+      function (res) {
+        state.stage2InspectAll = false;
+        state.stage2Result = res;
+        state.stage2ForRunId = activeRunId;
+        state.stage2Signature = activeS2Sig;
+        renderStage2Result(res);
+        updateStageTabProgress();
+        if (res && Array.isArray(res.deleted_engine_alert) && res.deleted_engine_alert.length > 0) {
+          presentPreflightModal(
+            { ready_to_work: true, deleted_optional: res.deleted_engine_alert },
+            { fromError: true }
+          );
+        }
+      },
+      function (res) {
+        if (res && Array.isArray(res.warnings) && res.warnings.length > 0) {
+          return "Stage 2 complete with notes: " + res.warnings.join(" ");
+        }
+        const recs = (res && (res.records || res.results)) || [];
+        return "Stage 2 solvation complete: evaluated " + recs.length + " Stage 1 candidates.";
+      });
+  }
+
+  function getStage2Records() {
+    if (!state.stage2Result) return [];
+    return state.stage2Result.records || state.stage2Result.results || [];
+  }
+
+  function recordProvenance(r) {
+    return pick(r, ["provenance", "engine", "engine_provenance", "status", "data_origin"]) || "pending_external_qc";
+  }
+
+  function lnGammaFor(r, engine, tempTag) {
+    const prov = recordProvenance(r);
+    if (engine === "cosmo_sac") {
+      const v = pick(r, [
+        "cosmo_sac.ln_gamma_" + tempTag, "cosmo_sac_ln_gamma_" + tempTag, "cosmosac_ln_gamma_" + tempTag
+      ]);
+      if (v !== null) return v;
+      return prov === "cosmo_sac_vt2005" ? pick(r, ["ln_gamma_" + tempTag]) : null;
+    }
+    const w = pick(r, [
+      "opencosmors.ln_gamma_" + tempTag, "opencosmors_ln_gamma_" + tempTag, "ocrs_ln_gamma_" + tempTag
+    ]);
+    if (w !== null) return w;
+    return prov === "opencosmors_orca" ? pick(r, ["ln_gamma_" + tempTag]) : null;
+  }
+
+  function lnGammaReason(r, engine) {
+    if (engine === "cosmo_sac") {
+      return pick(r, ["cosmo_sac.reason", "cosmo_sac_reason", "cosmo_sac.null_reason", "null_reason", "reason"]) ||
+        "No local VT-2005 sigma profile was found for this molecule (use Install guide to download VT-2005).";
+    }
+    return pick(r, ["opencosmors.reason", "opencosmors_reason", "opencosmors.null_reason", "opencosmors_null_reason"]) ||
+      "openCOSMO-RS needs real .orcacosmo files for this molecule and for water (use Install guide or upload .orcacosmo).";
+  }
+
+  function formatStage2OptionLabel(r) {
+    const ocrs298 = lnGammaFor(r, "opencosmors", "298k");
+    const sac298 = lnGammaFor(r, "cosmo_sac", "298k");
+    if (isNum(ocrs298) && isNum(sac298)) {
+      return r.chemical_name + " (openCOSMO-RS 298 K: " + Number(ocrs298).toFixed(3) + " | COSMO-SAC: " + Number(sac298).toFixed(3) + ")";
+    }
+    if (isNum(ocrs298)) {
+      return r.chemical_name + " (openCOSMO-RS 298 K: " + Number(ocrs298).toFixed(3) + ")";
+    }
+    if (isNum(sac298)) {
+      return r.chemical_name + " (COSMO-SAC 298 K: " + Number(sac298).toFixed(3) + ")";
+    }
+    const hasProfile = Array.isArray(r.sigma_profile) && r.sigma_profile.length > 0;
+    return r.chemical_name + (hasProfile ? "" : " (pending ORCA .inp)");
+  }
+
+  function renderStage2Result(res) {
+    const records = getStage2Records();
+
+    const sel = $("stage2-compound-select");
+    if (records.length === 0) {
+      sel.innerHTML = '<option value="">No candidates evaluated</option>';
+    } else {
+      sel.innerHTML = records.map(function (r, idx) {
+        return '<option value="' + idx + '">' + esc(formatStage2OptionLabel(r)) + "</option>";
+      }).join("");
+      const firstOcrs = records.findIndex(function (r) { return isNum(lnGammaFor(r, "opencosmors", "298k")) && Array.isArray(r.sigma_profile) && r.sigma_profile.length > 0; });
+      const firstWithProfile = records.findIndex(function (r) { return Array.isArray(r.sigma_profile) && r.sigma_profile.length > 0; });
+      if (firstOcrs >= 0) sel.value = String(firstOcrs);
+      else if (firstWithProfile >= 0) sel.value = String(firstWithProfile);
+    }
+
+    const tbody = $("stage2-table-body");
+    if (records.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="10" class="empty-cell">No solvation records returned.</td></tr>';
+    } else {
+      tbody.innerHTML = records.map(function (r, idx) {
+        const prov = recordProvenance(r);
+        const areaReason = "No sigma profile for this molecule, so surface areas are not available.";
+        const sacReason = lnGammaReason(r, "cosmo_sac");
+        const ocrsReason = lnGammaReason(r, "opencosmors");
+
+        const badges = [];
+        const hasSac = isNum(lnGammaFor(r, "cosmo_sac", "298k")) || isNum(lnGammaFor(r, "cosmo_sac", "253k"));
+        const hasOcrs = isNum(lnGammaFor(r, "opencosmors", "298k")) || isNum(lnGammaFor(r, "opencosmors", "253k"));
+        const sacNote = pick(r, ["cosmo_sac.profile_source", "profile_source"]) || "NIST VT-2005 sigma profile";
+        const ocrsNote = pick(r, ["opencosmors.profile_source", "profile_source"]) || "";
+        if (hasSac) badges.push(provBadge("cosmo_sac_vt2005", null, sacNote));
+        if (hasOcrs) badges.push(provBadge("opencosmors_orca", null, ocrsNote));
+        if (!hasSac && !hasOcrs) badges.push(provBadge(prov === "pending_external_qc" ? "pending_external_qc" : prov));
+
+        const hasDeck = Boolean(r.orca_inp_content);
+        const deckBtn = hasDeck
+          ? '<button type="button" class="' + (prov === "pending_external_qc" ? "btn btn-amber btn-xs" : "btn btn-ghost btn-xs") +
+            '" data-orca-idx="' + idx + '">' + (prov === "pending_external_qc" ? "Get ORCA 6 .inp" : "View .inp") + "</button>"
+          : missingHtml("No ORCA input deck returned.");
+
+        return (
+          "<tr>" +
+            "<td><strong>" + esc(r.chemical_name) + '</strong><div class="muted-meta mono">' + esc(r.canonical_smiles) + "</div></td>" +
+            '<td class="mono">' + numOrMissing(r.hbd_area_a2, 2, areaReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(r.nonpolar_area_a2, 2, areaReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(r.hba_area_a2, 2, areaReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(lnGammaFor(r, "cosmo_sac", "298k"), 3, sacReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(lnGammaFor(r, "cosmo_sac", "253k"), 3, sacReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(lnGammaFor(r, "opencosmors", "298k"), 3, ocrsReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(lnGammaFor(r, "opencosmors", "253k"), 3, ocrsReason) + "</td>" +
+            '<td><div class="prov-row">' + badges.join("") + "</div></td>" +
+            "<td>" + deckBtn + "</td>" +
+          "</tr>"
+        );
+      }).join("");
+    }
+
+    const ternRows = Array.isArray(res && res.ternary_cocktails) ? res.ternary_cocktails : [];
+    const ternVerified = ternRows.filter(function (t) { return t.status !== "pending_external_qc"; }).length;
+    $("s2-ternary-badge").textContent = ternVerified + " / " + ternRows.length + " verified";
+    $("btn-download-ternary-csv").disabled = ternRows.length === 0;
+    const ternBody = $("stage2-ternary-tbody");
+    if (ternRows.length === 0) {
+      ternBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Include at least one penetrating solute and one amide modulator in Stage 1 to evaluate ternary cocktails.</td></tr>';
+    } else {
+      ternBody.innerHTML = ternRows.map(function (t) {
+        const missReason = t.reason || "Ternary solvation needs sigma profiles for CPA, amide, and water.";
+        const badges = [];
+        if (isNum(t.cosmo_sac_ln_gamma_cpa_253k)) badges.push(provBadge("cosmo_sac_vt2005"));
+        if (isNum(t.opencosmors_ln_gamma_cpa_253k)) badges.push(provBadge("opencosmors_orca"));
+        if (badges.length === 0) badges.push(provBadge("pending_external_qc"));
+        const deltaVal = t.synergy_delta_lng_cpa_253k;
+        const deltaHtml = isNum(deltaVal)
+          ? '<span class="' + (Number(deltaVal) < -0.05 ? "accent-green" : "") + '">' + (Number(deltaVal) >= 0 ? "+" : "") + Number(deltaVal).toFixed(3) + "</span>"
+          : missingHtml(missReason);
+        return (
+          "<tr>" +
+            "<td><strong>" + esc(t.penetrating_cpa_name) + "</strong></td>" +
+            "<td>" + esc(t.amide_modulator_name) + "</td>" +
+            '<td class="mono">' + numOrMissing(t.ln_gamma_cpa_253k, 3, missReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(t.ln_gamma_amide_253k, 3, missReason) + "</td>" +
+            '<td class="mono">' + deltaHtml + "</td>" +
+            '<td class="mono">' + numOrMissing(t.water_activity_253k, 3, missReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(t.excess_gibbs_ge_rt_253k, 3, missReason) + "</td>" +
+            '<td><div class="prov-row">' + badges.join("") + "</div></td>" +
+          "</tr>"
+        );
+      }).join("");
+    }
+
+    drawSigmaCanvas();
+  }
+
+  function classifyProfileSource(srcStr, fallbackProv) {
+    if (!srcStr) return fallbackProv || "cosmo_sac_vt2005";
+    const low = String(srcStr).toLowerCase();
+    if (low in PROVENANCE) return low;
+    if (low.indexOf("orca") !== -1) return "opencosmors_orca";
+    return "cosmo_sac_vt2005";
+  }
+
+  function profileSourceBadge(r) {
+    const prov = recordProvenance(r);
+    if (prov === "pending_external_qc") return "";
+    const src = pick(r, ["sigma_profile_source", "profile_source", "profile_provenance"]);
+    const kind = classifyProfileSource(src, prov);
+    return provBadge(kind, null, src || "");
+  }
+
+  function drawSigmaCanvas() {
+    const canvas = $("sigma-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.max(rect.width || 880, 300);
+    const cssH = Math.max(rect.height || 330, 220);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    canvas.width = Math.floor(cssW * dpr);
+    canvas.height = Math.floor(cssH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const axisInk = "#2e3239";
+    const gridInk = "rgba(20, 20, 20, 0.08)";
+    const thresholdInk = "#b45309";
+    const waterColor = "#0f766e";
+    const soluteColor = "#141414";
+    const narrow = cssW < 560;
+
+    ctx.fillStyle = "#faf9f5";
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    const pad = { left: narrow ? 44 : 56, right: 16, top: 34, bottom: 42 };
+    const plotW = cssW - pad.left - pad.right;
+    const plotH = cssH - pad.top - pad.bottom;
+
+    const res = state.stage2Result;
+    const records = getStage2Records();
+    const profileEntries = getStage2ProfileEntries();
+    const multiActive = Boolean(state.stage2InspectAll && canInspectAllStage2Profiles());
+    const selIdx = parseInt($("stage2-compound-select").value, 10);
+    const activeRec = !Number.isNaN(selIdx) && records[selIdx] ? records[selIdx] : null;
+    if (activeRec) {
+      const ocrsVal = lnGammaFor(activeRec, "opencosmors", "298k");
+      $("s2-legend-solute").textContent = isNum(ocrsVal)
+        ? activeRec.chemical_name + " (openCOSMO-RS 298 K: " + Number(ocrsVal).toFixed(3) + ")"
+        : activeRec.chemical_name;
+    } else {
+      $("s2-legend-solute").textContent = "Selected candidate";
+    }
+
+    const singleLegend = $("s2-single-legend");
+    if (singleLegend) singleLegend.hidden = multiActive;
+    const singleSoluteItem = $("s2-legend-solute-item");
+    if (singleSoluteItem) singleSoluteItem.hidden = multiActive;
+
+    const multiLegend = $("s2-multi-legend");
+    if (multiLegend) {
+      multiLegend.hidden = !multiActive;
+      if (multiActive) {
+        const pendingCount = Math.max(0, records.length - profileEntries.length);
+        const chips = [
+          '<span class="multi-legend-chip is-static"><span class="multi-legend-swatch-water"></span><span>Water reference</span></span>'
+        ];
+        profileEntries.forEach(function (entry) {
+          chips.push(
+            '<button type="button" class="multi-legend-chip" data-s2-chip-idx="' + entry.idx +
+              '" title="Click to inspect ' + esc(entry.rec.chemical_name) + ' individually">' +
+              '<span class="multi-legend-swatch" style="background:' + entry.color + '"></span>' +
+              "<span>" + esc(entry.rec.chemical_name) + "</span>" +
+            "</button>"
+          );
+        });
+        if (pendingCount > 0) {
+          chips.push(
+            '<span class="multi-legend-chip is-static muted-meta">+' + pendingCount + " pending ORCA .inp</span>"
+          );
+        }
+        multiLegend.innerHTML = chips.join("");
+      }
+    }
+
+    const sigmaGrid = res && Array.isArray(res.sigma_grid) ? res.sigma_grid : [];
+    const waterProfile = res && Array.isArray(res.water_sigma_profile) ? res.water_sigma_profile : [];
+    const soluteProfile = activeRec && Array.isArray(activeRec.sigma_profile) ? activeRec.sigma_profile : [];
+
+    const provRow = $("s2-plot-provenance");
+    const provParts = [];
+    if (waterProfile.length > 0) {
+      const wSrc = pick(res, ["water_profile_source", "water_sigma_profile_source"]);
+      const wKind = classifyProfileSource(wSrc, "cosmo_sac_vt2005");
+      provParts.push('<span class="muted-meta">Water:</span>' + provBadge(wKind, null, wSrc || ""));
+    }
+    if (multiActive) {
+      provParts.push(
+        '<span class="prov-badge prov-cosmosac">All ' + profileEntries.length + " Stage 1 profiles overlaid</span>"
+      );
+    } else if (activeRec && soluteProfile.length > 0) {
+      provParts.push('<span class="muted-meta">' + esc(activeRec.chemical_name) + ":</span>" + profileSourceBadge(activeRec));
+    }
+    provRow.innerHTML = provParts.join(" ");
+
+    const xMin = sigmaGrid.length > 0 ? Math.min(sigmaGrid[0], -0.025) : -0.025;
+    const xMax = sigmaGrid.length > 0 ? Math.max(sigmaGrid[sigmaGrid.length - 1], 0.025) : 0.025;
+    let yMax = 0;
+    waterProfile.forEach(function (v) {
+      if (isNum(v) && Number(v) > yMax) yMax = Number(v);
+    });
+    if (multiActive) {
+      profileEntries.forEach(function (entry) {
+        entry.rec.sigma_profile.forEach(function (v) {
+          if (isNum(v) && Number(v) > yMax) yMax = Number(v);
+        });
+      });
+    } else {
+      soluteProfile.forEach(function (v) {
+        if (isNum(v) && Number(v) > yMax) yMax = Number(v);
+      });
+    }
+    yMax = yMax > 0 ? yMax * 1.12 : 1.0;
+
+    function xToPx(sigma) {
+      return pad.left + ((sigma - xMin) / (xMax - xMin)) * plotW;
+    }
+    function yToPx(pVal) {
+      return pad.top + plotH - (Math.max(0, pVal) / yMax) * plotH;
+    }
+
+    const xNeg01 = xToPx(-0.01);
+    const xPos01 = xToPx(0.01);
+    ctx.fillStyle = "rgba(197, 155, 56, 0.06)";
+    ctx.fillRect(pad.left, pad.top, xNeg01 - pad.left, plotH);
+    ctx.fillStyle = "rgba(15, 118, 110, 0.05)";
+    ctx.fillRect(xPos01, pad.top, pad.left + plotW - xPos01, plotH);
+
+    ctx.strokeStyle = gridInk;
+    ctx.lineWidth = 1;
+    ctx.font = "11px 'Fraunces', Georgia, serif";
+    ctx.fillStyle = axisInk;
+    if (waterProfile.length > 0 || soluteProfile.length > 0 || (multiActive && profileEntries.length > 0)) {
+      for (let g = 0; g <= 4; g++) {
+        const val = (yMax * g) / 4;
+        const py = yToPx(val);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, py);
+        ctx.lineTo(pad.left + plotW, py);
+        ctx.stroke();
+        ctx.textAlign = "right";
+        ctx.fillText(val.toFixed(1), pad.left - 6, py + 4);
+      }
+    }
+
+    const ticks = narrow ? [-0.02, 0.0, 0.02] : [-0.02, -0.01, 0.0, 0.01, 0.02];
+    ticks.forEach(function (xv) {
+      const px = xToPx(xv);
+      ctx.beginPath();
+      ctx.moveTo(px, pad.top + plotH);
+      ctx.lineTo(px, pad.top + plotH + 5);
+      ctx.strokeStyle = axisInk;
+      ctx.stroke();
+      ctx.textAlign = "center";
+      ctx.fillText((xv > 0 ? "+" : "") + xv.toFixed(2), px, pad.top + plotH + 18);
+    });
+
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = thresholdInk;
+    ctx.lineWidth = 1.3;
+    [xNeg01, xPos01].forEach(function (px) {
+      ctx.beginPath();
+      ctx.moveTo(px, pad.top);
+      ctx.lineTo(px, pad.top + plotH);
+      ctx.stroke();
+    });
+    ctx.restore();
+
+    ctx.font = "600 11.5px 'Fraunces', Georgia, serif";
+    ctx.fillStyle = axisInk;
+    ctx.textAlign = "center";
+    ctx.fillText(narrow ? "HBD" : "H-bond donor (< -0.01)", (pad.left + xNeg01) * 0.5, pad.top - 10);
+    ctx.fillText("Nonpolar", (xNeg01 + xPos01) * 0.5, pad.top - 10);
+    ctx.fillText(narrow ? "HBA" : "H-bond acceptor (> +0.01)", (xPos01 + pad.left + plotW) * 0.5, pad.top - 10);
+
+    ctx.font = "11.5px 'Fraunces', Georgia, serif";
+    ctx.fillText("sigma (e/A^2)", pad.left + plotW * 0.5, cssH - 6);
+    ctx.save();
+    ctx.translate(13, pad.top + plotH * 0.5);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText("P(sigma) (A^2)", 0, 0);
+    ctx.restore();
+
+    function drawCurve(profileArr, strokeCol, fillRgba, lineDash, lineWidthPx) {
+      const n = Math.min(profileArr.length, sigmaGrid.length);
+      if (n === 0) return;
+      ctx.save();
+      if (lineDash && lineDash.length > 0) ctx.setLineDash(lineDash);
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const sx = xToPx(sigmaGrid[i]);
+        const sy = yToPx(Number(profileArr[i]) || 0);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = lineWidthPx || 2.2;
+      ctx.stroke();
+      if (fillRgba) {
+        ctx.setLineDash([]);
+        ctx.lineTo(xToPx(sigmaGrid[n - 1]), pad.top + plotH);
+        ctx.lineTo(xToPx(sigmaGrid[0]), pad.top + plotH);
+        ctx.closePath();
+        ctx.fillStyle = fillRgba;
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    if (multiActive) {
+      if (waterProfile.length > 0) drawCurve(waterProfile, waterColor, "rgba(15, 118, 110, 0.11)", [6, 4], 2.35);
+      profileEntries.forEach(function (entry) {
+        drawCurve(entry.rec.sigma_profile, entry.color, null, null, 1.95);
+      });
+    } else {
+      if (waterProfile.length > 0) drawCurve(waterProfile, waterColor, "rgba(15, 118, 110, 0.14)", null, 2.2);
+      if (soluteProfile.length > 0) drawCurve(soluteProfile, soluteColor, "rgba(20, 20, 20, 0.10)", null, 2.2);
+    }
+
+    ctx.textAlign = "center";
+    if (!res) {
+      ctx.fillStyle = axisInk;
+      ctx.font = "13px 'Fraunces', Georgia, serif";
+      ctx.fillText("Run Stage 2 to plot sigma profiles.", pad.left + plotW * 0.5, pad.top + plotH * 0.5);
+    } else if (waterProfile.length === 0 && soluteProfile.length === 0 && (!multiActive || profileEntries.length === 0)) {
+      ctx.fillStyle = thresholdInk;
+      ctx.font = "600 12.5px 'Fraunces', Georgia, serif";
+      ctx.fillText("No VT-2005 or ORCA sigma profiles found. Set VCW_VT2005_DIR or upload .orcacosmo files above.", pad.left + plotW * 0.5, pad.top + plotH * 0.5);
+    } else if (!multiActive && activeRec && soluteProfile.length === 0) {
+      ctx.fillStyle = thresholdInk;
+      ctx.font = "600 12.5px 'Fraunces', Georgia, serif";
+      ctx.fillText(activeRec.chemical_name + ": no cached profile yet (export ORCA 6 .inp below).", pad.left + plotW * 0.5, pad.top + 28);
+    }
+
+    const readout = $("sigma-hover-readout");
+    const hasAnyPlotted = waterProfile.length > 0 || (multiActive ? profileEntries.length > 0 : soluteProfile.length > 0);
+    if (state.sigmaHoverX !== null && sigmaGrid.length > 0 && hasAnyPlotted) {
+      const clampedPx = Math.max(pad.left, Math.min(pad.left + plotW, state.sigmaHoverX));
+      const hoverSigma = xMin + ((clampedPx - pad.left) / plotW) * (xMax - xMin);
+      let nearestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < sigmaGrid.length; i++) {
+        const d = Math.abs(sigmaGrid[i] - hoverSigma);
+        if (d < bestDist) {
+          bestDist = d;
+          nearestIdx = i;
+        }
+      }
+      const snapX = xToPx(sigmaGrid[nearestIdx]);
+      ctx.save();
+      ctx.strokeStyle = axisInk;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(snapX, pad.top);
+      ctx.lineTo(snapX, pad.top + plotH);
+      ctx.stroke();
+      if (multiActive) {
+        ctx.setLineDash([]);
+        profileEntries.forEach(function (entry) {
+          const pv = entry.rec.sigma_profile.length > nearestIdx ? Number(entry.rec.sigma_profile[nearestIdx]) : null;
+          if (isNum(pv)) {
+            ctx.beginPath();
+            ctx.arc(snapX, yToPx(pv), 2.8, 0, Math.PI * 2);
+            ctx.fillStyle = entry.color;
+            ctx.fill();
+          }
+        });
+      }
+      ctx.restore();
+      const wVal = waterProfile.length > nearestIdx ? waterProfile[nearestIdx] : null;
+      if (multiActive) {
+        const rankedAtSigma = profileEntries
+          .map(function (entry) {
+            const val = entry.rec.sigma_profile.length > nearestIdx ? Number(entry.rec.sigma_profile[nearestIdx]) : 0;
+            return { name: entry.rec.chemical_name, val: isNum(val) ? val : 0 };
+          })
+          .sort(function (a, b) { return b.val - a.val; });
+        const topSummary = rankedAtSigma.slice(0, 3).map(function (it) {
+          return it.name + " (" + it.val.toFixed(3) + ")";
+        }).join(", ");
+        readout.textContent =
+          "sigma = " + Number(sigmaGrid[nearestIdx]).toFixed(4) + " e/A^2 | water = " +
+          (isNum(wVal) ? Number(wVal).toFixed(3) + " A^2" : "-") + " | Top at sigma: " + (topSummary || "-");
+      } else {
+        const sVal = soluteProfile.length > nearestIdx ? soluteProfile[nearestIdx] : null;
+        readout.textContent =
+          "sigma = " + Number(sigmaGrid[nearestIdx]).toFixed(4) + " e/A^2 | water P(sigma) = " +
+          (isNum(wVal) ? Number(wVal).toFixed(3) + " A^2" : "-") + " | " +
+          (activeRec ? activeRec.chemical_name : "candidate") + " P(sigma) = " + (isNum(sVal) ? Number(sVal).toFixed(3) + " A^2" : "-");
+      }
+    } else if (!res) {
+      readout.textContent = "Move the cursor across the plot to read sigma and P(sigma) values.";
+    } else if (multiActive) {
+      readout.textContent =
+        "Overlaying " + profileEntries.length + " Stage 1 candidate sigma profiles vs water. Move cursor across plot or click a compound chip above to isolate one molecule.";
+    }
+  }
+
+  /* Stage 3: pre-MD 3D conformers and GROMACS box export */
+  async function executeStage3() {
+    if (state.pipelineBusy) return false;
+    if (!(await ensureFreshStage1ForButton("btn-run-stage3", "Prepare 3D conformers and .gro box"))) return false;
+    const activeRunId = state.stage1RunId;
+    const activeS3Sig = currentStage3Signature();
+    const payload = {
+      candidates: stage1Candidates(),
+      run_gmx_solvate: Boolean(state.systemStatus.gmxAvailable)
+    };
+    return await runStage("btn-run-stage3", "Preparing 3D conformers...", "Prepare 3D conformers and .gro box", "/api/pipeline/stage3", payload,
+      function (res) {
+        state.stage3Result = res;
+        state.stage3ForRunId = activeRunId;
+        state.stage3Signature = activeS3Sig;
+        renderStage3Result(res);
+        ensureViewer3dLoop();
+        updateStageTabProgress();
+        if (res && Array.isArray(res.deleted_engine_alert) && res.deleted_engine_alert.length > 0) {
+          presentPreflightModal(
+            { ready_to_work: true, deleted_optional: res.deleted_engine_alert },
+            { fromError: true }
+          );
+        }
+      },
+      function (res) {
+        const recs = (res && (res.records || res.results)) || [];
+        return "Stage 3 complete: prepared " + recs.length + " 3D conformer and GROMACS box packages.";
+      });
+  }
+
+  function getStage3Records() {
+    if (!state.stage3Result) return [];
+    return state.stage3Result.records || state.stage3Result.results || [];
+  }
+
+  function getActiveStage3Record() {
+    const records = getStage3Records();
+    const idx = parseInt($("stage3-compound-select").value, 10);
+    if (!Number.isNaN(idx) && records[idx]) return records[idx];
+    return records[0] || null;
+  }
+
+  function shellProvenance(r) {
+    if (!r) return null;
+    const p = pick(r, ["shell_provenance", "hydration_provenance", "water_provenance", "viewer_3d.shell_provenance", "viewer_3d.provenance"]);
+    if (p) return p;
+    return r.gmx_solvated ? "gromacs_solvate" : "display_placement_not_md";
+  }
+
+  function renderStage3Result(res) {
+    const records = getStage3Records();
+    const sel = $("stage3-compound-select");
+    if (records.length === 0) {
+      sel.innerHTML = '<option value="">No 3D conformers returned</option>';
+    } else {
+      sel.innerHTML = records.map(function (r, idx) {
+        return '<option value="' + idx + '">' + esc(r.chemical_name) + " (" + esc(r.force_field) + ")</option>";
+      }).join("");
+      sel.value = "0";
+    }
+
+    const tbody = $("stage3-table-body");
+    if (records.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" class="empty-cell">No conformer records returned.</td></tr>';
+    } else {
+      tbody.innerHTML = records.map(function (r) {
+        const eInit = pick(r, ["energy_initial_kcal_mol", "energy_initial"]);
+        const eMin = pick(r, ["energy_minimized_kcal_mol", "energy_minimized"]);
+        const dE = pick(r, ["energy_delta_kcal_mol"]) ?? (isNum(eInit) && isNum(eMin) ? eMin - eInit : null);
+        const shellCount = pick(r, ["water_molecules_in_box"]) ?? (r.viewer_3d && r.viewer_3d.shell_waters ? r.viewer_3d.shell_waters.length : null);
+        const eReason = "Force field setup failed for this molecule.";
+        const boxWatersCell = r.gmx_solvated && isNum(shellCount)
+          ? esc(shellCount)
+          : missingHtml("Solute-only .gro box (install GROMACS locally to auto-pack explicit 4-site TIP4P/Ice waters).");
+        const sp = shellProvenance(r);
+        const spShort = sp === "gromacs_solvate" ? "TIP4P/Ice (gmx)" : "Static pre-MD";
+        return (
+          "<tr>" +
+            "<td><strong>" + esc(r.chemical_name) + "</strong></td>" +
+            '<td class="mono">' + esc(r.force_field || "-") + "</td>" +
+            '<td class="mono">' + numOrMissing(eInit, 2, eReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(eMin, 2, eReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(dE, 2, eReason) + "</td>" +
+            '<td class="mono">' + numOrMissing(r.radius_of_gyration_a, 2, "Not computed.") + "</td>" +
+            '<td class="mono">' + boxWatersCell + "</td>" +
+            "<td>" + provBadge(sp, spShort) + "</td>" +
+          "</tr>"
+        );
+      }).join("");
+    }
+    syncSelectedStage3Details();
+  }
+
+  function syncSelectedStage3Details() {
+    const rec = getActiveStage3Record();
+    $("btn-download-gro").disabled = !rec || !rec.gro_content;
+    $("btn-download-itp").disabled = !rec || !rec.itp_content;
+    $("btn-download-top").disabled = !rec || !rec.top_content;
+    $("btn-download-mdp").disabled = !rec || !rec.mdp_content;
+    const provRow = $("s3-viewer-provenance");
+
+    if (!rec) {
+      $("s3-m-ff").textContent = "-";
+      $("s3-m-rg").textContent = "-";
+      $("s3-m-box").textContent = "3.0 x 3.0 x 3.0 nm";
+      $("s3-m-src").textContent = "-";
+      provRow.innerHTML = "";
+      drawViewer3dFrame();
+      return;
+    }
+
+    const boxNm = fmtNum(rec.box_nm || 3.0, 1);
+    const shellProv = shellProvenance(rec);
+    $("s3-viewer-title").textContent = "Pre-MD 3D conformer: " + rec.chemical_name;
+    $("s3-selected-meta").textContent = rec.canonical_smiles + " | " + (rec.atom_count_with_h || "-") + " atoms | " + (rec.water_model || "TIP4P/Ice");
+    $("s3-m-ff").textContent = (rec.force_field || "-") + " (.itp/.top)";
+    $("s3-m-rg").textContent = isNum(rec.radius_of_gyration_a) ? fmtNum(rec.radius_of_gyration_a, 2) + " A" : "-";
+    $("s3-m-box").textContent = boxNm + " x " + boxNm + " x " + boxNm + " nm";
+    $("s3-m-src").textContent = shellProv === "gromacs_solvate" ? "TIP4P/Ice (gmx)" : "Static pre-MD";
+    provRow.innerHTML =
+      '<span class="muted-meta">Solute:</span>' + provBadge("computed_rdkit", "RDKit " + esc(rec.force_field || "MMFF94") + " .itp") +
+      ' <span class="muted-meta">Solvent:</span>' + provBadge(shellProv,
+        shellProv === "gromacs_solvate" ? "TIP4P/Ice (gmx solvate)" : null,
+        shellProv === "display_placement_not_md"
+          ? "Static geometric placement for pre-MD steric check; .itp/.top export includes 4-site TIP4P/Ice topology."
+          : "4-site TIP4P/Ice box packed by gmx solvate and ready for gmx grompp + gmx mdrun.");
+    drawViewer3dFrame();
+  }
+
+  const ATOM_PALETTE = {
+    C: { fill: "#374151", r: 7.4 },
+    O: { fill: "#dc2626", r: 6.9 },
+    N: { fill: "#2563eb", r: 7.0 },
+    S: { fill: "#d97706", r: 8.2 },
+    P: { fill: "#ea580c", r: 8.0 },
+    F: { fill: "#10b981", r: 6.4 },
+    Cl: { fill: "#059669", r: 7.8 },
+    H: { fill: "#cbd5e1", r: 4.3 }
+  };
+
+  function rotatePoint3d(x, y, z, rx, ry) {
+    const cosY = Math.cos(ry);
+    const sinY = Math.sin(ry);
+    const x1 = x * cosY + z * sinY;
+    const z1 = -x * sinY + z * cosY;
+    const cosX = Math.cos(rx);
+    const sinX = Math.sin(rx);
+    return { x: x1, y: y * cosX - z1 * sinX, z: y * sinX + z1 * cosX };
+  }
+
+  function drawViewer3dFrame() {
+    const canvas = $("viewer3d-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.max(rect.width || 520, 260);
+    const cssH = Math.max(rect.height || 370, 220);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    canvas.width = Math.floor(cssW * dpr);
+    canvas.height = Math.floor(cssH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = "#faf9f5";
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    const rec = getActiveStage3Record();
+    if (!rec || !rec.viewer_3d || !Array.isArray(rec.viewer_3d.solute_atoms) || rec.viewer_3d.solute_atoms.length === 0) {
+      ctx.fillStyle = "#45484f";
+      ctx.font = "13px 'Fraunces', Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Click Prepare 3D conformers and .gro box to inspect initial 3D geometry.", cssW * 0.5, cssH * 0.5);
+      $("s3-hbond-count").textContent = "0 H-bonds < 2.9 A";
+      return;
+    }
+
+    const v3 = rec.viewer_3d;
+    const rawAtoms = v3.solute_atoms;
+    const rawBonds = v3.solute_bonds || [];
+    const rawWaters = v3.shell_waters || [];
+
+    let cx0 = 0;
+    let cy0 = 0;
+    let cz0 = 0;
+    for (let i = 0; i < rawAtoms.length; i++) {
+      cx0 += rawAtoms[i][1];
+      cy0 += rawAtoms[i][2];
+      cz0 += rawAtoms[i][3];
+    }
+    cx0 /= rawAtoms.length;
+    cy0 /= rawAtoms.length;
+    cz0 /= rawAtoms.length;
+
+    const polar = new Array(rawAtoms.length).fill(false);
+    for (let i = 0; i < rawAtoms.length; i++) {
+      const el = String(rawAtoms[i][0]);
+      if (el === "O" || el === "N" || el === "F" || el === "S") polar[i] = true;
+    }
+    for (let b = 0; b < rawBonds.length; b++) {
+      const i = rawBonds[b][0];
+      const j = rawBonds[b][1];
+      const eli = String(rawAtoms[i][0]);
+      const elj = String(rawAtoms[j][0]);
+      if (eli === "H" && (elj === "O" || elj === "N" || elj === "S")) polar[i] = true;
+      if (elj === "H" && (eli === "O" || eli === "N" || eli === "S")) polar[j] = true;
+    }
+
+    const scale = 27.0 * state.viewer3d.zoom * Math.min(1, cssW / 520);
+    const centerX = cssW * 0.5;
+    const centerY = cssH * 0.5;
+    const fov = 26.0;
+
+    function project(pt) {
+      const persp = fov / Math.max(6.0, fov - pt.z * 0.35);
+      return { sx: centerX + pt.x * scale * persp, sy: centerY - pt.y * scale * persp, z: pt.z, persp: persp };
+    }
+
+    function toView(xyz) {
+      const r = rotatePoint3d(xyz[0] - cx0, xyz[1] - cy0, xyz[2] - cz0, state.viewer3d.rotX, state.viewer3d.rotY);
+      const p = project(r);
+      return { wx: xyz[0], wy: xyz[1], wz: xyz[2], sx: p.sx, sy: p.sy, z: p.z, persp: p.persp };
+    }
+
+    const projSolute = rawAtoms.map(function (a) {
+      const p = toView([a[1], a[2], a[3]]);
+      p.el = String(a[0]);
+      return p;
+    });
+
+    const visibleWaters = [];
+    for (let w = 0; w < rawWaters.length; w++) {
+      const entry = rawWaters[w];
+      if (Number(entry[0]) <= state.viewer3d.shellRadius && entry[1] && entry[2] && entry[3]) {
+        visibleWaters.push({ o: toView(entry[1]), h1: toView(entry[2]), h2: toView(entry[3]) });
+      }
+    }
+
+    const hbonds = [];
+    for (let i = 0; i < projSolute.length; i++) {
+      if (!polar[i]) continue;
+      const sa = projSolute[i];
+      for (let w = 0; w < visibleWaters.length; w++) {
+        const wm = visibleWaters[w];
+        const targets = sa.el === "H" ? [wm.o] : [wm.o, wm.h1, wm.h2];
+        for (let t = 0; t < targets.length; t++) {
+          const wa = targets[t];
+          const dx = sa.wx - wa.wx;
+          const dy = sa.wy - wa.wy;
+          const dz = sa.wz - wa.wz;
+          const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (d >= 1.35 && d < 2.9) {
+            hbonds.push({ a: sa, b: wa, z: (sa.z + wa.z) * 0.5 });
+            break;
+          }
+        }
+      }
+    }
+    $("s3-hbond-count").textContent = hbonds.length + " H-bonds < 2.9 A";
+
+    const drawList = [];
+    for (let b = 0; b < rawBonds.length; b++) {
+      const a = projSolute[rawBonds[b][0]];
+      const c = projSolute[rawBonds[b][1]];
+      if (a && c) drawList.push({ kind: "solute_bond", z: (a.z + c.z) * 0.5, a: a, b: c, order: rawBonds[b][2] || 1 });
+    }
+    for (let w = 0; w < visibleWaters.length; w++) {
+      const wm = visibleWaters[w];
+      drawList.push({ kind: "water_stick", z: (wm.o.z + wm.h1.z) * 0.5, a: wm.o, b: wm.h1 });
+      drawList.push({ kind: "water_stick", z: (wm.o.z + wm.h2.z) * 0.5, a: wm.o, b: wm.h2 });
+      drawList.push({ kind: "water_atom", z: wm.o.z, p: wm.o, el: "O" });
+      drawList.push({ kind: "water_atom", z: wm.h1.z, p: wm.h1, el: "H" });
+      drawList.push({ kind: "water_atom", z: wm.h2.z, p: wm.h2, el: "H" });
+    }
+    if (state.viewer3d.showHbonds) {
+      for (let h = 0; h < hbonds.length; h++) drawList.push({ kind: "hbond", z: hbonds[h].z, a: hbonds[h].a, b: hbonds[h].b });
+    }
+    for (let i = 0; i < projSolute.length; i++) {
+      drawList.push({ kind: "solute_atom", z: projSolute[i].z, p: projSolute[i], el: projSolute[i].el });
+    }
+    drawList.sort(function (u, v) { return u.z - v.z; });
+
+    for (let k = 0; k < drawList.length; k++) {
+      const item = drawList[k];
+      if (item.kind === "solute_bond") {
+        const dx = item.b.sx - item.a.sx;
+        const dy = item.b.sy - item.a.sy;
+        const len = Math.sqrt(dx * dx + dy * dy) || 1;
+        const nx = (-dy / len) * 2.6;
+        const ny = (dx / len) * 2.6;
+        ctx.strokeStyle = "#4b5563";
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        if (item.order >= 2) {
+          ctx.lineWidth = 2.1;
+          ctx.moveTo(item.a.sx + nx, item.a.sy + ny);
+          ctx.lineTo(item.b.sx + nx, item.b.sy + ny);
+          ctx.moveTo(item.a.sx - nx, item.a.sy - ny);
+          ctx.lineTo(item.b.sx - nx, item.b.sy - ny);
+        } else {
+          ctx.lineWidth = 3.2;
+          ctx.moveTo(item.a.sx, item.a.sy);
+          ctx.lineTo(item.b.sx, item.b.sy);
+        }
+        ctx.stroke();
+      } else if (item.kind === "water_stick") {
+        ctx.strokeStyle = "rgba(100, 116, 139, 0.34)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(item.a.sx, item.a.sy);
+        ctx.lineTo(item.b.sx, item.b.sy);
+        ctx.stroke();
+      } else if (item.kind === "hbond") {
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "#0f766e";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(item.a.sx, item.a.sy);
+        ctx.lineTo(item.b.sx, item.b.sy);
+        ctx.stroke();
+        ctx.restore();
+      } else if (item.kind === "water_atom") {
+        ctx.fillStyle = item.el === "O" ? "rgba(15, 118, 110, 0.58)" : "rgba(148, 163, 184, 0.65)";
+        ctx.beginPath();
+        ctx.arc(item.p.sx, item.p.sy, (item.el === "O" ? 4.0 : 2.5) * item.p.persp, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const spec = ATOM_PALETTE[item.el] || { fill: "#4b5563", r: 7.0 };
+        const rad = spec.r * item.p.persp * Math.min(1.25, Math.max(0.8, state.viewer3d.zoom));
+        const grad = ctx.createRadialGradient(item.p.sx - rad * 0.32, item.p.sy - rad * 0.32, rad * 0.1, item.p.sx, item.p.sy, rad);
+        grad.addColorStop(0, "#ffffff");
+        grad.addColorStop(0.32, spec.fill);
+        grad.addColorStop(1, "#111827");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(item.p.sx, item.p.sy, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function ensureViewer3dLoop() {
+    if (state.viewer3d.animHandle !== null || reducedMotion) return;
+    function tick() {
+      if (state.activeTab !== "stage3") {
+        state.viewer3d.animHandle = null;
+        return;
+      }
+      if (state.viewer3d.autoSpin && !state.viewer3d.dragging && state.stage3Result) {
+        state.viewer3d.rotY += 0.0085;
+        drawViewer3dFrame();
+      }
+      state.viewer3d.animHandle = requestAnimationFrame(tick);
+    }
+    state.viewer3d.animHandle = requestAnimationFrame(tick);
+  }
+
+  /* Stage 4: 96-well recipe generator, cooling preview animation, and cryovial */
+  function viabilityAvailable() {
+    const res = state.stage4Result;
+    if (!res) return true;
+    return res.viability_model_status !== "no_viability_data";
+  }
+
+  function predictedPhysicalState(prob, explicitState) {
+    if (explicitState === "glass" || explicitState === "haze" || explicitState === "ice") {
+      return explicitState;
+    }
+    if (!isNum(prob)) return "pending";
+    const p = Number(prob);
+    if (p >= 0.65) return "glass";
+    if (p >= 0.38) return "haze";
+    return "ice";
+  }
+
+  function wellRoleLabel(role) {
+    if (role === "boundary_titration") return "Titration";
+    if (role === "positive_control") return "Pos control";
+    if (role === "ice_control") return "Ice control";
+    return "Primary";
+  }
+
+  async function executeStage4() {
+    if (state.pipelineBusy) return false;
+    let uploadedCsv = null;
+    if (state.stage4Mode === "upload") {
+      uploadedCsv = $("s4-plate-csv-input").value.trim();
+      if (!uploadedCsv) {
+        showBanner("Paste or upload a lab plate CSV, or switch to Pre-lab recipe synthesis.", "error");
+        return false;
+      }
+    }
+    if (!(await ensureFreshStage1ForButton("btn-run-stage4", "Generate 96-well recipes"))) return false;
+    const activeRunId = state.stage1RunId;
+    const betaVal = parseNumericField("s4-beta", 1.2, false);
+    const viabVal = parseNumericField("s4-viability-floor", 70.0, false);
+    const stage2Recs = (
+      state.stage2ForRunId === state.stage1RunId &&
+      state.stage2Signature === currentStage2Signature()
+    ) ? getStage2Records() : [];
+    const payload = {
+      candidates: stage1Candidates(),
+      solvation_records: stage2Recs.length > 0 ? stage2Recs : null,
+      uploaded_plate_csv: uploadedCsv,
+      exploration_beta: betaVal,
+      viability_floor_pct: viabVal
+    };
+    stopPlateAnimation();
+    return await runStage("btn-run-stage4", "Generating 96 recipes...", "Generate 96-well recipes", "/api/pipeline/stage4", payload,
+      function (res) {
+        state.stage4Result = res;
+        state.stage4ForRunId = activeRunId;
+        state.plateAnim.filledCol = 12;
+        state.plateAnim.tempC = -140;
+        renderStage4Result(res);
+        updateStageTabProgress();
+      },
+      function (res) { return "Stage 4 complete: " + (res.wells || []).length + " recipes generated across A1..H12."; });
+  }
+
+  async function ensureFreshStage1ForButton(targetBtnId, targetIdleText) {
+    if (state.pipelineBusy) return false;
+    const btn = targetBtnId ? $(targetBtnId) : null;
+    if (!state.stage1Result || state.stage1Signature !== currentStage1Signature()) {
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Curating Stage 1...";
+      }
+      const ok1 = await executeStage1();
+      if (!ok1) {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = targetIdleText;
+        }
+        return false;
+      }
+    }
+    const cands = stage1Candidates() || [];
+    if (cands.length === 0) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = targetIdleText;
+      }
+      showBanner("Zero candidates passed Stage 1 curation bounds. Relax bounds or load another catalog first.", "error");
+      return false;
+    }
+    return true;
+  }
+
+  async function advanceToStage2() {
+    if (state.pipelineBusy || state.flowAdvancing || !isStage1Ready()) return;
+    state.flowAdvancing = true;
+    setFlowButtonLabel("label-next-stage2", "Moving to Stage 2...");
+    setStageFlowButtonsDisabled(true);
+    try {
+      switchTab("stage2");
+      scrollWorkspaceTop();
+      await executeStage2();
+    } finally {
+      state.flowAdvancing = false;
+      setFlowButtonLabel("label-next-stage2", "Move to Stage 2");
+      syncStageFlowButtons();
+    }
+  }
+
+  async function advanceToStage3() {
+    if (state.pipelineBusy || state.flowAdvancing || !isStage2Ready()) return;
+    state.flowAdvancing = true;
+    setFlowButtonLabel("label-next-stage3", "Moving to Stage 3...");
+    setStageFlowButtonsDisabled(true);
+    try {
+      switchTab("stage3");
+      scrollWorkspaceTop();
+      await executeStage3();
+    } finally {
+      state.flowAdvancing = false;
+      setFlowButtonLabel("label-next-stage3", "Move to Stage 3");
+      syncStageFlowButtons();
+    }
+  }
+
+  async function advanceToStage4() {
+    if (state.pipelineBusy || state.flowAdvancing || !isStage3Ready()) return;
+    state.flowAdvancing = true;
+    setFlowButtonLabel("label-next-stage4", "Moving to Stage 4...");
+    setStageFlowButtonsDisabled(true);
+    try {
+      switchTab("stage4");
+      scrollWorkspaceTop();
+      await executeStage4();
+    } finally {
+      state.flowAdvancing = false;
+      setFlowButtonLabel("label-next-stage4", "Move to Stage 4");
+      syncStageFlowButtons();
+    }
+  }
+
+  function buildTernaryCsv(rows) {
+    const headers = [
+      "cocktail_id",
+      "penetrating_cpa_name",
+      "penetrating_cpa_smiles",
+      "penetrating_cpa_wt_pct",
+      "amide_modulator_name",
+      "amide_modulator_smiles",
+      "amide_modulator_wt_pct",
+      "water_wt_pct",
+      "ln_gamma_cpa_253k",
+      "ln_gamma_amide_253k",
+      "synergy_delta_lng_cpa_253k",
+      "water_activity_253k",
+      "excess_gibbs_ge_rt_253k",
+      "status"
+    ];
+    function csvCell(val) {
+      if (val === null || val === undefined) return "";
+      const s = String(val);
+      return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
+    const lines = [headers.join(",")];
+    rows.forEach(function (r) {
+      lines.push(headers.map(function (k) { return csvCell(r[k]); }).join(","));
+    });
+    return lines.join("\n") + "\n";
+  }
+
+  function cvReasonText(res) {
+    return pick(res, ["cv_reason", "cv_metrics.reason", "cv_metrics.status_reason", "cv_status_reason", "cv_metrics_reason"]);
+  }
+
+  function dataSourceLabel(src, _nRows) {
+    const s = String(src || "");
+    if (!s) return "-";
+    if (s.indexOf("upload") !== -1) return "Uploaded lab plate CSV";
+    if (s.indexOf("literature") !== -1) return "Hopkins et al. (2012, % w/w)";
+    return s;
+  }
+
+  function parseCsvObjects(csvText) {
+    if (!csvText || typeof csvText !== "string") return [];
+    const rows = [];
+    let cur = [];
+    let field = "";
+    let inQuotes = false;
+    for (let i = 0; i < csvText.length; i++) {
+      const ch = csvText[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (csvText[i + 1] === '"') {
+            field += '"';
+            i += 1;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ",") {
+        cur.push(field);
+        field = "";
+      } else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && csvText[i + 1] === "\n") i += 1;
+        cur.push(field);
+        field = "";
+        if (cur.some(function (cell) { return cell.trim().length > 0; })) rows.push(cur);
+        cur = [];
+      } else {
+        field += ch;
+      }
+    }
+    if (field.length > 0 || cur.length > 0) {
+      cur.push(field);
+      if (cur.some(function (cell) { return cell.trim().length > 0; })) rows.push(cur);
+    }
+    if (rows.length < 2) return [];
+    const headers = rows[0].map(function (h) { return h.replace(/^\ufeff/, "").trim(); });
+    return rows.slice(1).map(function (vals) {
+      const obj = {};
+      headers.forEach(function (h, idx) {
+        obj[h] = vals[idx] !== undefined ? vals[idx].trim() : "";
+      });
+      return obj;
+    });
+  }
+
+  function renderCalibrationRecordsTable(records, isUploadedMode) {
+    const tbody = $("stage4-calibration-tbody");
+    const badge = $("s4-cal-badge");
+    const caption = $("s4-cal-caption");
+    if (!tbody) return;
+    if (!Array.isArray(records) || records.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9" class="empty-cell">No calibration records available.</td></tr>';
+      if (badge) badge.textContent = "0 rows";
+      return;
+    }
+
+    let wtActiveCount = 0;
+    records.forEach(function (r) {
+      const flag = r.in_wt_pct_model;
+      const inWt = flag === undefined || flag === null || flag === true || String(flag).toLowerCase() === "true";
+      if (inWt) wtActiveCount += 1;
+    });
+
+    if (badge) {
+      badge.textContent = isUploadedMode
+        ? (records.length + " active plate rows")
+        : (wtActiveCount + " % w/w + " + (records.length - wtActiveCount) + " ref");
+    }
+    if (caption) {
+      caption.innerHTML = isUploadedMode
+        ? "Active calibration rows parsed from your uploaded <code>100.0 +/- 0.1 wt%</code> lab plate CSV (empty control wells masked out automatically)."
+        : "Pre-lab synthesis trains on <strong>" + wtActiveCount + "</strong> published <code>% w/w</code> binary solute measurements (Hopkins et al., Cryobiology 2012, PMC3500404). <strong>" +
+          (records.length - wtActiveCount) +
+          "</strong> published multi-component organ-vitrification cocktails in molar or <code>% w/v</code> units (<code>DP6</code>, <code>VS1</code>, <code>VS4</code>, <code>VS55</code>, <code>VS83</code>, <code>M22</code>) are listed alongside without assuming unmeasured solution densities.";
+    }
+
+    tbody.innerHTML = records.map(function (r, idx) {
+      const recId = r.record_id || r.well_id || ("ROW_" + (idx + 1));
+      const flag = r.in_wt_pct_model;
+      const inWt = isUploadedMode || flag === undefined || flag === null || flag === true || String(flag).toLowerCase() === "true";
+      const formName = r.formulation_name || [
+        r.penetrating_cpa_name && r.penetrating_cpa_name !== "None" && Number(r.penetrating_cpa_pct) > 0
+          ? r.penetrating_cpa_name + " " + fmtNum(r.penetrating_cpa_pct, 1) + "%"
+          : "",
+        r.amide_modulator_name && r.amide_modulator_name !== "None" && Number(r.amide_modulator_pct) > 0
+          ? r.amide_modulator_name + " " + fmtNum(r.amide_modulator_pct, 1) + "%"
+          : "",
+        r.extracellular_sugar_name && r.extracellular_sugar_name !== "None" && Number(r.extracellular_sugar_pct) > 0
+          ? r.extracellular_sugar_name + " " + fmtNum(r.extracellular_sugar_pct, 1) + "%"
+          : ""
+      ].filter(Boolean).join(" + ") || "-";
+
+      const compText = r.composition_as_published || (
+        inWt && isNum(r.water_pct)
+          ? (formName + ", water " + fmtNum(r.water_pct, 1) + "%")
+          : "-"
+      );
+      const unitsRaw = String(r.units || "% w/w");
+      const unitsShort = unitsRaw.length > 20 ? unitsRaw.slice(0, 18).trim() + "..." : unitsRaw;
+      const unitsCell = unitsRaw.length > 20
+        ? '<span title="' + esc(unitsRaw) + '">' + esc(unitsShort) + "</span>"
+        : esc(unitsRaw);
+      const stRaw = String(r.state || "").toLowerCase();
+      const stCls = stRaw === "glass" ? "prov-cosmosac" : stRaw === "haze" ? "prov-pending" : stRaw === "ice" ? "prov-lit" : "prov-display";
+      const stHtml = stRaw
+        ? '<span class="prov-badge ' + stCls + '">' + esc(stRaw) + "</span>"
+        : missingHtml("No cooling-rate state reported in source table.");
+
+      const coolTxt = r.cooling_rate_as_published ||
+        (isNum(r.cooling_rate_c_min) ? (fmtCwr(r.cooling_rate_c_min) + " C/min") : "-");
+      const cwrBits = [];
+      if (isNum(r.critical_warming_rate_c_min)) cwrBits.push("CWR " + fmtCwr(r.critical_warming_rate_c_min) + " C/min");
+      if (isNum(r.tg_celsius)) cwrBits.push("Tg " + fmtNum(r.tg_celsius, 0) + " C");
+      if (isNum(r.viability_pct)) cwrBits.push("Viab " + fmtNum(r.viability_pct, 1) + "%");
+      const cwrTgRaw = cwrBits.length > 0 ? cwrBits.join(" | ") : String(r.properties_as_published || "-").split("(")[0].trim();
+      const cwrTgCell = r.properties_as_published
+        ? '<span title="' + esc(String(r.properties_as_published)) + '">' + esc(cwrTgRaw) + "</span>"
+        : esc(cwrTgRaw);
+
+      const roleBadge = isUploadedMode
+        ? '<span class="prov-badge prov-user">Uploaded plate</span>'
+        : (inWt
+          ? '<span class="prov-badge prov-cosmosac">Active % w/w fit</span>'
+          : '<span class="prov-badge prov-lit">Molar / w-v ref</span>');
+
+      const doiVal = String(r.doi || "").trim();
+      const rawCite = String(r.citation || "").trim();
+      let citeShort = isUploadedMode ? "Lab plate CSV" : "-";
+      if (rawCite) {
+        const firstAuthor = rawCite.split(",")[0].split(/\s+/)[0];
+        const yearMatch = rawCite.match(/\b(19|20)\d{2}\b/);
+        const hasEtAl = rawCite.indexOf(",") !== -1;
+        citeShort = firstAuthor + (hasEtAl ? " et al." : "") + (yearMatch ? " (" + yearMatch[0] + ")" : "");
+      }
+      const doiLink = doiVal && /^10\.\S+$/.test(doiVal)
+        ? '<br><a href="https://doi.org/' + encodeURIComponent(doiVal).replace(/%2F/gi, "/") + '" target="_blank" rel="noopener noreferrer" class="author-link mono">' + esc(doiVal) + "</a>"
+        : "";
+      const citeCell = rawCite
+        ? '<span title="' + esc(rawCite) + '">' + esc(citeShort) + "</span>" + doiLink
+        : esc(citeShort) + doiLink;
+
+      return (
+        "<tr>" +
+          '<td class="mono"><strong>' + esc(recId) + "</strong></td>" +
+          "<td><strong>" + esc(formName) + "</strong></td>" +
+          "<td>" + esc(compText) + "</td>" +
+          '<td class="mono">' + unitsCell + "</td>" +
+          "<td>" + stHtml + "</td>" +
+          '<td class="mono">' + esc(coolTxt) + "</td>" +
+          '<td class="mono">' + cwrTgCell + "</td>" +
+          "<td>" + roleBadge + "</td>" +
+          "<td>" + citeCell + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+  }
+
+  function renderCalibrationFromCsvText(csvText) {
+    const parsed = parseCsvObjects(csvText);
+    if (parsed.length > 0) renderCalibrationRecordsTable(parsed, false);
+  }
+
+  function renderStage4Result(res) {
+    const nRows = pick(res, ["n_training_rows", "training_rows_used"]);
+    $("kpi-s4-rows").textContent = isNum(nRows) ? String(nRows) : "-";
+    $("kpi-s4-source").textContent = dataSourceLabel(res.data_source, nRows);
+    $("kpi-s4-source").title = String(res.data_source || "");
+    $("kpi-s4-masked").textContent = isNum(res.empty_wells_masked) ? String(res.empty_wells_masked) : "-";
+
+    if (res.data_source === "uploaded_assay" && Array.isArray(res.training_records)) {
+      renderCalibrationRecordsTable(res.training_records, true);
+    } else if (Array.isArray(res.literature_records) && res.literature_records.length > 0) {
+      renderCalibrationRecordsTable(res.literature_records, false);
+    } else if (Array.isArray(res.training_records) && res.training_records.length > 0) {
+      renderCalibrationRecordsTable(res.training_records, false);
+    }
+
+    const wells = res.wells || [];
+    const totalWells = wells.length || 96;
+    const nInDom = isNum(res.n_wells_in_domain)
+      ? Number(res.n_wells_in_domain)
+      : wells.filter(function (w) { return w.in_training_domain === true; }).length;
+    const nExtrap = Math.max(0, totalWells - nInDom);
+    $("kpi-s4-indomain").textContent = wells.length > 0 ? (nInDom + " / " + totalWells) : "-";
+
+    const domBadge = $("s4-domain-badge");
+    domBadge.textContent = nExtrap > 0 ? (nExtrap + " exploratory") : "All in domain";
+    domBadge.className = "prov-badge " + (nExtrap > 0 ? "prov-display" : "prov-cosmosac");
+    $("s4-domain-summary").textContent = pick(res, ["domain_summary"]) ||
+      (nInDom + " of " + totalWells + " recipes lie inside measured single-solute bounds; " +
+       nExtrap + " explore multi-solute formulations.");
+
+    const cv = res.cv_metrics || {};
+    const auc = pick(cv, ["oof_roc_auc", "roc_auc"]);
+    const brier = pick(cv, ["oof_brier", "brier"]);
+    const rho = pick(cv, ["oof_spearman_rho", "spearman_rho"]);
+    const reason = cvReasonText(res) || "Cross-validation was not computed for this dataset.";
+    const rhoReason = pick(cv, ["viability_reason"]) || reason;
+    const anyCv = isNum(auc) || isNum(brier) || isNum(rho);
+    if (isNum(auc)) $("kpi-s4-auc").textContent = Number(auc).toFixed(3); else setMissing($("kpi-s4-auc"), reason);
+    if (isNum(brier)) $("kpi-s4-brier").textContent = Number(brier).toFixed(3); else setMissing($("kpi-s4-brier"), reason);
+    if (isNum(rho)) $("kpi-s4-spearman").textContent = Number(rho).toFixed(3); else setMissing($("kpi-s4-spearman"), rhoReason);
+    $("s4-cv-status").textContent = anyCv ? "Computed" : "Not computed";
+    $("s4-cv-status").className = "prov-badge " + (anyCv ? "prov-cosmosac" : "prov-pending");
+    $("s4-cv-reason").textContent = anyCv
+      ? (cvReasonText(res) || "Out-of-fold calibration on " + (isNum(nRows) ? nRows : "the") + " reference rows.")
+      : reason;
+
+    const viabOk = viabilityAvailable();
+    const control = $("s4-viability-control");
+    control.classList.toggle("is-disabled", !viabOk);
+    $("s4-viability-floor").disabled = !viabOk;
+    $("s4-viability-note").hidden = viabOk;
+    $("s4-viability-status").textContent = viabOk
+      ? "Viability gate active: formulations predicted below the floor are down-weighted."
+      : (res.data_source === "uploaded_assay"
+        ? "Uploaded plate carries physical states without a viability_pct column, so cell viability is left blank."
+        : "Pre-lab mode carries physical vitrification data only, so cell viability is left blank until a plate CSV with viability_pct is uploaded.");
+    const viabBtn = document.querySelector('[data-plate-metric="viability"]');
+    if (viabBtn) {
+      viabBtn.disabled = !viabOk;
+      viabBtn.title = viabOk ? "" : "Upload plate CSV with viability to activate";
+      if (!viabOk && state.plateMetric === "viability") setPlateMetric("cooling_state");
+    }
+
+    $("btn-export-plate-csv").disabled = !res.plate_csv;
+    $("btn-animate-plate").disabled = wells.length === 0;
+    $("plate-anim-badge").textContent = wells.length + " wells ready (-140 C)";
+
+    if (wells.length > 0 && !wells.some(function (w) { return w.well_id === state.selectedWellId; })) {
+      state.selectedWellId = wells[0].well_id || "A1";
+    }
+    renderPlateSvg();
+    renderStage4RecipesTable(wells);
+    const activeWell = getWellById(state.selectedWellId);
+    if (activeWell) pourWellIntoVessel(activeWell, true);
+  }
+
+  function fmtCwr(val) {
+    if (!isNum(val)) return "-";
+    const n = Number(val);
+    if (n >= 1.0e6) return (n / 1.0e6).toFixed(1) + "e6";
+    if (n >= 1.0e4) return (n / 1.0e3).toFixed(0) + "k";
+    if (n >= 1000) return (n / 1.0e3).toFixed(1) + "k";
+    if (n < 100) return String(Number(n.toFixed(1)));
+    return n.toFixed(0);
+  }
+
+  function renderStage4RecipesTable(wells) {
+    $("s4-recipe-count").textContent = (wells ? wells.length : 0) + " recipes";
+    const tbody = $("stage4-recipes-tbody");
+    if (!wells || wells.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="11" class="empty-cell">No recipes generated yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = wells.map(function (w) {
+      const pState = predictedPhysicalState(w.pred_glass_prob, w.predicted_state);
+      const badgeCls = pState === "glass" ? "prov-cosmosac" : pState === "haze" ? "prov-pending" : "prov-lit";
+      const roleTxt = wellRoleLabel(w.well_role);
+      const penTxt = w.penetrating_cpa_name && w.penetrating_cpa_name !== "None" && Number(w.penetrating_cpa_pct) > 0
+        ? "<strong>" + esc(w.penetrating_cpa_name) + "</strong> (" + fmtNum(w.penetrating_cpa_pct, 1) + "%)"
+        : "-";
+      const amTxt = w.amide_modulator_name && w.amide_modulator_name !== "None" && Number(w.amide_modulator_pct) > 0
+        ? esc(w.amide_modulator_name) + " (" + fmtNum(w.amide_modulator_pct, 1) + "%)"
+        : "-";
+      const sugTxt = w.extracellular_sugar_name && w.extracellular_sugar_name !== "None" && Number(w.extracellular_sugar_pct) > 0
+        ? esc(w.extracellular_sugar_name) + " (" + fmtNum(w.extracellular_sugar_pct, 1) + "%)"
+        : "-";
+      const lngTip = isNum(w.ternary_ge_rt_253k)
+        ? ' title="' + esc("Mixture COSMO-SAC G^E/RT (253.15 K) = " + Number(w.ternary_ge_rt_253k).toFixed(4)) + '"'
+        : "";
+      const lngCell = isNum(w.solute_ln_gamma_253k)
+        ? "<span" + lngTip + ">" + esc(Number(w.solute_ln_gamma_253k).toFixed(3)) + "</span>"
+        : missingHtml("One or more solutes in this recipe await an ORCA or VT-2005 sigma profile.");
+      const osmCell = isNum(w.osmolality_osm_kg)
+        ? esc(Number(w.osmolality_osm_kg).toFixed(1) + " (" + (w.loading_protocol || "1-step") + ")")
+        : missingHtml("Osmolality not computed.");
+      const riskCls = w.devitrification_risk === "low" ? "accent-green" : w.devitrification_risk === "moderate" ? "accent-amber" : "accent-crimson";
+      const cwrCell = isNum(w.est_cwr_c_min)
+        ? '<span class="' + riskCls + '" title="' + esc(w.cwr_method_note || "") + '">' + esc(fmtCwr(w.est_cwr_c_min)) + " (" + esc(w.devitrification_risk || "-") + ")</span>"
+        : missingHtml("CWR estimate unavailable.");
+      const selCls = w.well_id === state.selectedWellId ? " is-selected" : "";
+      return (
+        '<tr class="recipe-row' + selCls + '" data-recipe-well="' + esc(w.well_id) + '">' +
+          '<td class="mono"><strong>' + esc(w.well_id) + "</strong></td>" +
+          '<td><span class="prov-badge prov-model">' + esc(roleTxt) + "</span></td>" +
+          "<td>" + penTxt + "</td>" +
+          "<td>" + amTxt + "</td>" +
+          "<td>" + sugTxt + "</td>" +
+          '<td class="mono">' + fmtNum(w.water_pct, 1) + "%</td>" +
+          '<td class="mono">' + lngCell + "</td>" +
+          '<td class="mono">' + osmCell + "</td>" +
+          '<td class="mono">' + cwrCell + "</td>" +
+          '<td><span class="prov-badge ' + badgeCls + '">' + esc(pState) + "</span></td>" +
+          '<td class="mono">' + fmtNum(w.pred_glass_prob, 3) + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+  }
+
+  function stopPlateAnimation(finalizePlate) {
+    const wasRunning = Boolean(state.plateAnim.running || state.plateAnim.timerId !== null);
+    if (state.plateAnim.timerId !== null) {
+      clearInterval(state.plateAnim.timerId);
+      state.plateAnim.timerId = null;
+    }
+    state.plateAnim.running = false;
+    state.plateAnim.phase = "idle";
+    if (finalizePlate && wasRunning) {
+      state.plateAnim.filledCol = 12;
+      state.plateAnim.tempC = -140;
+      const wells = (state.stage4Result && state.stage4Result.wells) || [];
+      const badge = $("plate-anim-badge");
+      if (badge && wells.length > 0) badge.textContent = wells.length + " wells ready (-140 C)";
+    }
+    const btn = $("btn-animate-plate");
+    if (btn && state.stage4Result && (state.stage4Result.wells || []).length > 0) {
+      btn.textContent = "Animate plate preview";
+    }
+    return wasRunning;
+  }
+
+  function startPlateAnimation() {
+    const wells = (state.stage4Result && state.stage4Result.wells) || [];
+    if (wells.length === 0) return;
+
+    if (state.plateAnim.running) {
+      stopPlateAnimation();
+      state.plateAnim.filledCol = 12;
+      state.plateAnim.tempC = -140;
+      $("plate-anim-badge").textContent = "Preview complete (-140 C)";
+      renderPlateSvg();
+      return;
+    }
+
+    setPlateMetric("cooling_state");
+    const controlsCard = $("stage4-controls-card");
+    const previewGrid = $("stage4-plate-vessel-grid");
+    if (
+      previewGrid &&
+      controlsCard &&
+      typeof previewGrid.getBoundingClientRect === "function" &&
+      typeof controlsCard.scrollIntoView === "function" &&
+      typeof window !== "undefined" &&
+      window.innerHeight
+    ) {
+      const gridRect = previewGrid.getBoundingClientRect();
+      if (gridRect.bottom > window.innerHeight || gridRect.top < 0) {
+        try {
+          controlsCard.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+        } catch (_e) {
+          controlsCard.scrollIntoView(true);
+        }
+      }
+    }
+    state.plateAnim.running = true;
+    state.plateAnim.phase = "dispense";
+    state.plateAnim.filledCol = 0;
+    state.plateAnim.tempC = 22;
+    $("btn-animate-plate").textContent = "Stop animation";
+    $("plate-anim-badge").textContent = "Dispensing col 1 / 12 (+22 C)";
+    renderPlateSvg();
+
+    const coolSteps = [22, 4, -18, -48, -82, -115, -140];
+    let coolIdx = 0;
+
+    state.plateAnim.timerId = setInterval(function () {
+      if (state.plateAnim.phase === "dispense") {
+        state.plateAnim.filledCol += 1;
+        const sampleWellId = "A" + Math.min(12, state.plateAnim.filledCol);
+        const sampleWell = getWellById(sampleWellId);
+        if (sampleWell) {
+          state.selectedWellId = sampleWellId;
+          pourWellIntoVessel(sampleWell, true);
+        }
+        $("plate-anim-badge").textContent = "Dispensing col " + state.plateAnim.filledCol + " / 12 (+22 C)";
+        renderPlateSvg();
+        if (state.plateAnim.filledCol >= 12) {
+          state.plateAnim.phase = "cool";
+          coolIdx = 0;
+        }
+      } else if (state.plateAnim.phase === "cool") {
+        coolIdx += 1;
+        state.plateAnim.tempC = coolSteps[Math.min(coolIdx, coolSteps.length - 1)];
+        $("plate-anim-badge").textContent = "Plunge cooling: " + state.plateAnim.tempC + " C";
+        renderPlateSvg();
+        if (coolIdx >= coolSteps.length - 1) {
+          stopPlateAnimation();
+          state.selectedWellId = "A1";
+          const topWell = getWellById("A1");
+          if (topWell) pourWellIntoVessel(topWell, true);
+          $("plate-anim-badge").textContent = "Vitrified preview (-140 C)";
+          renderPlateSvg();
+          renderStage4RecipesTable(wells);
+        }
+      }
+    }, reducedMotion ? 60 : 210);
+  }
+
+  function getWellById(wellId) {
+    if (!state.stage4Result || !Array.isArray(state.stage4Result.wells)) return null;
+    return state.stage4Result.wells.find(function (w) { return w.well_id === wellId; }) || null;
+  }
+
+  function wellViability(w) {
+    return pick(w, ["pred_viability_pct", "pred_cell_viability_pct"]);
+  }
+
+  function interpolateWellColor(metric, val) {
+    const t = Math.max(0, Math.min(1, val));
+    if (metric === "cwr_risk") {
+      // Green (low CWR, easy warming) -> amber -> crimson (high CWR, devitrification risk)
+      if (t <= 0.5) {
+        const u = t * 2.0;
+        return "rgb(" + Math.round(21 + (217 - 21) * u) + "," + Math.round(128 + (119 - 128) * u) + "," + Math.round(61 + (6 - 61) * u) + ")";
+      }
+      const u = (t - 0.5) * 2.0;
+      return "rgb(" + Math.round(217 + (185 - 217) * u) + "," + Math.round(119 + (28 - 119) * u) + "," + Math.round(6 + (28 - 6) * u) + ")";
+    }
+    if (metric === "uncertainty") {
+      return "rgb(" + Math.round(254 - t * 57) + "," + Math.round(243 - t * 88) + "," + Math.round(199 - t * 143) + ")";
+    }
+    if (metric === "viability") {
+      return "rgb(" + Math.round(220 - t * 205) + "," + Math.round(252 - t * 134) + "," + Math.round(231 - t * 121) + ")";
+    }
+    // Warm alabaster -> emerald-jade vitrification ramp
+    if (t <= 0.5) {
+      const u = t * 2.0;
+      return "rgb(" + Math.round(243 + (52 - 243) * u) + "," + Math.round(241 + (211 - 241) * u) + "," + Math.round(234 + (153 - 234) * u) + ")";
+    }
+    const u = (t - 0.5) * 2.0;
+    return "rgb(" + Math.round(52 + (15 - 52) * u) + "," + Math.round(211 + (118 - 211) * u) + "," + Math.round(153 + (110 - 153) * u) + ")";
+  }
+
+  function setPlateMetric(metric) {
+    state.plateMetric = metric;
+    document.querySelectorAll("[data-plate-metric]").forEach(function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-plate-metric") === metric);
+    });
+    const isStateView = metric === "cooling_state";
+    $("plate-state-legend").hidden = !isStateView;
+    $("plate-continuous-scale").hidden = isStateView;
+    renderPlateSvg();
+  }
+
+  function svgEl(ns, tag, attrs) {
+    const el = document.createElementNS(ns, tag);
+    Object.keys(attrs).forEach(function (k) {
+      el.setAttribute(k, String(attrs[k]));
+    });
+    return el;
+  }
+
+  function appendIceCrystalGlyph(ns, parent, cx, cy, alpha) {
+    const arms = 3;
+    for (let a = 0; a < arms; a++) {
+      const ang = (a * Math.PI) / 3;
+      const dx = Math.cos(ang) * 9.5;
+      const dy = Math.sin(ang) * 9.5;
+      parent.appendChild(svgEl(ns, "line", {
+        x1: (cx - dx).toFixed(1),
+        y1: (cy - dy).toFixed(1),
+        x2: (cx + dx).toFixed(1),
+        y2: (cy + dy).toFixed(1),
+        stroke: "rgba(255,255,255," + alpha.toFixed(2) + ")",
+        "stroke-width": 1.5,
+        "stroke-linecap": "round"
+      }));
+    }
+  }
+
+  function renderPlateSvg() {
+    const svg = $("plate-96-svg");
+    if (!svg) return;
+    const ns = "http://www.w3.org/2000/svg";
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+    const wells = (state.stage4Result && state.stage4Result.wells) || [];
+    const wellMap = {};
+    wells.forEach(function (w) {
+      wellMap[w.well_id] = w;
+    });
+
+    let maxUncert = 0;
+    wells.forEach(function (w) {
+      if (isNum(w.model_uncertainty) && Number(w.model_uncertainty) > maxUncert) maxUncert = Number(w.model_uncertainty);
+    });
+    if (maxUncert <= 0) maxUncert = 1;
+
+    const track = $("plate-gradient-track");
+    if (state.plateMetric === "uncertainty") {
+      track.style.background = "linear-gradient(90deg, rgb(254,243,199) 0%, rgb(197,155,56) 100%)";
+      $("plate-scale-min").textContent = "0.00";
+      $("plate-scale-max").textContent = maxUncert.toFixed(2);
+      $("plate-scale-caption").textContent = "Color: ensemble spread";
+    } else if (state.plateMetric === "viability") {
+      track.style.background = "linear-gradient(90deg, rgb(220,252,231) 0%, rgb(15,118,110) 100%)";
+      $("plate-scale-min").textContent = "0%";
+      $("plate-scale-max").textContent = "100%";
+      $("plate-scale-caption").textContent = "Color: predicted cell viability";
+    } else if (state.plateMetric === "cwr_risk") {
+      track.style.background = "linear-gradient(90deg, #15803d 0%, #d97706 50%, #b91c1c 100%)";
+      $("plate-scale-min").textContent = "Low CWR";
+      $("plate-scale-max").textContent = "High CWR";
+      $("plate-scale-caption").textContent = "Color: warming devitrification risk (log10 CWR)";
+    } else if (state.plateMetric === "glass_prob") {
+      track.style.background = "linear-gradient(90deg, #f3f1ea 0%, #34d399 52%, #0f766e 100%)";
+      $("plate-scale-min").textContent = "0.00";
+      $("plate-scale-max").textContent = "1.00";
+      $("plate-scale-caption").textContent = "Color: predicted glass probability";
+    }
+
+    svg.appendChild(svgEl(ns, "polygon", {
+      points: "28,10 746,10 746,498 28,498 12,482 12,26",
+      fill: "#ffffff",
+      stroke: "#cfc9b8",
+      "stroke-width": 2
+    }));
+    svg.appendChild(svgEl(ns, "rect", {
+      x: 52, y: 42, width: 676, height: 440, rx: 10,
+      fill: "#f5f3ec",
+      stroke: "#e4e0d4",
+      "stroke-width": 1.2
+    }));
+
+    const rows = ["A", "B", "C", "D", "E", "F", "G", "H"];
+    const startX = 86;
+    const stepX = 55.2;
+    const startY = 74;
+    const stepY = 53.2;
+    const labelColor = "#374151";
+
+    for (let c = 1; c <= 12; c++) {
+      const txt = svgEl(ns, "text", {
+        x: startX + (c - 1) * stepX, y: 31, "text-anchor": "middle", fill: labelColor,
+        "font-family": "'Fraunces', Georgia, serif", "font-size": 12, "font-weight": 600
+      });
+      txt.textContent = String(c);
+      svg.appendChild(txt);
+    }
+
+    const animRunning = state.plateAnim.running;
+    const filledCol = animRunning ? state.plateAnim.filledCol : 12;
+    const activeTempC = animRunning ? state.plateAnim.tempC : -140;
+
+    for (let rIdx = 0; rIdx < 8; rIdx++) {
+      const rLetter = rows[rIdx];
+      const cy = startY + rIdx * stepY;
+      const rTxt = svgEl(ns, "text", {
+        x: 34, y: cy + 4, "text-anchor": "middle", fill: labelColor,
+        "font-family": "'Fraunces', Georgia, serif", "font-size": 12.5, "font-weight": 600
+      });
+      rTxt.textContent = rLetter;
+      svg.appendChild(rTxt);
+
+      for (let c = 1; c <= 12; c++) {
+        const wellId = rLetter + c;
+        const cx = startX + (c - 1) * stepX;
+        const rec = wellMap[wellId] || null;
+        const isDispensed = c <= filledCol;
+        const isSelected = state.selectedWellId === wellId;
+        const isExtrap = Boolean(rec && rec.in_training_domain === false);
+
+        const g = svgEl(ns, "g", {
+          class: "plate-well-group" + (isSelected ? " is-selected" : "") + (isExtrap ? " is-extrapolated" : ""),
+          tabindex: 0, role: "gridcell", "aria-label": "Well " + wellId
+        });
+
+        let fillCol = "#ebe7dc";
+        let darkFill = false;
+        let showGlassRing = false;
+        let showHazeCloud = false;
+        let showIceCrystal = false;
+        const pState = rec ? predictedPhysicalState(rec.pred_glass_prob, rec.predicted_state) : "pending";
+
+        if (rec && isDispensed) {
+          if (state.plateMetric === "cooling_state") {
+            if (activeTempC > -5) {
+              fillCol = "#ccfbf1";
+              darkFill = false;
+            } else if (activeTempC > -40) {
+              fillCol = "#67e8f9";
+              darkFill = false;
+            } else if (activeTempC > -75) {
+              if (pState === "ice") {
+                fillCol = "#64748b";
+                darkFill = true;
+                showIceCrystal = true;
+              } else {
+                fillCol = "#5eead4";
+                darkFill = false;
+              }
+            } else if (activeTempC > -125) {
+              if (pState === "ice") {
+                fillCol = "#64748b";
+                darkFill = true;
+                showIceCrystal = true;
+              } else if (pState === "haze") {
+                fillCol = "#d97706";
+                darkFill = true;
+                showHazeCloud = true;
+              } else {
+                fillCol = "#14b8a6";
+                darkFill = true;
+              }
+            } else if (pState === "glass") {
+              fillCol = "#0f766e";
+              darkFill = true;
+              showGlassRing = true;
+            } else if (pState === "haze") {
+              fillCol = "#d97706";
+              darkFill = true;
+              showHazeCloud = true;
+            } else {
+              fillCol = "#64748b";
+              darkFill = true;
+              showIceCrystal = true;
+            }
+          } else {
+            let norm = null;
+            if (state.plateMetric === "uncertainty") {
+              norm = isNum(rec.model_uncertainty) ? Number(rec.model_uncertainty) / maxUncert : null;
+            } else if (state.plateMetric === "viability") {
+              const v = wellViability(rec);
+              norm = isNum(v) ? Number(v) / 100.0 : null;
+            } else if (state.plateMetric === "cwr_risk") {
+              norm = isNum(rec.est_cwr_c_min)
+                ? Math.max(0, Math.min(1, (Math.log10(Math.max(1, Number(rec.est_cwr_c_min))) - 1.5) / 5.5))
+                : null;
+            } else {
+              norm = isNum(rec.pred_glass_prob) ? Number(rec.pred_glass_prob) : null;
+            }
+            if (norm !== null) {
+              fillCol = interpolateWellColor(state.plateMetric, norm);
+              darkFill = state.plateMetric === "cwr_risk" ? true : norm > 0.45;
+            }
+          }
+        }
+
+        const titleEl = document.createElementNS(ns, "title");
+        if (rec) {
+          const v = wellViability(rec);
+          const compBits = [];
+          if (componentName(rec.penetrating_cpa_name, "") && Number(rec.penetrating_cpa_pct) > 0) {
+            compBits.push(rec.penetrating_cpa_name + " " + fmtNum(rec.penetrating_cpa_pct, 1) + "%");
+          }
+          if (componentName(rec.amide_modulator_name, "") && Number(rec.amide_modulator_pct) > 0) {
+            compBits.push(rec.amide_modulator_name + " " + fmtNum(rec.amide_modulator_pct, 1) + "%");
+          }
+          if (componentName(rec.extracellular_sugar_name, "") && Number(rec.extracellular_sugar_pct) > 0) {
+            compBits.push(rec.extracellular_sugar_name + " " + fmtNum(rec.extracellular_sugar_pct, 1) + "%");
+          }
+          compBits.push("water " + fmtNum(rec.water_pct, 1) + "%");
+          titleEl.textContent =
+            wellId + " (" + pState + "): " + compBits.join(" + ") +
+            " | P(glass) " + fmtNum(rec.pred_glass_prob, 2) +
+            (isNum(v) ? " | viability " + fmtNum(v, 1) + "%" : "");
+        } else {
+          titleEl.textContent = wellId + ": click Generate 96-well recipes to populate";
+        }
+        g.appendChild(titleEl);
+
+        if (isExtrap && isDispensed) {
+          g.appendChild(svgEl(ns, "circle", {
+            class: "plate-well-extrap-ring", cx: cx, cy: cy, r: 24.0,
+            fill: "none",
+            stroke: "#c59b38",
+            "stroke-width": 1.4,
+            "stroke-dasharray": "3.2 2.6"
+          }));
+        }
+
+        g.appendChild(svgEl(ns, "circle", {
+          class: "plate-well-rim", cx: cx, cy: cy, r: 21.2,
+          fill: "#ffffff",
+          stroke: isSelected ? "#141414" : "#cfc9b8",
+          "stroke-width": isSelected ? 3.0 : 1.4
+        }));
+        g.appendChild(svgEl(ns, "circle", { cx: cx, cy: cy, r: 17.8, fill: fillCol }));
+
+        if (rec && isDispensed && state.plateMetric === "cooling_state") {
+          if (showGlassRing) {
+            g.appendChild(svgEl(ns, "circle", {
+              cx: cx, cy: cy, r: 13.5, fill: "none",
+              stroke: "rgba(153, 246, 228, 0.55)", "stroke-width": 1.4
+            }));
+          } else if (showHazeCloud) {
+            g.appendChild(svgEl(ns, "circle", {
+              cx: cx, cy: cy, r: 11.5, fill: "rgba(254, 243, 199, 0.34)"
+            }));
+          } else if (showIceCrystal) {
+            appendIceCrystalGlyph(ns, g, cx, cy, 0.42);
+          }
+        }
+
+        g.appendChild(svgEl(ns, "path", {
+          d: "M " + (cx - 11) + " " + (cy - 6) + " A 13 13 0 0 1 " + (cx + 11) + " " + (cy - 6),
+          fill: "none", stroke: "rgba(255,255,255,0.48)", "stroke-width": 1.4, "stroke-linecap": "round"
+        }));
+
+        const wText = svgEl(ns, "text", {
+          x: cx, y: cy + 3.5, "text-anchor": "middle", "font-family": "'Fraunces', Georgia, serif",
+          "font-size": 9.5, "font-weight": 600,
+          fill: darkFill ? "#ffffff" : "#141414"
+        });
+        wText.textContent = wellId;
+        g.appendChild(wText);
+
+        const onSelect = function () {
+          stopPlateAnimation(true);
+          state.selectedWellId = wellId;
+          renderPlateSvg();
+          if (state.stage4Result && state.stage4Result.wells) {
+            renderStage4RecipesTable(state.stage4Result.wells);
+          }
+          if (rec) pourWellIntoVessel(rec, true);
+          else $("vessel-well-id").textContent = "Well " + wellId;
+        };
+        g.addEventListener("click", onSelect);
+        g.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            onSelect();
+          }
+        });
+        svg.appendChild(g);
+      }
+    }
+
+    if (animRunning && state.plateAnim.phase === "dispense" && filledCol >= 1 && filledCol <= 12) {
+      const barX = startX + (filledCol - 1) * stepX;
+      svg.appendChild(svgEl(ns, "rect", {
+        x: (barX - 4).toFixed(1),
+        y: 44,
+        width: 8,
+        height: 436,
+        rx: 4,
+        fill: "rgba(197, 155, 56, 0.42)"
+      }));
+    }
+  }
+
+  function updateVesselLayersSvg(cpaPct, amidePct, sugarPct, waterPct, animateStream) {
+    const bottomY = 318;
+    const fullHeight = 270;
+    const hWater = (Math.max(0, waterPct) / 100.0) * fullHeight;
+    const hSugar = (Math.max(0, sugarPct) / 100.0) * fullHeight;
+    const hAmide = (Math.max(0, amidePct) / 100.0) * fullHeight;
+    const hCpa = (Math.max(0, cpaPct) / 100.0) * fullHeight;
+    const yWater = bottomY - hWater;
+    const ySugar = yWater - hSugar;
+    const yAmide = ySugar - hAmide;
+    const yCpa = yAmide - hCpa;
+
+    const stream = $("vial-pour-stream");
+    if (animateStream && stream && !reducedMotion) {
+      stream.classList.add("is-pouring");
+      setTimeout(function () {
+        stream.classList.remove("is-pouring");
+      }, 280);
+    }
+
+    [["layer-water", yWater, hWater], ["layer-sugar", ySugar, hSugar], ["layer-amide", yAmide, hAmide], ["layer-cpa", yCpa, hCpa]]
+      .forEach(function (spec) {
+        const el = $(spec[0]);
+        el.setAttribute("y", spec[1].toFixed(2));
+        el.setAttribute("height", spec[2].toFixed(2));
+      });
+    $("vial-meniscus").setAttribute("cy", Math.max(44, yCpa).toFixed(2));
+
+    $("val-cpa-pct").textContent = cpaPct.toFixed(1) + "%";
+    $("val-amide-pct").textContent = amidePct.toFixed(1) + "%";
+    $("val-sugar-pct").textContent = sugarPct.toFixed(1) + "%";
+    $("val-water-pct").textContent = waterPct.toFixed(1) + "%";
+    $("val-total-pct").textContent = (cpaPct + amidePct + sugarPct + waterPct).toFixed(1) + " wt%";
+  }
+
+  function componentName(name, fallback) {
+    return name && name !== "None" ? name : fallback;
+  }
+
+  const DEFAULT_CUSTOM_SOLUTES = {
+    cpa: [
+      { name: "Dimethyl sulfoxide", smiles: "CS(C)=O" },
+      { name: "Ethylene glycol", smiles: "OCCO" },
+      { name: "Propylene glycol", smiles: "CC(O)CO" },
+      { name: "Glycerol", smiles: "OCC(O)CO" },
+      { name: "3-Methoxy-1,2-propanediol", smiles: "COCC(O)CO" },
+      { name: "1,3-Propanediol", smiles: "OCCCO" },
+      { name: "None", smiles: "" }
+    ],
+    amide: [
+      { name: "None", smiles: "" },
+      { name: "Formamide", smiles: "NC=O" },
+      { name: "Acetamide", smiles: "CC(N)=O" },
+      { name: "N-Methylformamide", smiles: "CNC=O" }
+    ],
+    sugar: [
+      { name: "None", smiles: "" },
+      { name: "D-(+)-Trehalose", smiles: "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O" },
+      { name: "Sucrose", smiles: "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O" }
+    ]
+  };
+
+  function isAmideCandidate(cand) {
+    const smi = String((cand && cand.canonical_smiles) || "");
+    const nm = String((cand && cand.chemical_name) || "").toLowerCase();
+    return (
+      nm.indexOf("amide") !== -1 ||
+      nm.indexOf("pyrrolidone") !== -1 ||
+      nm === "urea" ||
+      /C\(=O\)N|NC=O|N\(C\)C=O|N1CCCC1=O|O=C1CCCN1/.test(smi)
+    );
+  }
+
+  function buildCustomPourPalettes() {
+    const cands = stage1Candidates();
+    if (!cands || cands.length === 0) return DEFAULT_CUSTOM_SOLUTES;
+    const cpa = [];
+    const amide = [{ name: "None", smiles: "" }];
+    const sugar = [{ name: "None", smiles: "" }];
+    cands.forEach(function (c) {
+      const entry = { name: c.chemical_name || c.catalog_id, smiles: c.canonical_smiles || "" };
+      if (c.cryo_role === "extracellular_protectant") sugar.push(entry);
+      else if (isAmideCandidate(c)) amide.push(entry);
+      else cpa.push(entry);
+    });
+    if (cpa.length === 0 && amide.length > 1) {
+      amide.slice(1).forEach(function (a) { cpa.push(a); });
+      amide.length = 1;
+    }
+    cpa.push({ name: "None", smiles: "" });
+    return { cpa: cpa, amide: amide, sugar: sugar };
+  }
+
+  function populateSoluteSelect(selectId, items, preferredName) {
+    const sel = $(selectId);
+    if (!sel) return;
+    const list = items.slice();
+    if (preferredName && !list.some(function (it) { return it.name === preferredName; })) {
+      list.unshift({ name: preferredName, smiles: "" });
+    }
+    const prev = preferredName || sel.value || (list[0] ? list[0].name : "None");
+    sel.innerHTML = list.map(function (it) {
+      return '<option value="' + esc(it.name) + '" data-smiles="' + esc(it.smiles || "") + '">' + esc(it.name) + "</option>";
+    }).join("");
+    if (list.some(function (it) { return it.name === prev; })) {
+      sel.value = prev;
+    } else if (list[0]) {
+      sel.value = list[0].name;
+    }
+  }
+
+  function syncCustomPourSoluteOptions(well) {
+    const palettes = buildCustomPourPalettes();
+    populateSoluteSelect("pour-cpa-select", palettes.cpa, well ? (well.penetrating_cpa_name || "None") : null);
+    populateSoluteSelect("pour-amide-select", palettes.amide, well ? (well.amide_modulator_name || "None") : null);
+    populateSoluteSelect("pour-sugar-select", palettes.sugar, well ? (well.extracellular_sugar_name || "None") : null);
+  }
+
+  function selectedOptionSmiles(selectId, soluteName) {
+    const sel = $(selectId);
+    const palettes = buildCustomPourPalettes();
+    const all = palettes.cpa.concat(palettes.amide).concat(palettes.sugar)
+      .concat(DEFAULT_CUSTOM_SOLUTES.cpa)
+      .concat(DEFAULT_CUSTOM_SOLUTES.amide)
+      .concat(DEFAULT_CUSTOM_SOLUTES.sugar);
+    const hit = all.find(function (it) { return it.name === soluteName && it.smiles; });
+    if (hit) return hit.smiles;
+    if (sel && sel.selectedOptions && sel.selectedOptions[0]) {
+      return sel.selectedOptions[0].getAttribute("data-smiles") || "";
+    }
+    return "";
+  }
+
+  function pourWellIntoVessel(well, animateStream) {
+    if (!well) return;
+    const cpa = Number(well.penetrating_cpa_pct || 0);
+    const amide = Number(well.amide_modulator_pct || 0);
+    const sugar = Number(well.extracellular_sugar_pct || 0);
+    const water = isNum(well.water_pct) ? Number(well.water_pct) : Math.max(0, 100 - cpa - amide - sugar);
+
+    syncCustomPourSoluteOptions(well);
+    $("vessel-well-id").textContent = well.well_id === "CUSTOM" ? "Custom mix" : ("Well " + well.well_id);
+    $("lbl-cpa-name").textContent = componentName(well.penetrating_cpa_name, "Penetrating CPA");
+    $("lbl-amide-name").textContent = componentName(well.amide_modulator_name, "Amide modulator");
+    $("lbl-sugar-name").textContent = componentName(well.extracellular_sugar_name, "Extracellular sugar");
+
+    const parts = [];
+    if (cpa > 0 && componentName(well.penetrating_cpa_name, "")) parts.push(well.penetrating_cpa_name);
+    if (amide > 0 && componentName(well.amide_modulator_name, "")) parts.push(well.amide_modulator_name);
+    if (sugar > 0 && componentName(well.extracellular_sugar_name, "")) parts.push(well.extracellular_sugar_name);
+    parts.push("water");
+    $("vessel-components-title").textContent = (well.well_id === "CUSTOM" ? "Scored custom mix: " : "Recipe: ") + parts.join(" + ");
+
+    const pState = predictedPhysicalState(well.pred_glass_prob, well.predicted_state);
+    const stateBadge = $("pred-state-badge");
+    stateBadge.textContent = pState === "glass" ? "Predicted: clear glass" : pState === "haze" ? "Predicted: haze" : "Predicted: ice";
+    stateBadge.className = "prov-badge " + (pState === "glass" ? "prov-cosmosac" : pState === "haze" ? "prov-pending" : "prov-lit");
+
+    const v = wellViability(well);
+    const viabReason = state.stage4Result && state.stage4Result.viability_model_status === "no_viability_data"
+      ? "No viability data in pre-lab calibration, so viability is left blank."
+      : "Not predicted for this well.";
+    const lngReason = "One or more solutes in this recipe lack an ORCA or VT-2005 sigma profile.";
+    const gertReason = "Mixture COSMO-SAC G^E/RT requires VT-2005 sigma profiles for every active solute in this recipe.";
+    $("pred-glass").innerHTML = numOrMissing(well.pred_glass_prob, 3, "Not predicted.");
+    $("pred-uncert").innerHTML = numOrMissing(well.model_uncertainty, 3, "Not predicted.");
+    $("pred-lngamma").innerHTML = numOrMissing(well.solute_ln_gamma_253k, 3, lngReason);
+    $("pred-gert").innerHTML = isNum(well.ternary_ge_rt_253k)
+      ? '<span title="' + esc("Mixture COSMO-SAC G^E/RT (253.15 K) = " + Number(well.ternary_ge_rt_253k).toFixed(4)) + '">' +
+        esc(Number(well.ternary_ge_rt_253k).toFixed(3)) +
+        "</span>"
+      : missingHtml(gertReason);
+    $("pred-osmolality").innerHTML = isNum(well.osmolality_osm_kg)
+      ? esc(Number(well.osmolality_osm_kg).toFixed(1) + " Osm/kg (" + (well.loading_protocol || "1-step") + ")")
+      : missingHtml("Osmolality not available.");
+    $("pred-cwr").innerHTML = isNum(well.est_cwr_c_min)
+      ? esc(fmtCwr(well.est_cwr_c_min) + " C/min (" + (well.devitrification_risk || "moderate") + ")")
+      : missingHtml("CWR estimate not available.");
+    $("pred-viab").innerHTML = numOrMissing(v, 1, viabReason, "%");
+    $("pred-ucb").innerHTML = numOrMissing(pick(well, ["acquisition_score", "active_learning_score"]), 3, "Not computed.");
+
+    const isExtrap = well.in_training_domain === false;
+    const extrapBadge = $("pred-extrap-badge");
+    const domNoteEl = $("pred-domain-note");
+    extrapBadge.hidden = !isExtrap;
+    if (isExtrap || well.domain_note) {
+      domNoteEl.hidden = false;
+      domNoteEl.className = "pred-domain-note" + (isExtrap ? "" : " is-in-domain");
+      domNoteEl.textContent = well.domain_note || (isExtrap ? "Multi-solute exploration outside single-solute prior." : "Within measured range.");
+    } else {
+      domNoteEl.hidden = true;
+      domNoteEl.textContent = "";
+    }
+
+    $("pour-cpa").value = String(cpa);
+    $("pour-amide").value = String(amide);
+    $("pour-sugar").value = String(sugar);
+    $("pour-cpa-lbl").textContent = cpa.toFixed(1) + "%";
+    $("pour-amide-lbl").textContent = amide.toFixed(1) + "%";
+    $("pour-sugar-lbl").textContent = sugar.toFixed(1) + "%";
+
+    updateVesselLayersSvg(cpa, amide, sugar, water, animateStream);
+  }
+
+  function ensureNonEmptySoluteSelected(selectId) {
+    const sel = $(selectId);
+    if (!sel || sel.value !== "None") return;
+    for (let i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value && sel.options[i].value !== "None") {
+        sel.value = sel.options[i].value;
+        return;
+      }
+    }
+  }
+
+  function handleCustomPourSliders(changedId) {
+    if (stopPlateAnimation(true)) renderPlateSvg();
+    let cpa = parseFloat($("pour-cpa").value) || 0;
+    let amide = parseFloat($("pour-amide").value) || 0;
+    let sugar = parseFloat($("pour-sugar").value) || 0;
+    if (changedId === "pour-cpa" && cpa > 0) ensureNonEmptySoluteSelected("pour-cpa-select");
+    if (changedId === "pour-amide" && amide > 0) ensureNonEmptySoluteSelected("pour-amide-select");
+    if (changedId === "pour-sugar" && sugar > 0) ensureNonEmptySoluteSelected("pour-sugar-select");
+
+    if (changedId === "pour-cpa-select" && $("pour-cpa-select")) {
+      if ($("pour-cpa-select").value === "None") {
+        cpa = 0;
+        $("pour-cpa").value = "0";
+      } else if (cpa <= 0) {
+        const room = 100.0 - amide - sugar;
+        if (room >= 0.5) cpa = Math.min(20.0, room);
+        else if (amide >= sugar && amide >= 5.0) { amide -= 5.0; $("pour-amide").value = String(amide); cpa = 5.0; }
+        else if (sugar >= 5.0) { sugar -= 5.0; $("pour-sugar").value = String(sugar); cpa = 5.0; }
+        $("pour-cpa").value = String(cpa);
+      }
+    }
+    if (changedId === "pour-amide-select" && $("pour-amide-select")) {
+      if ($("pour-amide-select").value === "None") {
+        amide = 0;
+        $("pour-amide").value = "0";
+      } else if (amide <= 0) {
+        const room = 100.0 - cpa - sugar;
+        if (room >= 0.5) amide = Math.min(10.0, room);
+        else if (cpa >= sugar && cpa >= 5.0) { cpa -= 5.0; $("pour-cpa").value = String(cpa); amide = 5.0; }
+        else if (sugar >= 5.0) { sugar -= 5.0; $("pour-sugar").value = String(sugar); amide = 5.0; }
+        $("pour-amide").value = String(amide);
+      }
+    }
+    if (changedId === "pour-sugar-select" && $("pour-sugar-select")) {
+      if ($("pour-sugar-select").value === "None") {
+        sugar = 0;
+        $("pour-sugar").value = "0";
+      } else if (sugar <= 0) {
+        const room = 100.0 - cpa - amide;
+        if (room >= 0.5) sugar = Math.min(5.0, room);
+        else if (cpa >= amide && cpa >= 5.0) { cpa -= 5.0; $("pour-cpa").value = String(cpa); sugar = 5.0; }
+        else if (amide >= 5.0) { amide -= 5.0; $("pour-amide").value = String(amide); sugar = 5.0; }
+        $("pour-sugar").value = String(sugar);
+      }
+    }
+    if (cpa + amide + sugar > 100.0) {
+      if (changedId === "pour-cpa" || changedId === "pour-cpa-select") {
+        cpa = Math.max(0, 100.0 - amide - sugar);
+        $("pour-cpa").value = String(cpa);
+      } else if (changedId === "pour-amide" || changedId === "pour-amide-select") {
+        amide = Math.max(0, 100.0 - cpa - sugar);
+        $("pour-amide").value = String(amide);
+      } else {
+        sugar = Math.max(0, 100.0 - cpa - amide);
+        $("pour-sugar").value = String(sugar);
+      }
+    }
+    const cpaName = ($("pour-cpa-select") && $("pour-cpa-select").value) || "Penetrating CPA";
+    const amideName = ($("pour-amide-select") && $("pour-amide-select").value) || "Amide modulator";
+    const sugarName = ($("pour-sugar-select") && $("pour-sugar-select").value) || "Extracellular sugar";
+    $("lbl-cpa-name").textContent = cpa > 0 && cpaName !== "None" ? cpaName : "Penetrating CPA";
+    $("lbl-amide-name").textContent = amide > 0 && amideName !== "None" ? amideName : "Amide modulator";
+    $("lbl-sugar-name").textContent = sugar > 0 && sugarName !== "None" ? sugarName : "Extracellular sugar";
+
+    const water = Math.max(0, 100.0 - cpa - amide - sugar);
+    $("pour-cpa-lbl").textContent = cpa.toFixed(1) + "%";
+    $("pour-amide-lbl").textContent = amide.toFixed(1) + "%";
+    $("pour-sugar-lbl").textContent = sugar.toFixed(1) + "%";
+    $("vessel-well-id").textContent = "Custom mix";
+    $("vessel-components-title").textContent = "Custom manual pour (click Score custom mix to evaluate).";
+    $("pred-state-badge").textContent = "Custom mix";
+    $("pred-state-badge").className = "prov-badge prov-lit";
+    ["pred-glass", "pred-uncert", "pred-lngamma", "pred-gert", "pred-osmolality", "pred-cwr", "pred-viab", "pred-ucb"].forEach(function (id) {
+      setMissing($(id), "Click Score custom mix to evaluate this pour.");
+    });
+    $("pred-extrap-badge").hidden = true;
+    $("pred-domain-note").hidden = true;
+    updateVesselLayersSvg(cpa, amide, sugar, water, false);
+  }
+
+  async function scoreCustomMix() {
+    if (state.pipelineBusy || state.customMixBusy) return;
+    if (stopPlateAnimation(true)) renderPlateSvg();
+    const btn = $("btn-score-custom-pour");
+    const cpaPct = parseFloat($("pour-cpa").value) || 0;
+    const amidePct = parseFloat($("pour-amide").value) || 0;
+    const sugarPct = parseFloat($("pour-sugar").value) || 0;
+    const waterPct = Math.max(0, Number((100.0 - cpaPct - amidePct - sugarPct).toFixed(1)));
+
+    let cpaName = ($("pour-cpa-select") && $("pour-cpa-select").value) || "None";
+    let amideName = ($("pour-amide-select") && $("pour-amide-select").value) || "None";
+    let sugarName = ($("pour-sugar-select") && $("pour-sugar-select").value) || "None";
+    if (cpaPct > 0 && cpaName === "None") {
+      showBanner("Choose a penetrating CPA in the dropdown or set Penetrating CPA to 0.0%.", "error");
+      return;
+    }
+    if (amidePct > 0 && amideName === "None") {
+      showBanner("Choose an amide modulator in the dropdown or set Amide modulator to 0.0%.", "error");
+      return;
+    }
+    if (sugarPct > 0 && sugarName === "None") {
+      showBanner("Choose an extracellular sugar in the dropdown or set Extracellular sugar to 0.0%.", "error");
+      return;
+    }
+    if (cpaPct <= 0) cpaName = "None";
+    if (amidePct <= 0) amideName = "None";
+    if (sugarPct <= 0) sugarName = "None";
+
+    let uploadedCsv = null;
+    if (state.stage4Mode === "upload") {
+      const rawUp = $("s4-plate-csv-input").value.trim();
+      if (rawUp) uploadedCsv = rawUp;
+    }
+    const stage2Recs = isStage2Ready() ? getStage2Records() : null;
+
+    state.customMixBusy = true;
+    syncStageFlowButtons();
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Scoring...";
+    }
+    try {
+      const res = await apiFetch("/api/pipeline/stage4/score-mix", {
+        method: "POST",
+        body: {
+          penetrating_cpa_name: cpaName,
+          penetrating_cpa_smiles: cpaName !== "None" ? selectedOptionSmiles("pour-cpa-select", cpaName) : "",
+          penetrating_cpa_pct: cpaPct,
+          amide_modulator_name: amideName,
+          amide_modulator_smiles: amideName !== "None" ? selectedOptionSmiles("pour-amide-select", amideName) : "",
+          amide_modulator_pct: amidePct,
+          extracellular_sugar_name: sugarName,
+          extracellular_sugar_smiles: sugarName !== "None" ? selectedOptionSmiles("pour-sugar-select", sugarName) : "",
+          extracellular_sugar_pct: sugarPct,
+          water_pct: waterPct,
+          candidates: stage1Candidates(),
+          solvation_records: stage2Recs && stage2Recs.length > 0 ? stage2Recs : null,
+          uploaded_plate_csv: uploadedCsv,
+          exploration_beta: parseNumericField("s4-beta", 1.2, false),
+          viability_floor_pct: parseNumericField("s4-viability-floor", 70.0, false)
+        }
+      });
+      if (res && res.well) {
+        pourWellIntoVessel(res.well, true);
+        showBanner("Scored custom 100.0 wt% formulation in the cryovial.", "ok");
+      }
+    } catch (err) {
+      if (!isQuietError(err)) showBanner(err.message, "error");
+    } finally {
+      state.customMixBusy = false;
+      syncStageFlowButtons();
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Score custom mix";
+      }
+    }
+  }
+
+  function resetEmptyVesselState() {
+    const palettes = buildCustomPourPalettes();
+    const defaultCpa = (palettes.cpa && palettes.cpa[0] && palettes.cpa[0].name) || "None";
+    syncCustomPourSoluteOptions({
+      penetrating_cpa_name: defaultCpa,
+      amide_modulator_name: "None",
+      extracellular_sugar_name: "None"
+    });
+    $("vessel-well-id").textContent = "Well A1";
+    $("lbl-cpa-name").textContent = "Penetrating CPA";
+    $("lbl-amide-name").textContent = "Amide modulator";
+    $("lbl-sugar-name").textContent = "Extracellular sugar";
+    $("vessel-components-title").textContent = "Click any well on the plate or adjust sliders to test custom pours.";
+    $("pred-state-badge").textContent = "Model preview";
+    $("pred-state-badge").className = "prov-badge prov-model";
+    ["pred-glass", "pred-uncert", "pred-lngamma", "pred-gert", "pred-osmolality", "pred-cwr", "pred-viab", "pred-ucb"].forEach(function (id) {
+      const el = $(id);
+      if (el) el.textContent = "-";
+    });
+    $("pred-extrap-badge").hidden = true;
+    $("pred-domain-note").hidden = true;
+    $("pour-cpa").value = "0";
+    $("pour-amide").value = "0";
+    $("pour-sugar").value = "0";
+    $("pour-cpa-lbl").textContent = "0.0%";
+    $("pour-amide-lbl").textContent = "0.0%";
+    $("pour-sugar-lbl").textContent = "0.0%";
+    updateVesselLayersSvg(0, 0, 0, 100, true);
+  }
+
+  /* Stage-focused Python script drawer */
+  async function openCodeDrawer(moduleName) {
+    const mod = moduleName || state.activeTab || "stage1";
+    state.activeDrawerModule = mod;
+    const meta = STAGE_SCRIPT_META[mod] || {
+      title: "Stage Python script",
+      subtitle: "Focused backend Python implementation for this stage."
+    };
+    $("code-drawer-title").textContent = meta.title;
+    $("code-drawer-subtitle").textContent = meta.subtitle;
+    $("terminal-feedback").textContent = "";
+    openModal("code-drawer");
+
+    $("code-drawer-content").hidden = false;
+    $("code-drawer-code").textContent = "Loading stage Python script...";
+
+    try {
+      const data = await apiFetch("/api/code/" + encodeURIComponent(state.activeDrawerModule));
+      const src = pick(data, ["source_code", "content", "source"]) || "";
+      state.currentDrawerSource = src;
+      $("code-drawer-code").textContent = src;
+      const localOk = data.is_localhost === undefined ? state.systemStatus.isLocalhost : Boolean(data.is_localhost);
+      $("btn-open-terminal").hidden = !localOk;
+    } catch (err) {
+      $("code-drawer-code").textContent = "Could not load script: " + err.message;
+    }
+  }
+
+  async function launchSystemTerminal() {
+    const fb = $("terminal-feedback");
+    fb.textContent = "Opening system terminal with script...";
+    try {
+      const res = await apiFetch("/api/code/open-terminal", {
+        method: "POST",
+        body: { module_name: state.activeDrawerModule, show_source: true }
+      });
+      fb.textContent = res.message || "Opened complete Python script inside system terminal.";
+    } catch (err) {
+      fb.textContent = "Terminal did not open: " + err.message;
+    }
+  }
+
+  /* Event wiring */
+  function readFileInto(file, textarea, nextHint) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showBanner("CSV file exceeds 5 MB limit (" + file.name + ").", "error");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function (ev) {
+      const text = String(ev.target.result || "");
+      if (text.indexOf("\x00") !== -1) {
+        showBanner("Selected file is binary rather than plain-text CSV (" + file.name + ").", "error");
+        return;
+      }
+      textarea.value = text;
+      updateStageTabProgress();
+      const nonEmptyLines = text.split(/\r?\n/).filter(function (ln) { return ln.trim().length > 0; });
+      const dataRows = Math.max(0, nonEmptyLines.length - 1);
+      showBanner("Loaded " + file.name + " (" + dataRows + " data rows). " + (nextHint || ""), "ok");
+    };
+    reader.onerror = function () {
+      showBanner("Could not read file " + file.name + ".", "error");
+    };
+    reader.readAsText(file);
+  }
+
+  function wireCsvFileUpload(fileInputId, textareaId, dropzoneId, nextHint) {
+    const fInput = $(fileInputId);
+    const tArea = $(textareaId);
+    fInput.addEventListener("change", function () {
+      if (fInput.files && fInput.files[0]) readFileInto(fInput.files[0], tArea, nextHint);
+      fInput.value = "";
+    });
+    if (!dropzoneId) return;
+    const dz = $(dropzoneId);
+    dz.addEventListener("dragenter", function (ev) {
+      ev.preventDefault();
+      dz.classList.add("is-dragover");
+    });
+    dz.addEventListener("dragover", function (ev) {
+      ev.preventDefault();
+      dz.classList.add("is-dragover");
+    });
+    dz.addEventListener("dragleave", function (ev) {
+      if (!ev.relatedTarget || !dz.contains || !dz.contains(ev.relatedTarget)) {
+        dz.classList.remove("is-dragover");
+      }
+    });
+    dz.addEventListener("drop", function (ev) {
+      ev.preventDefault();
+      dz.classList.remove("is-dragover");
+      const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+      if (file) readFileInto(file, tArea, nextHint);
+    });
+  }
+
+  function bindEvents() {
+    const statusCloseBtn = $("btn-status-close");
+    if (statusCloseBtn) {
+      statusCloseBtn.addEventListener("click", function () {
+        showBanner("", "");
+      });
+    }
+    document.querySelectorAll("[data-dismiss-alert]").forEach(function (closeBtn) {
+      closeBtn.addEventListener("click", function () {
+        const targetId = closeBtn.getAttribute("data-dismiss-alert");
+        const box = targetId ? $(targetId) : null;
+        if (box) box.hidden = true;
+      });
+    });
+
+    document.querySelectorAll(".stage-tab").forEach(function (tabBtn) {
+      tabBtn.addEventListener("click", function () {
+        switchTab(tabBtn.getAttribute("data-tab"));
+      });
+    });
+
+    document.querySelectorAll("[data-close-modal]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        closeModal(btn.getAttribute("data-close-modal"));
+      });
+    });
+    window.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        MODAL_IDS.forEach(closeModal);
+      }
+    });
+
+    document.querySelectorAll("[data-engine-open]").forEach(function (pill) {
+      pill.addEventListener("click", function () {
+        openEngineModal(pill.getAttribute("data-engine-open"), null);
+      });
+    });
+    $("btn-engine-guide").addEventListener("click", function () {
+      openEngineModal("", null);
+    });
+    $("btn-verify-system").addEventListener("click", async function () {
+      await refreshSystemStatus({ openManualCheck: true });
+    });
+    $("btn-preflight-open-guide").addEventListener("click", function () {
+      openEngineModal("", null);
+    });
+    $("btn-preflight-recheck").addEventListener("click", async function () {
+      const btn = $("btn-preflight-recheck");
+      if (btn) btn.textContent = "Checking...";
+      try {
+        const rawDiag = await apiFetch("/api/system/preflight");
+        const diag = rawDiag && rawDiag.preflight ? rawDiag.preflight : rawDiag;
+        await refreshSystemStatus({ fromRecheck: true });
+        if (diag && diag.ready_to_work && (!Array.isArray(diag.deleted_optional) || diag.deleted_optional.length === 0)) {
+          closeModal("preflight-modal");
+          if (!state.demoData.vendorCatalogCsv) {
+            await loadDemoDataBundle(false);
+          }
+          showBanner("All required files and packages verified. Workspace ready.", "ok");
+        } else if (diag) {
+          presentPreflightModal(diag, { fromManual: true });
+        }
+      } catch (_e) {
+        // Handled by apiFetch
+      } finally {
+        if (btn) btn.textContent = "Re-check files now";
+      }
+    });
+    $("btn-engine-recheck").addEventListener("click", async function () {
+      const btn = $("btn-engine-recheck");
+      if (btn) btn.textContent = "Checking...";
+      try {
+        await refreshSystemStatus({ fromRecheck: true });
+        const fb = $("engine-copy-feedback");
+        if (fb) fb.textContent = "Refreshed engine detection.";
+      } finally {
+        if (btn) btn.textContent = "Re-check engines now";
+      }
+    });
+    $("engine-guide-grid").addEventListener("click", function (ev) {
+      const copyBtn = ev.target && ev.target.closest ? ev.target.closest("[data-copy-cmd]") : null;
+      if (copyBtn) copyCommandText(copyBtn.getAttribute("data-copy-cmd"), "engine-copy-feedback");
+    });
+    $("preflight-items-grid").addEventListener("click", function (ev) {
+      const copyBtn = ev.target && ev.target.closest ? ev.target.closest("[data-copy-cmd]") : null;
+      if (copyBtn) copyCommandText(copyBtn.getAttribute("data-copy-cmd"), "preflight-copy-feedback");
+    });
+
+    window.addEventListener("focus", function () {
+      if (!state.pipelineBusy && !state.customMixBusy) {
+        refreshSystemStatus({ fromFocus: true });
+      }
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && !state.pipelineBusy && !state.customMixBusy) {
+        refreshSystemStatus({ fromFocus: true });
+      }
+    });
+
+    let resizeTimer = null;
+    window.addEventListener("resize", function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        if (state.activeTab === "stage2") drawSigmaCanvas();
+        if (state.activeTab === "stage3") drawViewer3dFrame();
+      }, 120);
+    });
+
+    // Stage 1
+    $("btn-load-demo-catalog").addEventListener("click", async function () {
+      const d = await loadDemoDataBundle(true);
+      if (d && state.demoData.vendorCatalogCsv) {
+        $("stage1-csv-input").value = state.demoData.vendorCatalogCsv;
+        updateStageTabProgress();
+        showBanner("Loaded the 22-compound demo catalog. Click Execute Stage 1 filter to curate candidates.", "ok");
+      }
+    });
+    $("btn-load-pubchem-catalog").addEventListener("click", async function () {
+      const d = await loadDemoDataBundle(true);
+      if (d && state.demoData.pubchemBenchmarkCsv) {
+        $("stage1-csv-input").value = state.demoData.pubchemBenchmarkCsv;
+        updateStageTabProgress();
+        showBanner("Loaded the 32-row PubChem PUG-REST benchmark catalog. Click Execute Stage 1 filter to curate candidates.", "ok");
+      }
+    });
+    $("stage1-csv-input").addEventListener("input", updateStageTabProgress);
+    ["s1-max-pen-mw", "s1-max-logp", "s1-min-hbonds", "s1-max-extra-mw"].forEach(function (fieldId) {
+      $(fieldId).addEventListener("input", updateStageTabProgress);
+      $(fieldId).addEventListener("change", updateStageTabProgress);
+    });
+    wireCsvFileUpload(
+      "stage1-file-input",
+      "stage1-csv-input",
+      "stage1-dropzone",
+      "Click Execute Stage 1 filter to curate candidates."
+    );
+    wireCsvFileUpload(
+      "s4-file-input",
+      "s4-plate-csv-input",
+      "s4-upload-box",
+      "Click Generate 96-well recipes."
+    );
+    $("btn-run-stage1").addEventListener("click", executeStage1);
+    $("btn-next-stage2").addEventListener("click", advanceToStage2);
+    $("btn-next-stage3").addEventListener("click", advanceToStage3);
+    $("btn-next-stage4").addEventListener("click", advanceToStage4);
+    $("btn-download-clean-csv").addEventListener("click", function () {
+      if (state.stage1Result && state.stage1Result.clean_csv) {
+        downloadTextFile("vcw_curated_candidates.csv", state.stage1Result.clean_csv, "text/csv;charset=utf-8");
+      }
+    });
+    $("btn-download-quarantined-csv").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (state.stage1Result && state.stage1Result.quarantined_csv) {
+        downloadTextFile("vcw_quarantined_audit.csv", state.stage1Result.quarantined_csv, "text/csv;charset=utf-8");
+      }
+    });
+
+    // Stage 2
+    $("btn-run-stage2").addEventListener("click", executeStage2);
+    $("btn-download-ternary-csv").addEventListener("click", function () {
+      const ternRows = state.stage2Result && Array.isArray(state.stage2Result.ternary_cocktails)
+        ? state.stage2Result.ternary_cocktails
+        : [];
+      if (ternRows.length > 0) {
+        downloadTextFile("vcw_stage2_ternary_cocktails_253k.csv", buildTernaryCsv(ternRows), "text/csv;charset=utf-8");
+      }
+    });
+    $("stage2-compound-select").addEventListener("change", function () {
+      if (state.stage2InspectAll) {
+        state.stage2InspectAll = false;
+        syncStageFlowButtons();
+      }
+      drawSigmaCanvas();
+    });
+    const inspectAllBtn = $("btn-s2-inspect-all");
+    if (inspectAllBtn) {
+      inspectAllBtn.addEventListener("click", function () {
+        if (inspectAllBtn.disabled || !canInspectAllStage2Profiles()) return;
+        state.stage2InspectAll = !state.stage2InspectAll;
+        syncStageFlowButtons();
+        drawSigmaCanvas();
+      });
+    }
+    const multiLegendBox = $("s2-multi-legend");
+    if (multiLegendBox) {
+      multiLegendBox.addEventListener("click", function (ev) {
+        const chip = ev.target && ev.target.closest ? ev.target.closest("[data-s2-chip-idx]") : null;
+        if (!chip) return;
+        const idx = chip.getAttribute("data-s2-chip-idx");
+        if (idx !== null) {
+          $("stage2-compound-select").value = String(idx);
+          state.stage2InspectAll = false;
+          syncStageFlowButtons();
+          drawSigmaCanvas();
+        }
+      });
+    }
+    $("s2-orca-file-input").addEventListener("change", function (ev) {
+      addOrcaFiles(ev.target.files);
+      ev.target.value = "";
+    });
+    const orcaDrop = $("s2-orca-upload-details");
+    if (orcaDrop) {
+      orcaDrop.addEventListener("dragenter", function (ev) {
+        ev.preventDefault();
+        orcaDrop.classList.add("is-dragover");
+      });
+      orcaDrop.addEventListener("dragover", function (ev) {
+        ev.preventDefault();
+        orcaDrop.classList.add("is-dragover");
+      });
+      orcaDrop.addEventListener("dragleave", function (ev) {
+        if (!ev.relatedTarget || !orcaDrop.contains || !orcaDrop.contains(ev.relatedTarget)) {
+          orcaDrop.classList.remove("is-dragover");
+        }
+      });
+      orcaDrop.addEventListener("drop", function (ev) {
+        ev.preventDefault();
+        orcaDrop.classList.remove("is-dragover");
+        orcaDrop.open = true;
+        if (ev.dataTransfer && ev.dataTransfer.files) addOrcaFiles(ev.dataTransfer.files);
+      });
+    }
+    $("btn-s2-clear-orca").addEventListener("click", function () {
+      state.orcaFiles = [];
+      renderOrcaFileTable();
+      updateStageTabProgress();
+    });
+    $("s2-orca-file-tbody").addEventListener("input", function (ev) {
+      const idx = ev.target.getAttribute("data-orca-file-idx");
+      if (idx !== null && state.orcaFiles[Number(idx)]) {
+        state.orcaFiles[Number(idx)].smiles = ev.target.value;
+        updateStageTabProgress();
+      }
+    });
+    $("stage2-run-orca").addEventListener("change", updateStageTabProgress);
+
+    const sigmaCanvas = $("sigma-canvas");
+    sigmaCanvas.addEventListener("mousemove", function (ev) {
+      state.sigmaHoverX = ev.clientX - sigmaCanvas.getBoundingClientRect().left;
+      drawSigmaCanvas();
+    });
+    sigmaCanvas.addEventListener("mouseleave", function () {
+      state.sigmaHoverX = null;
+      drawSigmaCanvas();
+    });
+
+    $("stage2-table-body").addEventListener("click", function (ev) {
+      const btn = ev.target.closest("[data-orca-idx]");
+      if (!btn) return;
+      const rec = getStage2Records()[parseInt(btn.getAttribute("data-orca-idx"), 10)];
+      if (!rec) return;
+      state.currentOrcaDeck = { filename: rec.orca_inp_filename || "solute_orca6.inp", content: rec.orca_inp_content || "" };
+      $("orca-modal-title").textContent = "ORCA 6 input deck: " + rec.chemical_name;
+      $("orca-deck-pre").textContent = state.currentOrcaDeck.content;
+      openModal("orca-modal");
+    });
+    $("btn-copy-orca").addEventListener("click", function () {
+      if (navigator.clipboard && state.currentOrcaDeck.content) navigator.clipboard.writeText(state.currentOrcaDeck.content);
+    });
+    $("btn-download-orca").addEventListener("click", function () {
+      downloadTextFile(state.currentOrcaDeck.filename, state.currentOrcaDeck.content, "text/plain;charset=utf-8");
+    });
+
+    // Stage 3
+    $("btn-run-stage3").addEventListener("click", executeStage3);
+    $("stage3-compound-select").addEventListener("change", syncSelectedStage3Details);
+    $("s3-shell-radius").addEventListener("input", function (ev) {
+      state.viewer3d.shellRadius = parseFloat(ev.target.value) || 0;
+      $("s3-shell-radius-val").textContent = state.viewer3d.shellRadius.toFixed(1) + " A";
+      drawViewer3dFrame();
+    });
+    $("s3-autospin").addEventListener("change", function (ev) {
+      state.viewer3d.autoSpin = ev.target.checked;
+      if (ev.target.checked) ensureViewer3dLoop();
+    });
+    $("s3-show-hbonds").addEventListener("change", function (ev) {
+      state.viewer3d.showHbonds = ev.target.checked;
+      drawViewer3dFrame();
+    });
+    $("btn-s3-reset-view").addEventListener("click", function () {
+      state.viewer3d.rotX = -0.38;
+      state.viewer3d.rotY = 0.62;
+      state.viewer3d.zoom = 1.0;
+      drawViewer3dFrame();
+    });
+
+    const v3Canvas = $("viewer3d-canvas");
+    v3Canvas.addEventListener("pointerdown", function (ev) {
+      state.viewer3d.dragging = true;
+      state.viewer3d.lastX = ev.clientX;
+      state.viewer3d.lastY = ev.clientY;
+      v3Canvas.setPointerCapture(ev.pointerId);
+    });
+    v3Canvas.addEventListener("pointermove", function (ev) {
+      if (!state.viewer3d.dragging) return;
+      state.viewer3d.rotY += (ev.clientX - state.viewer3d.lastX) * 0.011;
+      state.viewer3d.rotX = Math.max(-1.45, Math.min(1.45, state.viewer3d.rotX + (ev.clientY - state.viewer3d.lastY) * 0.011));
+      state.viewer3d.lastX = ev.clientX;
+      state.viewer3d.lastY = ev.clientY;
+      drawViewer3dFrame();
+    });
+    v3Canvas.addEventListener("pointerup", function () {
+      state.viewer3d.dragging = false;
+    });
+    v3Canvas.addEventListener("wheel", function (ev) {
+      ev.preventDefault();
+      state.viewer3d.zoom = Math.max(0.5, Math.min(2.4, state.viewer3d.zoom * (ev.deltaY < 0 ? 1.08 : 0.92)));
+      drawViewer3dFrame();
+    }, { passive: false });
+
+    $("btn-download-gro").addEventListener("click", function () {
+      const rec = getActiveStage3Record();
+      if (rec && rec.gro_content) downloadTextFile(rec.gro_filename || "solute_box.gro", rec.gro_content, "text/plain;charset=utf-8");
+    });
+    $("btn-download-itp").addEventListener("click", function () {
+      const rec = getActiveStage3Record();
+      if (rec && rec.itp_content) downloadTextFile(rec.itp_filename || "solute.itp", rec.itp_content, "text/plain;charset=utf-8");
+    });
+    $("btn-download-top").addEventListener("click", function () {
+      const rec = getActiveStage3Record();
+      if (rec && rec.top_content) downloadTextFile(rec.top_filename || "topol.top", rec.top_content, "text/plain;charset=utf-8");
+    });
+    $("btn-download-mdp").addEventListener("click", function () {
+      const rec = getActiveStage3Record();
+      if (rec && rec.mdp_content) downloadTextFile(rec.mdp_filename || "equilibration.mdp", rec.mdp_content, "text/plain;charset=utf-8");
+    });
+
+    // Stage 4
+    document.querySelectorAll("[data-s4-mode]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.stage4Mode = btn.getAttribute("data-s4-mode");
+        document.querySelectorAll("[data-s4-mode]").forEach(function (b) {
+          b.classList.toggle("is-active", b === btn);
+        });
+        $("s4-upload-box").hidden = state.stage4Mode !== "upload";
+        $("s4-mode-caption").textContent = state.stage4Mode === "upload"
+          ? "Upload measured 96-well outcomes (glass, haze, ice, empty) to re-fit the ensemble and rank the next experimental plate."
+          : "Pre-lab mode calibrates binary wt% glass thresholds on 23 published cryobiology measurements (Hopkins et al., Cryobiology 2012) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
+      });
+    });
+    $("btn-load-hopkins-plate").addEventListener("click", async function () {
+      const d = await loadDemoDataBundle(true);
+      if (d && state.demoData.hopkinsCwrCsv) {
+        $("s4-plate-csv-input").value = state.demoData.hopkinsCwrCsv;
+        showBanner("Loaded the 38-row Hopkins et al. (Cryobiology 2012, PMC3500404) CWR benchmark plate.", "ok");
+      }
+    });
+    $("btn-load-sample-plate").addEventListener("click", async function () {
+      const d = await loadDemoDataBundle(true);
+      if (d && state.demoData.samplePlateCsv) {
+        $("s4-plate-csv-input").value = state.demoData.samplePlateCsv;
+        showBanner("Loaded the example plate format (illustrative values).", "ok");
+      }
+    });
+    $("s4-beta").addEventListener("input", function (ev) {
+      $("s4-beta-val").textContent = parseFloat(ev.target.value).toFixed(1);
+    });
+    $("s4-viability-floor").addEventListener("input", function (ev) {
+      $("s4-viability-val").textContent = ev.target.value + "%";
+    });
+    $("btn-run-stage4").addEventListener("click", executeStage4);
+    $("btn-animate-plate").addEventListener("click", startPlateAnimation);
+    $("btn-export-plate-csv").addEventListener("click", function () {
+      if (state.stage4Result && state.stage4Result.plate_csv) {
+        downloadTextFile("vcw_96well_plate.csv", state.stage4Result.plate_csv, "text/csv;charset=utf-8");
+      }
+    });
+    document.querySelectorAll("[data-plate-metric]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (!btn.disabled) setPlateMetric(btn.getAttribute("data-plate-metric"));
+      });
+    });
+    $("stage4-recipes-tbody").addEventListener("click", function (ev) {
+      const row = ev.target.closest("[data-recipe-well]");
+      if (!row) return;
+      const wId = row.getAttribute("data-recipe-well");
+      const rec = getWellById(wId);
+      if (!rec) return;
+      stopPlateAnimation(true);
+      state.selectedWellId = wId;
+      renderPlateSvg();
+      renderStage4RecipesTable(state.stage4Result ? state.stage4Result.wells : []);
+      pourWellIntoVessel(rec, true);
+    });
+    ["pour-cpa", "pour-amide", "pour-sugar"].forEach(function (sliderId) {
+      $(sliderId).addEventListener("input", function () {
+        handleCustomPourSliders(sliderId);
+      });
+    });
+    ["pour-cpa-select", "pour-amide-select", "pour-sugar-select"].forEach(function (selectId) {
+      $(selectId).addEventListener("change", function () {
+        handleCustomPourSliders(selectId);
+      });
+    });
+    $("btn-score-custom-pour").addEventListener("click", scoreCustomMix);
+    $("btn-reset-well-pour").addEventListener("click", function () {
+      if (stopPlateAnimation(true)) renderPlateSvg();
+      const well = getWellById(state.selectedWellId);
+      if (well) pourWellIntoVessel(well, true);
+      else resetEmptyVesselState();
+    });
+    $("btn-inspect-calibration").addEventListener("click", function () {
+      const calDetails = $("stage4-calibration-details");
+      if (calDetails) {
+        calDetails.open = true;
+        if (typeof calDetails.scrollIntoView === "function") {
+          try {
+            calDetails.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+          } catch (_e) {
+            calDetails.scrollIntoView(true);
+          }
+        }
+      }
+    });
+    $("btn-download-calibration-csv").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (state.stage4Result && state.stage4Result.data_source === "uploaded_assay") {
+        const upTxt = $("s4-plate-csv-input").value.trim();
+        if (upTxt) {
+          downloadTextFile("vcw_active_calibration_plate.csv", upTxt, "text/csv;charset=utf-8");
+          return;
+        }
+      }
+      if (state.demoData.literatureVitrificationCsv) {
+        downloadTextFile("vcw_literature_vitrification_calibration.csv", state.demoData.literatureVitrificationCsv, "text/csv;charset=utf-8");
+      }
+    });
+
+    // Stage-focused Python script drawer
+    document.querySelectorAll(".btn-code-preview").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        openCodeDrawer(btn.getAttribute("data-code-module"));
+      });
+    });
+    $("btn-copy-python").addEventListener("click", function () {
+      if (navigator.clipboard && state.currentDrawerSource) {
+        navigator.clipboard.writeText(state.currentDrawerSource);
+        $("terminal-feedback").textContent = "Copied Python script.";
+      }
+    });
+    $("btn-open-terminal").addEventListener("click", launchSystemTerminal);
+  }
+
+  async function init() {
+    document.documentElement.setAttribute("data-theme", "light");
+    if (readStoredPreflightOk()) {
+      setWorkspaceLocked(false);
+    }
+    initAmbientCryoCanvas();
+    renderPlateSvg();
+    syncCustomPourSoluteOptions();
+    updateVesselLayersSvg(0, 0, 0, 100, false);
+    refreshSmilesDatalist();
+    bindEvents();
+    syncStageFlowButtons();
+    await refreshSystemStatus({});
+    if (state.preflight.readyToWork) {
+      await loadDemoDataBundle(false);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

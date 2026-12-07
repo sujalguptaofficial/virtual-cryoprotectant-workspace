@@ -1,0 +1,28 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Python bytecode and build outputs
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Local runtime state directory
+.vcw_runtime/
+.vcw_local/
+
+# Quantum chemistry surface files supplied by the user (third-party licenses)
+*.orcacosmo
+*.sigma
+data/vt2005_profiles/
+
+# OS metadata and interactive history
+.DS_Store
+Thumbs.db
+.Rhistory

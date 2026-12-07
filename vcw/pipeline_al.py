@@ -1,0 +1,1899 @@
+# Copyright 2026 Sujal Gupta
+# SPDX-License-Identifier: AGPL-3.0-only (see LICENSE)
+
+"""Stage 4 recipe and plate script: multi-component 100 wt% formulation generator and assay feedback model.
+
+The literature seed in data/literature_vitrification.csv holds only values read in the cited papers.
+Rows given in % w/w calibrate the baseline pre-lab prior. Rows published in molar or w/v units are kept
+separate because converting them to wt% would need solution densities the sources do not give.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import math
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+import lightgbm as lgb
+import numpy as np
+from rdkit import Chem
+from rdkit.Chem import Descriptors, rdMolDescriptors
+from scipy.stats import spearmanr
+from sklearn.metrics import brier_score_loss, roc_auc_score
+from sklearn.model_selection import KFold, StratifiedKFold
+
+from vcw import cosmo_sac
+from vcw.schemas import (
+    DataOrigin,
+    FormulationRecord,
+    PlateWellRecommendation,
+    VitrificationState,
+    validate_mass_balance_wt_pct,
+)
+
+PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PACKAGE_ROOT / "data"
+LITERATURE_CSV_PATH = DATA_DIR / "literature_vitrification.csv"
+DEMO_CATALOG_CSV_PATH = DATA_DIR / "demo_vendor_catalog.csv"
+SAMPLE_UPLOAD_CSV_PATH = DATA_DIR / "sample_96well_upload.csv"
+
+# Canonical solute SMILES lookup used when uploaded wet-lab CSVs supply names without SMILES
+KNOWN_SOLUTE_SMILES: dict[str, str] = {
+    "dmso": "CS(C)=O",
+    "dimethyl sulfoxide": "CS(C)=O",
+    "ethylene glycol": "OCCO",
+    "1-2-ethanediol": "OCCO",
+    "propylene glycol": "CC(O)CO",
+    "glycerol": "OCC(O)CO",
+    "3-methoxy-1-2-propanediol": "COCC(O)CO",
+    "3-methoxy-1,2-propanediol": "COCC(O)CO",
+    "1-3-propanediol": "OCCCO",
+    "1,3-propanediol": "OCCCO",
+    "2,3-butanediol": "CC(O)C(C)O",
+    "1,2-butanediol": "CCC(O)CO",
+    "diethylene glycol": "OCCOCCO",
+    "triethylene glycol": "OCCOCCOCCO",
+    "2-methoxyethanol": "COCCO",
+    "formamide": "NC=O",
+    "n-methylformamide": "CNC=O",
+    "n,n-dimethylformamide": "CN(C)C=O",
+    "acetamide": "CC(N)=O",
+    "n,n-dimethylacetamide": "CC(=O)N(C)C",
+    "2-pyrrolidone": "O=C1CCCN1",
+    "n-methyl-2-pyrrolidone": "CN1CCCC1=O",
+    "sulfolane": "O=S1(=O)CCCC1",
+    "ethanol": "CCO",
+    "methanol": "CO",
+    "urea": "NC(N)=O",
+    "trehalose": "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
+    "d-(+)-trehalose": "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
+    "sucrose": "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
+    "d-sorbitol": "OC[C@@H](O)[C@@H](O)[C@H](O)[C@@H](O)CO",
+    "sorbitol": "OC[C@@H](O)[C@@H](O)[C@H](O)[C@@H](O)CO",
+    "d-raffinose": "OC[C@H]1O[C@H](OC[C@H]2O[C@H](O[C@]3(CO)O[C@H](CO)[C@@H](O)[C@@H]3O)[C@H](O)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@H]1O",
+    "raffinose": "OC[C@H]1O[C@H](OC[C@H]2O[C@H](O[C@]3(CO)O[C@H](CO)[C@@H](O)[C@@H]3O)[C@H](O)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@H]1O",
+    "none": "",
+    "": "",
+}
+
+_AMIDE_SMARTS = Chem.MolFromSmarts("[CX3](=O)[NX3]")
+_DESCRIPTOR_CACHE: dict[str, tuple[float, float, float, int]] = {}
+
+# Cross-validation is only reported when the training set can support it
+MIN_CV_ROWS = 20
+MIN_CV_ROWS_PER_CLASS = 2
+#The viability model needs at least this many rows that carry a measured viability_pct
+MIN_VIABILITY_ROWS = 4
+
+# Canonical physical state probability cutoffs shared by backend, plate CSV, and frontend preview
+GLASS_PROB_MIN = 0.65
+HAZE_PROB_MIN = 0.38
+
+
+def classify_predicted_state(prob: float) -> str:
+    """Map predicted vitrification probability onto discrete physical states (glass, haze, ice)."""
+    val = float(prob)
+    if val >= GLASS_PROB_MIN:
+        return "glass"
+    if val >= HAZE_PROB_MIN:
+        return "haze"
+    return "ice"
+
+# Unit labels accepted as weight percent in uploaded plates and in the literature file
+_WT_PCT_UNIT_LABELS = {"", "% w/w", "%w/w", "w/w", "wt%", "wt %", "weight %"}
+
+# Literature columns copied onto each record so the UI can show provenance next to every number
+_PASSTHROUGH_TEXT_FIELDS = (
+    "formulation_name",
+    "units",
+    "composition_as_published",
+    "cooling_rate_as_published",
+    "properties_as_published",
+    "cell_type",
+    "assay",
+    "source_url",
+    "source_note",
+    "note",
+)
+_PASSTHROUGH_FLOAT_FIELDS = ("critical_cooling_rate_c_min", "critical_warming_rate_c_min")
+
+
+def load_demo_vendor_catalog_csv() -> str:
+    """Return the built-in 22-compound vendor catalog CSV text."""
+    return DEMO_CATALOG_CSV_PATH.read_text(encoding="utf-8")
+
+
+def load_sample_96well_upload_csv() -> str:
+    """Return the example plate CSV. Its values are illustrative and show the input format only."""
+    return SAMPLE_UPLOAD_CSV_PATH.read_text(encoding="utf-8")
+
+
+def _solute_descriptors(smiles: str) -> tuple[float, float, float, int]:
+    """Compute and cache (MW, LogP, TPSA, HBD+HBA) for a solute SMILES string."""
+    clean = smiles.strip()
+    if not clean:
+        return (18.015, -0.8, 0.0, 0)
+    if clean in _DESCRIPTOR_CACHE:
+        return _DESCRIPTOR_CACHE[clean]
+    mol = Chem.MolFromSmiles(clean)
+    if mol is None:
+        vals = (90.0, -0.5, 40.0, 2)
+    else:
+        mw = float(Descriptors.MolWt(mol))
+        logp = float(Descriptors.MolLogP(mol))
+        tpsa = float(Descriptors.TPSA(mol))
+        hb = int(rdMolDescriptors.CalcNumHBD(mol) + rdMolDescriptors.CalcNumHBA(mol))
+        vals = (mw, logp, tpsa, hb)
+    _DESCRIPTOR_CACHE[clean] = vals
+    return vals
+
+
+def _resolve_smiles(name: str, explicit_smiles: str = "") -> str:
+    """Resolve canonical SMILES from explicit input or known cryoprotectant names."""
+    if explicit_smiles.strip():
+        mol = Chem.MolFromSmiles(explicit_smiles.strip())
+        if mol is not None:
+            return Chem.MolToSmiles(mol, canonical=True)
+    return KNOWN_SOLUTE_SMILES.get(name.strip().lower(), "")
+
+
+def _pick_val(row: dict[str, str], keys: Sequence[str], default: str = "") -> str:
+    for key in keys:
+        if key in row and row[key] != "":
+            return row[key]
+    for key in keys:
+        if key in row:
+            return row[key]
+    return default
+
+
+def _parse_float(raw: str, field_name: str, row_id: str, allow_blank: bool = False) -> float | None:
+    text = raw.strip()
+    if text == "":
+        if allow_blank:
+            return None
+        raise ValueError(f"Row '{row_id}' is missing required numeric field '{field_name}'.")
+    try:
+        val = float(text)
+    except ValueError as exc:
+        raise ValueError(f"Row '{row_id}' has non-numeric '{field_name}': {raw!r}") from exc
+    if not math.isfinite(val):
+        raise ValueError(f"Row '{row_id}' has non-finite '{field_name}': {raw!r}")
+    return val
+
+
+def _is_false_flag(raw: str) -> bool:
+    return raw.strip().lower() in {"false", "no", "0", "n"}
+
+
+def parse_formulation_csv(csv_text: str, origin: DataOrigin) -> tuple[list[dict[str, Any]], int]:
+    """Parse and validate a literature or wet-lab formulation CSV, returning active wt% rows and masked empty count.
+
+    Rows flagged in_wt_pct_model=false (published in molar or w/v units) are skipped here; they are
+    loaded for display by load_literature_table().
+    """
+    if not isinstance(csv_text, str) or not csv_text.strip():
+        raise ValueError("Formulation CSV text is empty.")
+
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+    if not reader.fieldnames:
+        raise ValueError("Formulation CSV header row is missing.")
+
+    active_records: list[dict[str, Any]] = []
+    empty_masked = 0
+
+    for idx, raw_row in enumerate(reader, start=1):
+        if not any(v is not None and str(v).strip() for v in raw_row.values()):
+            continue
+        row = {str(k).strip().lower(): ("" if v is None else str(v).strip()) for k, v in raw_row.items() if k is not None}
+
+        rec_id = _pick_val(row, ("well_id", "record_id", "recipe_id", "id"), default=f"ROW_{idx:03d}")
+
+        # Rows published in molar or w/v units stay out of the wt% mass-balance model
+        if _is_false_flag(row.get("in_wt_pct_model", "")):
+            continue
+        units_raw = row.get("units", "")
+        if units_raw.strip().lower() not in _WT_PCT_UNIT_LABELS:
+            raise ValueError(
+                f"Row '{rec_id}' has units {units_raw!r}; the model accepts weight percent (% w/w) only."
+            )
+
+        raw_state = _pick_val(row, ("state", "vitrification_state", "outcome"), default="").lower()
+        if not raw_state:
+            raise ValueError(
+                f"Row '{rec_id}' is missing a measured 'state' column value; expected one of glass, haze, ice, empty."
+            )
+        if raw_state not in {"glass", "haze", "ice", "empty"}:
+            raise ValueError(
+                f"Row '{rec_id}' has invalid state {raw_state!r}; expected one of glass, haze, ice, empty."
+            )
+
+        pen_name = _pick_val(row, ("penetrating_cpa_name", "penetrating_name", "cpa_name"), default="DMSO")
+        amide_name = _pick_val(row, ("amide_modulator_name", "amide_name"), default="None")
+        sugar_name = _pick_val(row, ("extracellular_sugar_name", "sugar_name"), default="None")
+
+        is_empty = raw_state == "empty"
+        pen_pct = _parse_float(
+            _pick_val(row, ("penetrating_cpa_pct", "penetrating_pct", "diol_pct", "cpa_pct"), default="0.0"),
+            "penetrating_cpa_pct",
+            rec_id,
+            allow_blank=is_empty,
+        ) or 0.0
+        amide_pct = _parse_float(
+            _pick_val(row, ("amide_modulator_pct", "amide_pct", "amide_detox_pct"), default="0.0"),
+            "amide_modulator_pct",
+            rec_id,
+            allow_blank=is_empty,
+        ) or 0.0
+        sugar_pct = _parse_float(
+            _pick_val(row, ("extracellular_sugar_pct", "sugar_pct", "trehalose_sugar_pct"), default="0.0"),
+            "extracellular_sugar_pct",
+            rec_id,
+            allow_blank=is_empty,
+        ) or 0.0
+        water_pct = _parse_float(
+            _pick_val(row, ("water_pct", "water_wt_pct"), default="0.0" if is_empty else ""),
+            "water_pct",
+            rec_id,
+            allow_blank=is_empty,
+        )
+        if water_pct is None:
+            water_pct = 0.0
+
+        # Viability is optional. A blank cell means not measured, never zero.
+        viability_val = _parse_float(
+            _pick_val(row, ("viability_pct", "cell_viability_pct"), default=""),
+            "viability_pct",
+            rec_id,
+            allow_blank=True,
+        )
+        cell_type = row.get("cell_type", "").strip()
+        assay = row.get("assay", "").strip()
+        if (
+            origin == DataOrigin.literature_measured
+            and viability_val is not None
+            and not (cell_type and assay)
+        ):
+            raise ValueError(
+                f"Literature row '{rec_id}' reports viability without the cell type and assay it was measured with."
+            )
+        tg_val = _parse_float(
+            _pick_val(row, ("tg_celsius", "tg_c"), default=""),
+            "tg_celsius",
+            rec_id,
+            allow_blank=True,
+        )
+        cool_val = _parse_float(
+            _pick_val(row, ("cooling_rate_c_min", "cooling_rate"), default=""),
+            "cooling_rate_c_min",
+            rec_id,
+            allow_blank=True,
+        )
+
+        # Also check any custom *_wt_pct columns if caller supplies alternative solute columns
+        known_wt_cols = {
+            "penetrating_cpa_wt_pct",
+            "amide_modulator_wt_pct",
+            "extracellular_sugar_wt_pct",
+            "water_wt_pct",
+            "total_wt_pct",
+            "total_cpa_wt_pct",
+            "total_solute_wt_pct",
+        }
+        extra_wt_pct = 0.0
+        for col_name, col_val in row.items():
+            if col_name not in known_wt_cols and col_name.endswith("_wt_pct"):
+                parsed_extra = _parse_float(col_val, col_name, rec_id, allow_blank=True)
+                if parsed_extra is not None:
+                    extra_wt_pct += parsed_extra
+
+        if not is_empty and abs(extra_wt_pct) > 1e-9:
+            validate_mass_balance_wt_pct(
+                {
+                    "penetrating_cpa_pct": pen_pct,
+                    "amide_modulator_pct": amide_pct,
+                    "extracellular_sugar_pct": sugar_pct,
+                    "extra_solute_pct": extra_wt_pct,
+                    "water_pct": water_pct,
+                }
+            )
+            # Fold any extra solute wt% into penetrating_cpa_pct after verifying 100% total
+            pen_pct = round(pen_pct + extra_wt_pct, 4)
+
+        record = FormulationRecord(
+            record_id=rec_id,
+            penetrating_cpa_name=pen_name,
+            penetrating_cpa_smiles=_resolve_smiles(pen_name, _pick_val(row, ("penetrating_cpa_smiles",), "")),
+            penetrating_cpa_pct=pen_pct,
+            amide_modulator_name=amide_name,
+            amide_modulator_smiles=_resolve_smiles(amide_name, _pick_val(row, ("amide_modulator_smiles",), "")),
+            amide_modulator_pct=amide_pct,
+            extracellular_sugar_name=sugar_name,
+            extracellular_sugar_smiles=_resolve_smiles(
+                sugar_name, _pick_val(row, ("extracellular_sugar_smiles",), "")
+            ),
+            extracellular_sugar_pct=sugar_pct,
+            water_pct=water_pct,
+            state=VitrificationState(raw_state),
+            tg_celsius=tg_val,
+            viability_pct=viability_val,
+            cooling_rate_c_min=cool_val,
+            citation=_pick_val(row, ("citation", "reference"), default="") or None,
+            doi=_pick_val(row, ("doi",), default="") or None,
+            data_origin=origin,
+            **_passthrough_fields(row, rec_id),
+        )
+
+        if record.state == VitrificationState.empty:
+            empty_masked += 1
+            continue
+
+        active_records.append(record.model_dump(mode="json"))
+
+    if not active_records:
+        raise ValueError("No non-empty training rows remain after masking empty control wells.")
+
+    return active_records, empty_masked
+
+
+def _passthrough_fields(row: dict[str, str], rec_id: str) -> dict[str, Any]:
+    """Copy provenance columns that exist in the CSV onto the record (blank text becomes None)."""
+    extra: dict[str, Any] = {}
+    for key in _PASSTHROUGH_TEXT_FIELDS:
+        if key in row:
+            extra[key] = row[key].strip() or None
+    for key in _PASSTHROUGH_FLOAT_FIELDS:
+        if key in row:
+            extra[key] = _parse_float(row[key], key, rec_id, allow_blank=True)
+    return extra
+
+
+def load_literature_vitrification_records() -> list[dict[str, Any]]:
+    """Load the cited % w/w rows of data/literature_vitrification.csv that the model trains on."""
+    if not LITERATURE_CSV_PATH.is_file():
+        raise FileNotFoundError(f"Literature benchmark CSV missing at {LITERATURE_CSV_PATH}")
+    records, _ = parse_formulation_csv(
+        LITERATURE_CSV_PATH.read_text(encoding="utf-8"),
+        origin=DataOrigin.literature_measured,
+    )
+    return records
+
+
+def load_literature_table() -> list[dict[str, Any]]:
+    """Load every literature row for display, including rows published in molar or w/v units.
+
+    Numbers are parsed to float or None. Nothing is converted or filled in.
+    """
+    if not LITERATURE_CSV_PATH.is_file():
+        raise FileNotFoundError(f"Literature benchmark CSV missing at {LITERATURE_CSV_PATH}")
+    numeric_cols = (
+        "penetrating_cpa_pct",
+        "amide_modulator_pct",
+        "extracellular_sugar_pct",
+        "water_pct",
+        "cooling_rate_c_min",
+        "critical_cooling_rate_c_min",
+        "critical_warming_rate_c_min",
+        "tg_celsius",
+        "viability_pct",
+    )
+    reader = csv.DictReader(io.StringIO(LITERATURE_CSV_PATH.read_text(encoding="utf-8").lstrip("\ufeff")))
+    table: list[dict[str, Any]] = []
+    for raw_row in reader:
+        row = {str(k).strip(): ("" if v is None else str(v).strip()) for k, v in raw_row.items() if k}
+        rec_id = row.get("record_id", "")
+        out: dict[str, Any] = {}
+        for key, val in row.items():
+            if key in numeric_cols:
+                out[key] = _parse_float(val, key, rec_id, allow_blank=True)
+            else:
+                out[key] = val or None
+        out["in_wt_pct_model"] = not _is_false_flag(row.get("in_wt_pct_model", ""))
+        out["data_origin"] = DataOrigin.literature_measured.value
+        if out.get("viability_pct") is not None and not (out.get("cell_type") and out.get("assay")):
+            raise ValueError(
+                f"Literature row '{rec_id}' reports viability without the cell type and assay it was measured with."
+            )
+        table.append(out)
+    return table
+
+
+def _featurize_rows(rows: Sequence[dict[str, Any]]) -> np.ndarray:
+    """Convert formulation records into a 10-column physical and composition feature matrix."""
+    feats = np.zeros((len(rows), 10), dtype=float)
+    for i, r in enumerate(rows):
+        pen_pct = float(r["penetrating_cpa_pct"])
+        amide_pct = float(r["amide_modulator_pct"])
+        sugar_pct = float(r["extracellular_sugar_pct"])
+        water_pct = float(r["water_pct"])
+        total_solute = 100.0 - water_pct
+
+        pen_mw, pen_logp, pen_tpsa, pen_hb = _solute_descriptors(str(r.get("penetrating_cpa_smiles") or ""))
+        am_mw, _, am_tpsa, am_hb = _solute_descriptors(str(r.get("amide_modulator_smiles") or ""))
+        sug_mw, _, sug_tpsa, sug_hb = _solute_descriptors(str(r.get("extracellular_sugar_smiles") or ""))
+
+        amide_ratio = amide_pct / max(pen_pct, 1.0)
+        sugar_ratio = sugar_pct / max(total_solute, 1.0)
+        polar_density = (
+            pen_pct * (pen_tpsa / max(pen_mw, 1.0))
+            + amide_pct * (am_tpsa / max(am_mw, 1.0))
+            + sugar_pct * (sug_tpsa / max(sug_mw, 1.0))
+        )
+        hbond_molality_proxy = (
+            (pen_pct / max(pen_mw, 1.0)) * pen_hb
+            + (amide_pct / max(am_mw, 1.0)) * am_hb
+            + (sugar_pct / max(sug_mw, 1.0)) * sug_hb
+        )
+
+        feats[i] = [
+            pen_pct,
+            amide_pct,
+            sugar_pct,
+            water_pct,
+            total_solute,
+            amide_ratio,
+            sugar_ratio,
+            polar_density,
+            hbond_molality_proxy,
+            pen_logp,
+        ]
+    return feats
+
+
+def _extract_solute_palettes(
+    candidates: list[dict[str, Any]] | None,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
+    """Split Stage 1 candidates (or standard defaults) into penetrating diols/sulfoxides, amides, and sugars."""
+    default_penetrating = [
+        ("Dimethyl sulfoxide", "CS(C)=O"),
+        ("Ethylene glycol", "OCCO"),
+        ("Propylene glycol", "CC(O)CO"),
+        ("Glycerol", "OCC(O)CO"),
+        ("3-Methoxy-1,2-propanediol", "COCC(O)CO"),
+        ("1,3-Propanediol", "OCCCO"),
+    ]
+    default_amides = [
+        ("Formamide", "NC=O"),
+        ("Acetamide", "CC(N)=O"),
+        ("N-Methylformamide", "CNC=O"),
+    ]
+    default_sugars = [
+        ("D-(+)-Trehalose", KNOWN_SOLUTE_SMILES["trehalose"]),
+        ("Sucrose", KNOWN_SOLUTE_SMILES["sucrose"]),
+    ]
+
+    if candidates is None:
+        return default_penetrating, default_amides, default_sugars
+    if len(candidates) == 0:
+        raise ValueError("No curated Stage 1 candidates were provided to Stage 4.")
+
+    pen_list: list[tuple[str, str]] = []
+    amide_list: list[tuple[str, str]] = []
+    sugar_list: list[tuple[str, str]] = []
+
+    for cand in candidates:
+        name = str(cand.get("chemical_name") or cand.get("catalog_id") or "").strip()
+        smi = str(cand.get("canonical_smiles") or cand.get("smiles") or "").strip()
+        role = str(cand.get("cryo_role") or "penetrating_solute")
+        if not name or not smi:
+            continue
+        mol = Chem.MolFromSmiles(smi)
+        if mol is None:
+            continue
+        can_smi = Chem.MolToSmiles(mol, canonical=True)
+        if role == "extracellular_protectant":
+            sugar_list.append((name, can_smi))
+        elif _AMIDE_SMARTS is not None and mol.HasSubstructMatch(_AMIDE_SMARTS):
+            amide_list.append((name, can_smi))
+        else:
+            pen_list.append((name, can_smi))
+
+    if not pen_list and not amide_list and not sugar_list:
+        raise ValueError("Stage 1 candidates contain no valid chemical structures for Stage 4.")
+
+    # Never backfill unrequested chemicals when Stage 1 candidates were explicitly provided
+    if not pen_list and amide_list:
+        return amide_list, [], sugar_list
+    if not pen_list and sugar_list:
+        return [("None", "")], [], sugar_list
+    return pen_list, amide_list, sugar_list
+
+
+def _build_candidate_pool(
+    penetrating_list: list[tuple[str, str]],
+    amide_list: list[tuple[str, str]],
+    sugar_list: list[tuple[str, str]],
+) -> list[dict[str, Any]]:
+    """Generate a deterministic multi-component formulation grid summing to 100.0 wt% per recipe."""
+    pool: list[dict[str, Any]] = []
+    binary_pool: list[dict[str, Any]] = []
+    rng = np.random.default_rng(202604)
+
+    recipe_idx = 0
+    if penetrating_list == [("None", "")] and sugar_list:
+        for sug_name, sug_smi in sugar_list:
+            for step_k in range(105):
+                s_val = round(5.0 + 0.5 * step_k, 1)
+                w_val = round(100.0 - s_val, 1)
+                recipe_idx += 1
+                binary_pool.append(
+                    {
+                        "recipe_id": f"VCW_MIX_{recipe_idx:04d}",
+                        "penetrating_cpa_name": "None",
+                        "penetrating_cpa_smiles": "",
+                        "penetrating_cpa_pct": 0.0,
+                        "amide_modulator_name": "None",
+                        "amide_modulator_smiles": "",
+                        "amide_modulator_pct": 0.0,
+                        "extracellular_sugar_name": sug_name,
+                        "extracellular_sugar_smiles": sug_smi,
+                        "extracellular_sugar_pct": s_val,
+                        "water_pct": w_val,
+                    }
+                )
+        return binary_pool
+
+    pen_grid = [16.0, 19.0, 21.5, 23.0, 24.5, 26.0, 28.0, 31.0, 34.0]
+    # Single-solute controls span measured Hopkins 2012 ice dilutions (25..29 wt%) and glass benchmarks (39..48 wt%)
+    binary_pen_grid = [20.0, 25.0, 27.0, 29.0, 31.0, 35.0, 38.0, 39.0, 42.0, 44.0, 48.0]
+    amide_grid = [0.0, 8.0, 11.0, 13.0, 15.0, 17.5]
+    sugar_grid = [0.0, 4.0, 6.0, 7.5, 9.0]
+
+    amide_options = [*amide_list, ("None", "")]
+    sugar_options = [*sugar_list, ("None", "")]
+    seen_compositions: set[tuple[str, str, str, float, float, float]] = set()
+
+    for pen_name, pen_smi in penetrating_list:
+        for am_name, am_smi in amide_options:
+            for sug_name, sug_smi in sugar_options:
+                is_binary_only = am_name == "None" and sug_name == "None"
+                active_pen_grid = binary_pen_grid if is_binary_only else pen_grid
+                for pen_pct in active_pen_grid:
+                    for am_pct in ([0.0] if am_name == "None" else amide_grid[1:]):
+                        for sug_pct in ([0.0] if sug_name == "None" else sugar_grid[1:]):
+                            # Keep single-solute controls at exact reference wt%; jitter multi-solute candidates only
+                            jitter = 0.0 if is_binary_only else round(float(rng.choice([-0.5, 0.0, 0.5])), 1)
+                            p_val = round(max(12.0, pen_pct + jitter), 1)
+                            a_val = round(am_pct, 1)
+                            s_val = round(sug_pct, 1)
+                            total_solute = round(p_val + a_val + s_val, 1)
+                            if total_solute < 18.0 or total_solute > 58.0:
+                                continue
+                            w_val = round(100.0 - total_solute, 1)
+                            comp_key = (pen_name, am_name, sug_name, p_val, a_val, s_val)
+                            if comp_key in seen_compositions:
+                                continue
+                            seen_compositions.add(comp_key)
+                            recipe_idx += 1
+                            entry = {
+                                "recipe_id": f"VCW_MIX_{recipe_idx:04d}",
+                                "penetrating_cpa_name": pen_name,
+                                "penetrating_cpa_smiles": pen_smi,
+                                "penetrating_cpa_pct": p_val,
+                                "amide_modulator_name": am_name,
+                                "amide_modulator_smiles": am_smi,
+                                "amide_modulator_pct": a_val,
+                                "extracellular_sugar_name": sug_name,
+                                "extracellular_sugar_smiles": sug_smi,
+                                "extracellular_sugar_pct": s_val,
+                                "water_pct": w_val,
+                            }
+                            if is_binary_only:
+                                binary_pool.append(entry)
+                            else:
+                                pool.append(entry)
+
+    # When a custom Stage 1 catalog has only 1-2 solutes and no amides/sugars, expand concentration steps to >= 96 wells
+    if len(binary_pool) + len(pool) < 96:
+        for pen_name, pen_smi in penetrating_list:
+            for step_k in range(105):
+                p_val = round(10.0 + 0.5 * step_k, 1)
+                comp_key = (pen_name, "None", "None", p_val, 0.0, 0.0)
+                if comp_key in seen_compositions:
+                    continue
+                seen_compositions.add(comp_key)
+                recipe_idx += 1
+                binary_pool.append(
+                    {
+                        "recipe_id": f"VCW_MIX_{recipe_idx:04d}",
+                        "penetrating_cpa_name": pen_name,
+                        "penetrating_cpa_smiles": pen_smi,
+                        "penetrating_cpa_pct": p_val,
+                        "amide_modulator_name": "None",
+                        "amide_modulator_smiles": "",
+                        "amide_modulator_pct": 0.0,
+                        "extracellular_sugar_name": "None",
+                        "extracellular_sugar_smiles": "",
+                        "extracellular_sugar_pct": 0.0,
+                        "water_pct": round(100.0 - p_val, 1),
+                    }
+                )
+
+    # Downsample multi-solute recipes evenly per penetrating solute when Stage 1 supplies many solutes
+    max_multi = max(200, 1350 - len(binary_pool))
+    if len(pool) > max_multi:
+        buckets: dict[str, list[dict[str, Any]]] = {}
+        for item in pool:
+            buckets.setdefault(str(item["penetrating_cpa_name"]), []).append(item)
+        per_bucket = max(12, max_multi // max(len(buckets), 1))
+        stratified: list[dict[str, Any]] = []
+        for b_items in buckets.values():
+            if len(b_items) <= per_bucket:
+                stratified.extend(b_items)
+            else:
+                # Always retain sugar-free CPA+amide ternary combinations plus evenly spaced quaternary mixes
+                no_sug = [x for x in b_items if x["extracellular_sugar_name"] == "None"]
+                with_sug = [x for x in b_items if x["extracellular_sugar_name"] != "None"]
+                n_no_sug = min(len(no_sug), max(4, per_bucket // 4))
+                n_with_sug = max(0, per_bucket - n_no_sug)
+                if n_no_sug > 0:
+                    idx_ns = np.linspace(0, len(no_sug) - 1, n_no_sug, dtype=int)
+                    stratified.extend(no_sug[i] for i in idx_ns)
+                if n_with_sug > 0 and with_sug:
+                    idx_ws = np.linspace(0, len(with_sug) - 1, min(len(with_sug), n_with_sug), dtype=int)
+                    stratified.extend(with_sug[i] for i in idx_ws)
+        pool = stratified[:max_multi]
+    return [*binary_pool, *pool]
+
+
+def _fit_lgbm_regressor(X: np.ndarray, y: np.ndarray, seed: int) -> lgb.LGBMRegressor:
+    min_leaf = max(2, min(5, len(X) // 5))
+    num_leaves = max(4, min(15, (len(X) // min_leaf) + 1))
+    model = lgb.LGBMRegressor(
+        n_estimators=85,
+        learning_rate=0.05,
+        num_leaves=num_leaves,
+        min_child_samples=min_leaf,
+        subsample_for_bin=max(20, len(X)),
+        random_state=seed,
+        n_jobs=1,
+        verbose=-1,
+    )
+    model.fit(X, y)
+    return model
+
+
+def _solute_domain_key(name: str, smiles: str = "") -> str:
+    """Return canonical SMILES (or lowercase name fallback) so synonyms map to one solute identity."""
+    clean_name = name.strip()
+    if not clean_name or clean_name.lower() == "none":
+        return ""
+    resolved = _resolve_smiles(clean_name, smiles)
+    if resolved:
+        mol = Chem.MolFromSmiles(resolved)
+        if mol is not None:
+            return f"smi:{Chem.MolToSmiles(mol, canonical=True)}"
+        return f"smi:{resolved}"
+    return f"name:{clean_name.lower()}"
+
+
+def build_training_domain(training_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Summarize observed solutes, per-solute wt% ranges, total solute wt% range, and max mixture size."""
+    comp_ranges: dict[str, dict[str, Any]] = {}
+    tot_min = float("inf")
+    tot_max = float("-inf")
+    max_active_solutes = 0
+
+    slots = (
+        ("penetrating_cpa_name", "penetrating_cpa_smiles", "penetrating_cpa_pct"),
+        ("amide_modulator_name", "amide_modulator_smiles", "amide_modulator_pct"),
+        ("extracellular_sugar_name", "extracellular_sugar_smiles", "extracellular_sugar_pct"),
+    )
+    for row in training_rows:
+        active_count = 0
+        row_solute_sum = 0.0
+        for name_col, smi_col, pct_col in slots:
+            pct = float(row.get(pct_col) or 0.0)
+            if pct <= 1e-6:
+                continue
+            raw_name = str(row.get(name_col) or "").strip()
+            raw_smi = str(row.get(smi_col) or "").strip()
+            key = _solute_domain_key(raw_name, raw_smi)
+            if not key:
+                continue
+            active_count += 1
+            row_solute_sum += pct
+            if key not in comp_ranges:
+                comp_ranges[key] = {"min_pct": pct, "max_pct": pct, "label": raw_name}
+            else:
+                comp_ranges[key]["min_pct"] = min(float(comp_ranges[key]["min_pct"]), pct)
+                comp_ranges[key]["max_pct"] = max(float(comp_ranges[key]["max_pct"]), pct)
+        if "water_pct" in row and row.get("water_pct") is not None:
+            tot_solute = round(100.0 - float(row["water_pct"]), 4)
+        else:
+            tot_solute = round(row_solute_sum, 4)
+        tot_min = min(tot_min, tot_solute)
+        tot_max = max(tot_max, tot_solute)
+        max_active_solutes = max(max_active_solutes, active_count)
+
+    return {
+        "component_ranges": comp_ranges,
+        "total_solute_min_pct": round(tot_min, 4) if math.isfinite(tot_min) else 0.0,
+        "total_solute_max_pct": round(tot_max, 4) if math.isfinite(tot_max) else 0.0,
+        "max_active_solutes": max_active_solutes,
+    }
+
+
+def assess_well_domain(row: Mapping[str, Any], domain: Mapping[str, Any]) -> tuple[bool, str]:
+    """Check whether a formulation uses only training solutes inside observed wt% and mixture bounds."""
+    comp_ranges: Mapping[str, Mapping[str, Any]] = domain["component_ranges"]
+    tot_min = float(domain["total_solute_min_pct"])
+    tot_max = float(domain["total_solute_max_pct"])
+    max_active = int(domain["max_active_solutes"])
+    eps = 1e-6
+
+    slots = (
+        ("penetrating_cpa_name", "penetrating_cpa_smiles", "penetrating_cpa_pct"),
+        ("amide_modulator_name", "amide_modulator_smiles", "amide_modulator_pct"),
+        ("extracellular_sugar_name", "extracellular_sugar_smiles", "extracellular_sugar_pct"),
+    )
+    unseen_names: list[str] = []
+    range_issues: list[str] = []
+    active_count = 0
+    total_solute = 0.0
+
+    aggregated: dict[str, tuple[str, float]] = {}
+    for name_col, smi_col, pct_col in slots:
+        pct = round(float(row.get(pct_col) or 0.0), 4)
+        if pct <= eps:
+            continue
+        raw_name = str(row.get(name_col) or "").strip()
+        raw_smi = str(row.get(smi_col) or "").strip()
+        key = _solute_domain_key(raw_name, raw_smi)
+        if not key:
+            continue
+        total_solute += pct
+        if key in aggregated:
+            prev_name, prev_pct = aggregated[key]
+            aggregated[key] = (prev_name, round(prev_pct + pct, 4))
+        else:
+            aggregated[key] = (raw_name, pct)
+
+    active_count = len(aggregated)
+    for key, (raw_name, pct) in aggregated.items():
+        if key not in comp_ranges:
+            unseen_names.append(raw_name)
+        else:
+            lo = float(comp_ranges[key]["min_pct"])
+            hi = float(comp_ranges[key]["max_pct"])
+            if pct < lo - eps or pct > hi + eps:
+                range_issues.append(f"{raw_name} {pct:.1f} wt% is outside {lo:.1f} to {hi:.1f} wt%")
+
+    total_solute = round(total_solute, 4)
+    reasons: list[str] = []
+    if unseen_names:
+        noun = "unseen solute" if len(unseen_names) == 1 else "unseen solutes"
+        reasons.append(f"{noun} ({', '.join(unseen_names)})")
+    if range_issues:
+        reasons.extend(range_issues)
+    if total_solute < tot_min - eps or total_solute > tot_max + eps:
+        reasons.append(f"total solute {total_solute:.1f} wt% is outside {tot_min:.1f} to {tot_max:.1f} wt%")
+    if active_count > max_active:
+        limit_phrase = (
+            "single-solute rows only"
+            if max_active == 1
+            else f"at most {max_active} solutes per row"
+        )
+        reasons.append(f"combines {active_count} solutes while training data cover {limit_phrase}")
+
+    if not reasons:
+        return True, "Within training domain: all solutes and wt% values lie inside the measured training ranges."
+    return False, f"Extrapolation outside training data: {'; '.join(reasons)}."
+
+
+def _cooling_rate_feature(rows: Sequence[dict[str, Any]]) -> np.ndarray | None:
+    """Return log10(cooling rate in deg C/min) per row, or None if any row lacks a positive rate."""
+    rates: list[float] = []
+    for r in rows:
+        val = r.get("cooling_rate_c_min")
+        if val is None or not math.isfinite(float(val)) or float(val) <= 0.0:
+            return None
+        rates.append(math.log10(float(val)))
+    return np.array(rates, dtype=float).reshape(-1, 1)
+
+
+def _verified_vt_profile(
+    smiles: str,
+    vt_dir: Path | None,
+    cas_by_smiles: Mapping[str, str] | None = None,
+) -> cosmo_sac.SigmaProfile | None:
+    """Resolve a NIST VT-2005 profile by SMILES or formula-verified CAS hint."""
+    if vt_dir is None or not smiles:
+        return None
+    cas_hint = (cas_by_smiles or {}).get(smiles)
+    prof = cosmo_sac.profile_for_smiles(smiles, vt_dir, cas_hint=cas_hint)
+    if prof is not None and smiles not in cosmo_sac.SMILES_TO_CAS and prof.formula:
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            return None
+        mol_formula = rdMolDescriptors.CalcMolFormula(mol).upper()
+        vt_base = prof.formula.split("-", 1)[0].upper()
+        if mol_formula != vt_base:
+            return None
+    return prof
+
+
+def _build_solute_lngamma_map(
+    solute_smiles_set: set[str],
+    solvation_records: Sequence[Mapping[str, Any]] | None = None,
+    cas_by_smiles: Mapping[str, str] | None = None,
+) -> dict[str, tuple[float, str]]:
+    """Map canonical SMILES to verified Stage 2 ln(gamma, 253.15 K) and provenance without synthetic fallbacks."""
+    verified: dict[str, tuple[float, str]] = {}
+    if solvation_records:
+        for rec in solvation_records:
+            raw_smi = str(rec.get("canonical_smiles") or rec.get("smiles") or "").strip()
+            if not raw_smi:
+                continue
+            mol = Chem.MolFromSmiles(raw_smi)
+            can_smi = Chem.MolToSmiles(mol, canonical=True) if mol is not None else raw_smi
+            crs_val = rec.get("opencosmors_ln_gamma_253k")
+            sac_val = rec.get("cosmo_sac_ln_gamma_253k")
+            head_val = rec.get("ln_gamma_253k")
+            prov = str(rec.get("provenance") or rec.get("status") or "")
+            if crs_val is not None and math.isfinite(float(crs_val)):
+                verified[can_smi] = (float(crs_val), "opencosmors_orca")
+            elif sac_val is not None and math.isfinite(float(sac_val)):
+                verified[can_smi] = (float(sac_val), "cosmo_sac_vt2005")
+            elif head_val is not None and math.isfinite(float(head_val)) and prov in {"opencosmors_orca", "cosmo_sac_vt2005"}:
+                verified[can_smi] = (float(head_val), prov)
+
+    # Supplement with local VT-2005 COSMO-SAC at 253.15 K (x = 0.20) when available on disk
+    vt_dir = cosmo_sac.resolve_vt2005_dir()
+    water_prof = cosmo_sac.profile_for_smiles("O", vt_dir) if vt_dir is not None else None
+    if vt_dir is not None and water_prof is not None:
+        for smi in sorted(solute_smiles_set):
+            if not smi or smi in verified:
+                continue
+            prof = _verified_vt_profile(smi, vt_dir, cas_by_smiles)
+            if prof is not None:
+                lng_253 = float(cosmo_sac.ln_gamma(253.15, [0.20, 0.80], [prof, water_prof])[0])
+                verified[smi] = (round(lng_253, 6), "cosmo_sac_vt2005")
+    return verified
+
+
+def _mixture_solute_ln_gamma_253k(
+    row: Mapping[str, Any],
+    lngamma_map: Mapping[str, tuple[float, str]],
+) -> tuple[float | None, str | None]:
+    """Compute solute-mole-weighted ln(gamma, 253.15 K) if every active non-water solute has a verified profile."""
+    slots = (
+        ("penetrating_cpa_smiles", "penetrating_cpa_pct"),
+        ("amide_modulator_smiles", "amide_modulator_pct"),
+        ("extracellular_sugar_smiles", "extracellular_sugar_pct"),
+    )
+    moles_sum = 0.0
+    weighted_lng = 0.0
+    sources: set[str] = set()
+    for smi_col, pct_col in slots:
+        pct = float(row.get(pct_col) or 0.0)
+        if pct <= 1e-6:
+            continue
+        smi = str(row.get(smi_col) or "").strip()
+        if not smi or smi not in lngamma_map:
+            return None, None
+        mw = max(_solute_descriptors(smi)[0], 1.0)
+        mol_proxy = pct / mw
+        lng_val, src = lngamma_map[smi]
+        moles_sum += mol_proxy
+        weighted_lng += mol_proxy * lng_val
+        sources.add(src)
+    if moles_sum <= 1e-12:
+        return None, None
+    source_tag = "opencosmors_orca" if "opencosmors_orca" in sources else "cosmo_sac_vt2005"
+    return round(weighted_lng / moles_sum, 4), source_tag
+
+
+# Log-linear ordinary least-squares fits to the 22 published CWR rows of Hopkins, Badeau, Warkentin,
+# and Thorne (Cryobiology 2012, 65:169-178, Table 1, PMC3500404):
+# ln(q_CWR_K_per_s) = ln_q0 - alpha_cwr * c, where c in [0, 1] is total solute mass fraction (R^2 = 0.966..0.993).
+_HOPKINS_2012_CWR_PARAMS: dict[str, tuple[float, float]] = {
+    "CS(C)=O": (51.3459, 104.51),
+    "OCCO": (33.1745, 59.83),
+    "OCC(O)CO": (25.5527, 38.39),
+    "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O": (54.8618, 77.26),
+}
+
+
+def compute_recipe_osmotic_metrics(row: Mapping[str, Any]) -> tuple[float, float, str]:
+    """Compute exact stoichiometric osmolality (Osm/kg H2O), penetrating molality, and stepwise loading tier."""
+    water_pct = max(float(row.get("water_pct") or 0.0), 1.0)
+    slots = (
+        ("penetrating_cpa_smiles", "penetrating_cpa_pct", True),
+        ("amide_modulator_smiles", "amide_modulator_pct", True),
+        ("extracellular_sugar_smiles", "extracellular_sugar_pct", False),
+    )
+    pen_molality = 0.0
+    total_osmolality = 0.0
+    for smi_col, pct_col, is_penetrating in slots:
+        pct = float(row.get(pct_col) or 0.0)
+        if pct <= 1e-6:
+            continue
+        smi = str(row.get(smi_col) or "").strip()
+        mw = max(_solute_descriptors(smi)[0], 18.0)
+        molality = (1000.0 * pct) / (mw * water_pct)
+        total_osmolality += molality
+        if is_penetrating:
+            pen_molality += molality
+
+    if pen_molality <= 4.0:
+        protocol = "1-step"
+    elif pen_molality <= 7.5:
+        protocol = "2-step"
+    else:
+        protocol = "3-step ramp"
+    return round(total_osmolality, 2), round(pen_molality, 2), protocol
+
+
+def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, str]:
+    """Estimate critical warming rate (deg C/min) and devitrification risk via Hopkins et al. 2012 Table 1 OLS scaling."""
+    slots = (
+        ("penetrating_cpa_smiles", "penetrating_cpa_pct", "penetrating"),
+        ("amide_modulator_smiles", "amide_modulator_pct", "amide"),
+        ("extracellular_sugar_smiles", "extracellular_sugar_pct", "sugar"),
+    )
+    tot_wt = 0.0
+    weighted_ln_q0 = 0.0
+    weighted_alpha = 0.0
+    used_amide_calibration = False
+    used_class_analog = False
+    for smi_col, pct_col, kind in slots:
+        pct = float(row.get(pct_col) or 0.0)
+        if pct <= 1e-6:
+            continue
+        smi = str(row.get(smi_col) or "").strip()
+        if smi in _HOPKINS_2012_CWR_PARAMS:
+            ln_q0, alpha = _HOPKINS_2012_CWR_PARAMS[smi]
+        elif kind == "sugar":
+            ln_q0, alpha = 54.8618, 77.26
+            used_class_analog = True
+        elif kind == "amide":
+            # Amides lower viscosity and detoxify DMSO while having weaker intrinsic glass-forming strength (calibrated to VS55 = 50 C/min)
+            ln_q0, alpha = 36.4, 50.0
+            used_amide_calibration = True
+        else:
+            # Diol and glycol-ether fallback anchored to ethylene glycol / propylene glycol scaling
+            ln_q0, alpha = 33.1745, 60.0
+            used_class_analog = True
+        tot_wt += pct
+        weighted_ln_q0 += pct * ln_q0
+        weighted_alpha += pct * alpha
+
+    if tot_wt <= 1e-6:
+        return 1.0e9, "high", "Pure water baseline (Hopkins et al., Cryobiology 2012)"
+
+    c_mass_frac = min(max(tot_wt / 100.0, 0.0), 0.95)
+    mean_ln_q0 = weighted_ln_q0 / tot_wt
+    mean_alpha = weighted_alpha / tot_wt
+    ln_q_k_s = min(max(mean_ln_q0 - mean_alpha * c_mass_frac, math.log(0.1 / 60.0)), math.log(1.0e9 / 60.0))
+    cwr_c_min = round(60.0 * math.exp(ln_q_k_s), 1)
+
+    if cwr_c_min <= 1000.0:
+        risk = "low"
+    elif cwr_c_min <= 60000.0:
+        risk = "moderate"
+    else:
+        risk = "high"
+    if used_amide_calibration and used_class_analog:
+        note = (
+            "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide (LIT_027) and class-analog scaling; model estimate"
+        )
+    elif used_amide_calibration:
+        note = "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide calibration (LIT_027); model estimate"
+    elif used_class_analog:
+        note = "Hopkins et al., Cryobiology 2012 Table 1 OLS with diol/saccharide class-analog scaling; model estimate"
+    else:
+        note = "Log-linear OLS fit to Hopkins et al., Cryobiology 2012 Table 1 (PMC3500404); model estimate"
+    return cwr_c_min, risk, note
+
+
+def _mixture_excess_gibbs_253k(
+    row: Mapping[str, Any],
+    vt_dir: Path | None,
+    water_prof: cosmo_sac.SigmaProfile | None,
+    cas_by_smiles: Mapping[str, str] | None = None,
+) -> float | None:
+    """Compute exact multi-component COSMO-SAC G^E/RT at 253.15 K when all active solutes have VT-2005 profiles."""
+    if vt_dir is None or water_prof is None:
+        return None
+    slots = (
+        ("penetrating_cpa_smiles", "penetrating_cpa_pct"),
+        ("amide_modulator_smiles", "amide_modulator_pct"),
+        ("extracellular_sugar_smiles", "extracellular_sugar_pct"),
+    )
+    profs: list[cosmo_sac.SigmaProfile] = []
+    moles: list[float] = []
+    for smi_col, pct_col in slots:
+        pct = float(row.get(pct_col) or 0.0)
+        if pct <= 1e-6:
+            continue
+        smi = str(row.get(smi_col) or "").strip()
+        prof = _verified_vt_profile(smi, vt_dir, cas_by_smiles)
+        if prof is None:
+            return None
+        mw = max(_solute_descriptors(smi)[0], 18.0)
+        profs.append(prof)
+        moles.append(pct / mw)
+    if not profs:
+        return None
+    water_pct = max(float(row.get("water_pct") or 0.0), 0.1)
+    profs.append(water_prof)
+    moles.append(water_pct / 18.01528)
+    x_arr = np.array(moles, dtype=float)
+    x_arr /= float(x_arr.sum())
+    lng_arr = cosmo_sac.ln_gamma(253.15, x_arr, profs)
+    return round(float(np.dot(x_arr, lng_arr)), 4)
+
+
+def run_active_learning_plate(
+    candidates: list[dict[str, Any]] | None = None,
+    uploaded_plate_csv: str | None = None,
+    exploration_beta: float = 1.2,
+    viability_floor_pct: float = 70.0,
+    solvation_records: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Fit a 5-seed bootstrap LightGBM ensemble and design a diverse 96-well plate.
+
+    Cross-validation metrics are reported only when the training set has at least MIN_CV_ROWS rows
+    with both glass and non-glass outcomes. The viability model and gate run only when the training
+    rows carry measured viability_pct values; otherwise predicted viability is null.
+    """
+    literature_table = load_literature_table()
+
+    if uploaded_plate_csv is not None and uploaded_plate_csv.strip():
+        training_rows, empty_wells_masked = parse_formulation_csv(
+            uploaded_plate_csv,
+            origin=DataOrigin.uploaded_assay,
+        )
+        data_source = DataOrigin.uploaded_assay.value
+    else:
+        training_rows = load_literature_vitrification_records()
+        empty_wells_masked = 0
+        data_source = DataOrigin.literature_measured.value
+
+    n_train = len(training_rows)
+    if n_train < 4:
+        raise ValueError(f"Active learning requires at least 4 non-empty training formulations, got {n_train}.")
+
+    # Composition features, plus log10 cooling rate when every training row reports one.
+    # Literature rows span multiple cooling rates, so the same composition can be glass fast and ice slow.
+    X_comp = _featurize_rows(training_rows)
+    rate_col = _cooling_rate_feature(training_rows)
+    cooling_rate_feature_used = rate_col is not None
+    prediction_cooling_rate_c_min: float | None = None
+    if cooling_rate_feature_used:
+        X_train = np.hstack([X_comp, rate_col])
+        # Score candidate wells at the 25th-percentile training cooling rate (1062 C/min = 17.7 K/s on the
+        # Hopkins 2012 seed), where both vitrified glass and crystalline ice controls are measured side by side.
+        prediction_cooling_rate_c_min = round(float(10.0 ** np.percentile(rate_col, 25)), 1)
+    else:
+        X_train = X_comp
+
+    state_map = {"glass": 1.0, "haze": 0.45, "ice": 0.0}
+    y_glass_cont = np.array([state_map[str(r["state"])] for r in training_rows], dtype=float)
+    y_glass_bin = np.array([1 if str(r["state"]) == "glass" else 0 for r in training_rows], dtype=int)
+
+    # Viability is optional: train a viability model only when enough rows carry measured viability_pct
+    viab_idx = np.array(
+        [i for i, r in enumerate(training_rows) if r.get("viability_pct") is not None],
+        dtype=int,
+    )
+    n_viab = int(len(viab_idx))
+    viability_enabled = n_viab >= MIN_VIABILITY_ROWS
+    viability_model_status = "trained" if viability_enabled else "no_viability_data"
+    y_viab = np.array([float(training_rows[i]["viability_pct"]) for i in viab_idx], dtype=float)
+    X_viab = X_train[viab_idx] if viability_enabled else X_train[:0]
+
+    # Step 1: out-of-fold validation, reported only when n_train and class counts support it
+    pos_count = int(np.sum(y_glass_bin == 1))
+    neg_count = int(np.sum(y_glass_bin == 0))
+    ensemble_size = 5
+    cv_metrics: dict[str, Any] = {
+        "oof_roc_auc": None,
+        "oof_brier": None,
+        "oof_spearman_rho": None,
+        "folds": None,
+        "ensemble_size": ensemble_size,
+        "n_training_rows": n_train,
+        "n_glass": pos_count,
+        "n_not_glass": neg_count,
+        "reason": None,
+        "viability_reason": None,
+    }
+    if n_train < MIN_CV_ROWS:
+        cv_metrics["reason"] = (
+            f"Not computed: {n_train} training rows, fewer than the {MIN_CV_ROWS} needed for cross-validation."
+        )
+    elif min(pos_count, neg_count) < MIN_CV_ROWS_PER_CLASS:
+        cv_metrics["reason"] = (
+            f"Not computed: {pos_count} glass and {neg_count} non-glass rows; each class needs at least "
+            f"{MIN_CV_ROWS_PER_CLASS} rows."
+        )
+    else:
+        n_folds = min(5, pos_count, neg_count)
+        splitter = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=42)
+        oof_glass_pred = np.zeros(n_train, dtype=float)
+        for train_idx, val_idx in splitter.split(X_train, y_glass_bin):
+            fold_model = _fit_lgbm_regressor(X_train[train_idx], y_glass_cont[train_idx], seed=42)
+            oof_glass_pred[val_idx] = np.clip(fold_model.predict(X_train[val_idx]), 0.0, 1.0)
+        cv_metrics["oof_roc_auc"] = round(float(roc_auc_score(y_glass_bin, oof_glass_pred)), 4)
+        cv_metrics["oof_brier"] = round(float(brier_score_loss(y_glass_bin, oof_glass_pred)), 4)
+        cv_metrics["folds"] = n_folds
+
+    if not viability_enabled:
+        cv_metrics["viability_reason"] = (
+            "Not computed: no measured viability values in the training set."
+            if n_viab == 0
+            else f"Not computed: only {n_viab} rows carry measured viability (need at least {MIN_VIABILITY_ROWS})."
+        )
+    elif n_viab < MIN_CV_ROWS:
+        cv_metrics["viability_reason"] = (
+            f"Not computed: {n_viab} viability rows, fewer than the {MIN_CV_ROWS} needed for cross-validation."
+        )
+    else:
+        viab_folds = KFold(n_splits=5, shuffle=True, random_state=42)
+        oof_viab_pred = np.zeros(n_viab, dtype=float)
+        for train_idx, val_idx in viab_folds.split(X_viab):
+            fold_viab_model = _fit_lgbm_regressor(X_viab[train_idx], y_viab[train_idx], seed=142)
+            oof_viab_pred[val_idx] = np.clip(fold_viab_model.predict(X_viab[val_idx]), 0.0, 100.0)
+        rho = float(spearmanr(y_viab, oof_viab_pred).statistic)
+        if math.isnan(rho):
+            cv_metrics["viability_reason"] = "Not computed: viability values or predictions have zero variance."
+        else:
+            cv_metrics["oof_spearman_rho"] = round(rho, 4)
+
+    # Step 2: fit 5-seed bootstrap LightGBM ensembles on the full active dataset
+    pen_list, amide_list, sugar_list = _extract_solute_palettes(candidates)
+    pool_rows = _build_candidate_pool(pen_list, amide_list, sugar_list)
+    X_pool = _featurize_rows(pool_rows)
+    if cooling_rate_feature_used and prediction_cooling_rate_c_min is not None:
+        rate_val = math.log10(prediction_cooling_rate_c_min)
+        X_pool = np.hstack([X_pool, np.full((len(pool_rows), 1), rate_val)])
+
+    boot_rng = np.random.default_rng(1001)
+    glass_boot_preds = np.zeros((ensemble_size, len(pool_rows)), dtype=float)
+    viab_boot_preds = np.zeros((ensemble_size, len(pool_rows)), dtype=float)
+
+    for seed_idx in range(ensemble_size):
+        boot_indices = boot_rng.choice(n_train, size=n_train, replace=True)
+        # Ensure bootstrap sample contains variance in outcome
+        if np.std(y_glass_cont[boot_indices]) < 1e-6:
+            boot_indices = np.arange(n_train)
+        g_model = _fit_lgbm_regressor(X_train[boot_indices], y_glass_cont[boot_indices], seed=200 + seed_idx)
+        glass_boot_preds[seed_idx] = np.clip(g_model.predict(X_pool), 0.0, 1.0)
+        if viability_enabled:
+            v_boot = boot_rng.choice(n_viab, size=n_viab, replace=True)
+            if np.std(y_viab[v_boot]) < 1e-6:
+                v_boot = np.arange(n_viab)
+            v_model = _fit_lgbm_regressor(X_viab[v_boot], y_viab[v_boot], seed=300 + seed_idx)
+            viab_boot_preds[seed_idx] = np.clip(v_model.predict(X_pool), 0.0, 100.0)
+
+    mean_glass = np.clip(np.mean(glass_boot_preds, axis=0), 0.0, 1.0)
+    std_glass = np.std(glass_boot_preds, axis=0)
+
+    # Integrate verified Stage 2 sub-zero solvation affinity (ln(gamma, 253.15 K)) and warming CWR preference
+    cas_by_smiles: dict[str, str] = {}
+    if candidates:
+        for cand in candidates:
+            raw_smi = str(cand.get("canonical_smiles") or cand.get("smiles") or "").strip()
+            raw_cas = str(cand.get("cas_number") or cand.get("cas") or "").strip()
+            if raw_smi and raw_cas:
+                mol_c = Chem.MolFromSmiles(raw_smi)
+                can_c = Chem.MolToSmiles(mol_c, canonical=True) if mol_c is not None else raw_smi
+                cas_by_smiles.setdefault(can_c, raw_cas)
+
+    palette_smiles = {
+        smi
+        for group in (pen_list, amide_list, sugar_list)
+        for _nm, smi in group
+        if smi
+    }
+    lngamma_map = _build_solute_lngamma_map(palette_smiles, solvation_records, cas_by_smiles=cas_by_smiles)
+    pool_lngamma_eval = [_mixture_solute_ln_gamma_253k(r, lngamma_map) for r in pool_rows]
+    pool_lng253 = [val for val, _ in pool_lngamma_eval]
+    pool_lng_src = [src for _, src in pool_lngamma_eval]
+    solvation_bonus = np.array(
+        [float(np.clip(-0.042 * val, -0.025, 0.068)) if val is not None else 0.0 for val in pool_lng253],
+        dtype=float,
+    )
+    pool_cwr_eval = [estimate_critical_warming_rate(r) for r in pool_rows]
+    cwr_bonus = np.array(
+        [float(np.clip((4.5 - math.log10(max(cwr_v, 0.1))) * 0.012, -0.025, 0.025)) for cwr_v, _, _ in pool_cwr_eval],
+        dtype=float,
+    )
+
+    # Step 3: UCB acquisition + solvation & CWR tie-breakers, gated by viability floor when viability data exist
+    raw_ucb = mean_glass + float(exploration_beta) * std_glass + solvation_bonus + cwr_bonus
+    mean_viab: np.ndarray | None = None
+    meets_floor: np.ndarray | None = None
+    if viability_enabled:
+        mean_viab = np.clip(np.mean(viab_boot_preds, axis=0), 0.0, 100.0)
+        meets_floor = mean_viab >= float(viability_floor_pct)
+        viab_ratio = np.clip(mean_viab / max(float(viability_floor_pct), 1.0), 0.05, 1.0)
+        safety_multiplier = np.where(meets_floor, 1.0, 0.20 * viab_ratio)
+        raw_ucb = raw_ucb * safety_multiplier
+
+    # Step 4: applicability-domain check and structured 96-well plate synthesis (A1..H12)
+    training_domain = build_training_domain(training_rows)
+    pool_domain_eval = [assess_well_domain(r, training_domain) for r in pool_rows]
+    pool_in_domain = np.array([flag for flag, _ in pool_domain_eval], dtype=bool)
+    pool_domain_notes = [note for _, note in pool_domain_eval]
+    in_domain_tiebreak = np.where(pool_in_domain, 1e-6, 0.0)
+
+    comp_coords = X_pool[:, :3]  # (penetrating_pct, amide_pct, sugar_pct)
+    triplet_keys = [
+        (r["penetrating_cpa_name"], r["amide_modulator_name"], r["extracellular_sugar_name"])
+        for r in pool_rows
+    ]
+    is_binary_arr = np.array(
+        [r["amide_modulator_name"] == "None" and r["extracellular_sugar_name"] == "None" for r in pool_rows],
+        dtype=bool,
+    )
+    is_glass_arr = mean_glass >= GLASS_PROB_MIN
+    is_haze_arr = (mean_glass >= HAZE_PROB_MIN) & (mean_glass < GLASS_PROB_MIN)
+    is_ice_arr = mean_glass < HAZE_PROB_MIN
+
+    selected_indices: list[int] = []
+    selected_roles: list[str] = []
+    available_mask = np.ones(len(pool_rows), dtype=bool)
+    max_proximity_penalty = np.zeros(len(pool_rows), dtype=float)
+    triplet_counts: dict[tuple[str, str, str], int] = {}
+
+    def _record_pick(pick_idx: int) -> None:
+        available_mask[pick_idx] = False
+        tkey = triplet_keys[pick_idx]
+        triplet_counts[tkey] = triplet_counts.get(tkey, 0) + 1
+        dists = np.linalg.norm(comp_coords - comp_coords[pick_idx], axis=1)
+        same_chem = np.array([1.0 if k == tkey else 0.35 for k in triplet_keys], dtype=float)
+        prox = same_chem * np.exp(-dists / 5.5)
+        np.maximum(max_proximity_penalty, prox, out=max_proximity_penalty)
+
+    n_total = min(96, len(pool_rows))
+    if n_total == 96:
+        # 1. Reserve H1..H4 first: 4 single-solute positive glass benchmark controls
+        control_pos_picks: list[int] = []
+        pos_solute_counts: dict[str, int] = {}
+        for _ in range(4):
+            sol_pen = np.array(
+                [0.45 * pos_solute_counts.get(r["penetrating_cpa_name"], 0) for r in pool_rows],
+                dtype=float,
+            )
+            pos_viab_bonus = np.where(meets_floor, 1.00, 0.0) if meets_floor is not None else 0.0
+            pos_scores = np.where(
+                available_mask,
+                mean_glass
+                + np.where(is_binary_arr, 1.50, 0.0)
+                + np.where(is_glass_arr, 2.00, 0.0)
+                + pos_viab_bonus
+                + np.where(pool_in_domain, 0.55, 0.0)
+                - sol_pen
+                - 0.22 * max_proximity_penalty,
+                -1e9,
+            )
+            p_idx = int(np.argmax(pos_scores))
+            _record_pick(p_idx)
+            p_sol = pool_rows[p_idx]["penetrating_cpa_name"]
+            pos_solute_counts[p_sol] = pos_solute_counts.get(p_sol, 0) + 1
+            control_pos_picks.append(p_idx)
+        control_pos_picks.sort(key=lambda idx_val: float(mean_glass[idx_val]), reverse=True)
+
+        # 2. Reserve H5..H12 second: 8 sub-critical single-solute crystalline ice dilution controls
+        control_ice_picks: list[int] = []
+        ice_solute_counts: dict[str, int] = {}
+        for _ in range(8):
+            ice_pen = np.array(
+                [0.18 * ice_solute_counts.get(r["penetrating_cpa_name"], 0) for r in pool_rows],
+                dtype=float,
+            )
+            ice_scores = np.where(
+                available_mask,
+                (1.0 - mean_glass)
+                + np.where(is_binary_arr, 1.50, 0.0)
+                + np.where(is_ice_arr, 2.00, 0.0)
+                + np.where(pool_in_domain, 0.25, 0.0)
+                - ice_pen
+                - 0.28 * max_proximity_penalty,
+                -1e9,
+            )
+            c_idx = int(np.argmax(ice_scores))
+            _record_pick(c_idx)
+            c_sol = pool_rows[c_idx]["penetrating_cpa_name"]
+            ice_solute_counts[c_sol] = ice_solute_counts.get(c_sol, 0) + 1
+            control_ice_picks.append(c_idx)
+        control_ice_picks.sort(key=lambda idx_val: float(mean_glass[idx_val]), reverse=True)
+
+        # 3. Select Row G (12 wells): critical-concentration boundary titration zone (translucent haze)
+        boundary_raw = (
+            1.0
+            - np.abs(mean_glass - 0.51)
+            + 0.35 * std_glass
+            + np.where(is_haze_arr, 2.00, 0.0)
+            + np.where(~is_binary_arr, 0.15, 0.0)
+        )
+        if viability_enabled and meets_floor is not None:
+            boundary_raw = np.where(meets_floor, boundary_raw, 0.25 * boundary_raw)
+        boundary_picks: list[int] = []
+        for _ in range(12):
+            triplet_penalties = np.array(
+                [0.04 * triplet_counts.get(tkey, 0) for tkey in triplet_keys],
+                dtype=float,
+            )
+            b_scores = np.where(
+                available_mask,
+                boundary_raw - 0.28 * max_proximity_penalty - triplet_penalties,
+                -1e9,
+            )
+            b_idx = int(np.argmax(b_scores))
+            _record_pick(b_idx)
+            boundary_picks.append(b_idx)
+        boundary_picks.sort(key=lambda idx_val: float(mean_glass[idx_val]), reverse=True)
+
+        # 4. Select Rows A-F (72 wells): primary multi-component vitrification candidates
+        enforce_multi = int(np.sum(available_mask & (~is_binary_arr))) >= 72
+        non_high_cwr_arr = np.array([rk != "high" for _, rk, _ in pool_cwr_eval], dtype=bool)
+        if viability_enabled and meets_floor is not None:
+            viab_tier_bonus = np.where(meets_floor & (~is_ice_arr), 2.50, np.where(meets_floor, 0.80, 0.0))
+            glass_tier_bonus = np.where(is_glass_arr & meets_floor, 1.50, np.where(is_glass_arr, 0.35, 0.0))
+            warming_tier_bonus = np.where(is_glass_arr & meets_floor & non_high_cwr_arr, 0.14, 0.0)
+        else:
+            viab_tier_bonus = np.zeros(len(pool_rows), dtype=float)
+            glass_tier_bonus = np.where(is_glass_arr, 1.50, 0.0)
+            warming_tier_bonus = np.where(is_glass_arr & non_high_cwr_arr, 0.14, 0.0)
+
+        primary_picks: list[int] = []
+        primary_pen_counts: dict[str, int] = {}
+        primary_pen_pass: dict[int, int] = {}
+        for _ in range(72):
+            primary_mask = available_mask & (~is_binary_arr) if enforce_multi else available_mask
+            triplet_penalties = np.array(
+                [0.035 * triplet_counts.get(tkey, 0) for tkey in triplet_keys],
+                dtype=float,
+            )
+            pen_sol_penalties = np.array(
+                [0.032 * primary_pen_counts.get(str(r["penetrating_cpa_name"]), 0) for r in pool_rows],
+                dtype=float,
+            )
+            effective_scores = np.where(
+                primary_mask,
+                raw_ucb
+                + viab_tier_bonus
+                + np.where(~is_binary_arr, 0.60, 0.0)
+                + glass_tier_bonus
+                + warming_tier_bonus
+                - 0.30 * max_proximity_penalty
+                - triplet_penalties
+                - pen_sol_penalties
+                + in_domain_tiebreak,
+                -1e9,
+            )
+            best_idx = int(np.argmax(effective_scores))
+            _record_pick(best_idx)
+            p_cname = str(pool_rows[best_idx]["penetrating_cpa_name"])
+            cur_pass = primary_pen_counts.get(p_cname, 0)
+            primary_pen_counts[p_cname] = cur_pass + 1
+            primary_pen_pass[best_idx] = cur_pass
+            primary_picks.append(best_idx)
+        primary_picks.sort(
+            key=lambda idx_val: (
+                1 if (meets_floor is not None and bool(meets_floor[idx_val])) else 0,
+                1 if bool(is_glass_arr[idx_val]) else 0,
+                1 if pool_cwr_eval[idx_val][1] != "high" else 0,
+                -primary_pen_pass.get(idx_val, 0),
+                round(float(raw_ucb[idx_val]), 4),
+                1 if pool_lng253[idx_val] is not None else 0,
+                1 if bool(pool_in_domain[idx_val]) else 0,
+                float(raw_ucb[idx_val]),
+            ),
+            reverse=True,
+        )
+
+        selected_indices = [*primary_picks, *boundary_picks, *control_pos_picks, *control_ice_picks]
+        selected_roles = [
+            *(["primary_candidate"] * 72),
+            *(["boundary_titration"] * 12),
+            *(["positive_control"] * 4),
+            *(["ice_control"] * 8),
+        ]
+    else:
+        for _ in range(n_total):
+            triplet_penalties = np.array(
+                [0.035 * triplet_counts.get(tkey, 0) for tkey in triplet_keys],
+                dtype=float,
+            )
+            effective_scores = np.where(
+                available_mask,
+                raw_ucb - 0.32 * max_proximity_penalty - triplet_penalties + in_domain_tiebreak,
+                -1e9,
+            )
+            best_idx = int(np.argmax(effective_scores))
+            _record_pick(best_idx)
+            selected_indices.append(best_idx)
+        selected_indices.sort(
+            key=lambda idx_val: (
+                round(float(raw_ucb[idx_val]), 4),
+                1 if bool(pool_in_domain[idx_val]) else 0,
+                float(raw_ucb[idx_val]),
+            ),
+            reverse=True,
+        )
+        selected_roles = ["primary_candidate"] * len(selected_indices)
+
+    plate_rows_letters = "ABCDEFGH"
+    vt_dir_for_plate = cosmo_sac.resolve_vt2005_dir()
+    water_vt_for_plate = cosmo_sac.profile_for_smiles("O", vt_dir_for_plate) if vt_dir_for_plate is not None else None
+    wells: list[dict[str, Any]] = []
+    for pos_idx, pool_i in enumerate(selected_indices):
+        row_letter = plate_rows_letters[pos_idx // 12]
+        col_num = (pos_idx % 12) + 1
+        well_id = f"{row_letter}{col_num}"
+        base = pool_rows[pool_i]
+        w_role = selected_roles[pos_idx]
+        glass_prob = round(float(mean_glass[pool_i]), 4)
+        pred_state = classify_predicted_state(glass_prob)
+
+        pen_pct = round(float(base["penetrating_cpa_pct"]), 1)
+        am_pct = round(float(base["amide_modulator_pct"]), 1)
+        sug_pct = round(float(base["extracellular_sugar_pct"]), 1)
+        wat_pct = round(100.0 - (pen_pct + am_pct + sug_pct), 1)
+        tot_solute = round(pen_pct + am_pct + sug_pct, 1)
+        am_ratio = round(am_pct / max(pen_pct, 1.0), 3)
+        score_val = round(float(raw_ucb[pool_i]), 4)
+        viab_val = round(float(mean_viab[pool_i]), 1) if mean_viab is not None else None
+        floor_val = bool(meets_floor[pool_i]) if meets_floor is not None else None
+        in_dom = bool(pool_in_domain[pool_i])
+        dom_note = pool_domain_notes[pool_i]
+        lng_253_val = pool_lng253[pool_i]
+        lng_253_src = pool_lng_src[pool_i]
+        osm_val, pen_mol_val, load_prot = compute_recipe_osmotic_metrics(base)
+        cwr_est, devit_risk, cwr_note = pool_cwr_eval[pool_i]
+        ge_rt_val = _mixture_excess_gibbs_253k(
+            base, vt_dir_for_plate, water_vt_for_plate, cas_by_smiles=cas_by_smiles
+        )
+
+        well_rec = PlateWellRecommendation(
+            well_id=well_id,
+            row=row_letter,
+            col=col_num,
+            recipe_id=str(base["recipe_id"]),
+            well_role=w_role,  # type: ignore[arg-type]
+            predicted_state=pred_state,  # type: ignore[arg-type]
+            penetrating_cpa_name=str(base["penetrating_cpa_name"]),
+            penetrating_cpa_smiles=str(base["penetrating_cpa_smiles"]),
+            penetrating_cpa_pct=pen_pct,
+            amide_modulator_name=str(base["amide_modulator_name"]),
+            amide_modulator_smiles=str(base["amide_modulator_smiles"]),
+            amide_modulator_pct=am_pct,
+            extracellular_sugar_name=str(base["extracellular_sugar_name"]),
+            extracellular_sugar_smiles=str(base["extracellular_sugar_smiles"]),
+            extracellular_sugar_pct=sug_pct,
+            water_pct=wat_pct,
+            total_cpa_pct=tot_solute,
+            total_solute_pct=tot_solute,
+            amide_to_penetrating_ratio=am_ratio,
+            pred_glass_prob=glass_prob,
+            model_uncertainty=round(float(std_glass[pool_i]), 4),
+            pred_viability_pct=viab_val,
+            pred_cell_viability_pct=viab_val,
+            meets_viability_floor=floor_val,
+            solute_ln_gamma_253k=lng_253_val,
+            solute_ln_gamma_source=lng_253_src,
+            ternary_ge_rt_253k=ge_rt_val,
+            osmolality_osm_kg=osm_val,
+            penetrating_molality_mol_kg=pen_mol_val,
+            loading_protocol=load_prot,  # type: ignore[arg-type]
+            est_cwr_c_min=cwr_est,
+            devitrification_risk=devit_risk,  # type: ignore[arg-type]
+            cwr_method_note=cwr_note,
+            acquisition_score=score_val,
+            active_learning_score=score_val,
+            data_origin=DataOrigin.model_prediction.value,
+            prediction_cooling_rate_c_min=prediction_cooling_rate_c_min,
+            in_training_domain=in_dom,
+            domain_note=dom_note,
+        )
+        wells.append(well_rec.model_dump(mode="json"))
+
+    csv_buf = io.StringIO()
+    plate_fields = [
+        "well_id",
+        "recipe_id",
+        "well_role",
+        "predicted_state",
+        "penetrating_cpa_name",
+        "penetrating_cpa_pct",
+        "amide_modulator_name",
+        "amide_modulator_pct",
+        "extracellular_sugar_name",
+        "extracellular_sugar_pct",
+        "water_pct",
+        "total_solute_pct",
+        "pred_glass_prob",
+        "model_uncertainty",
+        "solute_ln_gamma_253k",
+        "ternary_ge_rt_253k",
+        "osmolality_osm_kg",
+        "loading_protocol",
+        "est_cwr_c_min",
+        "devitrification_risk",
+        "pred_viability_pct",
+        "meets_viability_floor",
+        "acquisition_score",
+        "in_training_domain",
+        "domain_note",
+        "data_origin",
+    ]
+    writer = csv.DictWriter(csv_buf, fieldnames=plate_fields, lineterminator="\n")
+    writer.writeheader()
+    for w in wells:
+        writer.writerow({k: w[k] for k in plate_fields})
+
+    n_wells_in_domain = sum(1 for w in wells if w["in_training_domain"])
+    n_wells_extrapolated = len(wells) - n_wells_in_domain
+    if n_wells_extrapolated == 0:
+        domain_summary = f"All {len(wells)} suggested wells lie inside the measured training domain."
+    elif n_wells_in_domain == 0:
+        domain_summary = (
+            f"0 of {len(wells)} suggested wells lie inside the training domain; all {len(wells)} wells "
+            "extrapolate to unseen solutes, untested concentrations, or multi-solute mixtures."
+        )
+    else:
+        domain_summary = (
+            f"{n_wells_in_domain} of {len(wells)} suggested wells lie inside the measured training domain; "
+            f"{n_wells_extrapolated} wells extrapolate to unseen solutes, untested wt% ranges, or higher-order mixtures."
+        )
+
+    only_binary = int(training_domain["max_active_solutes"]) <= 1
+    model_scope_note = (
+        "Training rows are binary solute-in-water measurements, so multi-component candidate wells "
+        "are model extrapolations."
+        if only_binary
+        else None
+    )
+
+    return {
+        "training_rows_used": n_train,
+        "n_training_rows": n_train,
+        "empty_wells_masked": empty_wells_masked,
+        "data_source": data_source,
+        "cv_metrics": cv_metrics,
+        "cv_reason": cv_metrics["reason"],
+        "cv_metrics_reason": cv_metrics["reason"],
+        "viability_model_status": viability_model_status,
+        "viability_gate_active": viability_enabled,
+        "viability_floor_pct_applied": float(viability_floor_pct) if viability_enabled else None,
+        "n_viability_rows": n_viab,
+        "cooling_rate_feature_used": cooling_rate_feature_used,
+        "prediction_cooling_rate_c_min": prediction_cooling_rate_c_min,
+        "n_wells_in_domain": n_wells_in_domain,
+        "n_wells_extrapolated": n_wells_extrapolated,
+        "solvation_solutes_available": len(lngamma_map),
+        "domain_summary": domain_summary,
+        "model_scope_note": model_scope_note,
+        "prediction_data_origin": DataOrigin.model_prediction.value,
+        "wells": wells,
+        "plate_csv": csv_buf.getvalue(),
+        "training_records": training_rows,
+        "literature_records": literature_table,
+    }
+
+
+def score_custom_formulation(
+    penetrating_cpa_name: str = "None",
+    penetrating_cpa_smiles: str = "",
+    penetrating_cpa_pct: float = 0.0,
+    amide_modulator_name: str = "None",
+    amide_modulator_smiles: str = "",
+    amide_modulator_pct: float = 0.0,
+    extracellular_sugar_name: str = "None",
+    extracellular_sugar_smiles: str = "",
+    extracellular_sugar_pct: float = 0.0,
+    water_pct: float | None = None,
+    candidates: list[dict[str, Any]] | None = None,
+    solvation_records: Sequence[Mapping[str, Any]] | None = None,
+    uploaded_plate_csv: str | None = None,
+    exploration_beta: float = 1.2,
+    viability_floor_pct: float = 70.0,
+) -> dict[str, Any]:
+    """Evaluate a single custom 100.0 wt% formulation with the Stage 4 ensemble, COSMO-SAC, osmolality, and CWR."""
+    candidate_smiles_by_name: dict[str, str] = {}
+    cas_by_smiles: dict[str, str] = {}
+    if candidates:
+        for cand in candidates:
+            c_name = str(cand.get("chemical_name") or cand.get("catalog_id") or "").strip()
+            raw_smi = str(cand.get("canonical_smiles") or cand.get("smiles") or "").strip()
+            raw_cas = str(cand.get("cas_number") or cand.get("cas") or "").strip()
+            if not raw_smi:
+                continue
+            mol_c = Chem.MolFromSmiles(raw_smi)
+            if mol_c is None:
+                continue
+            can_c = Chem.MolToSmiles(mol_c, canonical=True)
+            if c_name:
+                candidate_smiles_by_name.setdefault(c_name.lower(), can_c)
+            if raw_cas:
+                cas_by_smiles.setdefault(can_c, raw_cas)
+
+    def _clean_slot(raw_name: str, raw_smi: str, raw_pct: float, label: str) -> tuple[str, str, float]:
+        pct_val = round(float(raw_pct), 4)
+        if not math.isfinite(pct_val) or pct_val < -1e-9 or pct_val > 100.1:
+            raise ValueError(f"{label} wt% ({raw_pct!r}) must lie between 0.0 and 100.0.")
+        pct_val = max(0.0, pct_val)
+        name_clean = str(raw_name or "").strip()
+        smi_clean = str(raw_smi or "").strip()
+        if pct_val <= 1e-6 or not name_clean or name_clean.lower() == "none":
+            if pct_val > 1e-6 and (not name_clean or name_clean.lower() == "none") and not smi_clean:
+                raise ValueError(f"Select a solute name or SMILES for {label} when wt% > 0.")
+            if pct_val <= 1e-6:
+                return "None", "", 0.0
+        if smi_clean:
+            mol = Chem.MolFromSmiles(smi_clean)
+            if mol is None or mol.GetNumAtoms() == 0:
+                raise ValueError(f"Invalid SMILES {smi_clean!r} for {label}.")
+            can_smi = Chem.MolToSmiles(mol, canonical=True)
+        else:
+            can_smi = candidate_smiles_by_name.get(name_clean.lower()) or _resolve_smiles(name_clean, "")
+            if not can_smi:
+                raise ValueError(f"Unknown solute {name_clean!r} for {label}; supply a valid SMILES string.")
+        return (name_clean if name_clean and name_clean.lower() != "none" else can_smi), can_smi, round(pct_val, 1)
+
+    pen_name, pen_smi, pen_pct = _clean_slot(
+        penetrating_cpa_name, penetrating_cpa_smiles, penetrating_cpa_pct, "penetrating_cpa"
+    )
+    am_name, am_smi, am_pct = _clean_slot(
+        amide_modulator_name, amide_modulator_smiles, amide_modulator_pct, "amide_modulator"
+    )
+    sug_name, sug_smi, sug_pct = _clean_slot(
+        extracellular_sugar_name, extracellular_sugar_smiles, extracellular_sugar_pct, "extracellular_sugar"
+    )
+
+    seen_slot_smiles: dict[str, str] = {}
+    for slot_label, slot_name, slot_smi, slot_pct in (
+        ("penetrating_cpa", pen_name, pen_smi, pen_pct),
+        ("amide_modulator", am_name, am_smi, am_pct),
+        ("extracellular_sugar", sug_name, sug_smi, sug_pct),
+    ):
+        if slot_pct > 1e-6 and slot_smi:
+            if slot_smi in seen_slot_smiles:
+                raise ValueError(
+                    f"Duplicate active solute {slot_name!r} across {seen_slot_smiles[slot_smi]} and {slot_label}; "
+                    "combine duplicate wt% into a single slot."
+                )
+            seen_slot_smiles[slot_smi] = slot_label
+
+    solute_sum = round(pen_pct + am_pct + sug_pct, 4)
+    wat_pct = round(100.0 - solute_sum, 1) if water_pct is None else round(float(water_pct), 1)
+    validate_mass_balance_wt_pct(
+        {
+            "penetrating_cpa_pct": pen_pct,
+            "amide_modulator_pct": am_pct,
+            "extracellular_sugar_pct": sug_pct,
+            "water_pct": wat_pct,
+        }
+    )
+
+    if uploaded_plate_csv is not None and uploaded_plate_csv.strip():
+        training_rows, _ = parse_formulation_csv(uploaded_plate_csv, origin=DataOrigin.uploaded_assay)
+        data_source = DataOrigin.uploaded_assay.value
+    else:
+        training_rows = load_literature_vitrification_records()
+        data_source = DataOrigin.literature_measured.value
+
+    n_train = len(training_rows)
+    if n_train < 4:
+        raise ValueError(f"Active learning requires at least 4 non-empty training formulations, got {n_train}.")
+
+    X_comp = _featurize_rows(training_rows)
+    rate_col = _cooling_rate_feature(training_rows)
+    cooling_rate_feature_used = rate_col is not None
+    prediction_cooling_rate_c_min: float | None = None
+    if cooling_rate_feature_used:
+        X_train = np.hstack([X_comp, rate_col])
+        prediction_cooling_rate_c_min = round(float(10.0 ** np.percentile(rate_col, 25)), 1)
+    else:
+        X_train = X_comp
+
+    state_map = {"glass": 1.0, "haze": 0.45, "ice": 0.0}
+    y_glass_cont = np.array([state_map[str(r["state"])] for r in training_rows], dtype=float)
+
+    viab_idx = np.array(
+        [i for i, r in enumerate(training_rows) if r.get("viability_pct") is not None],
+        dtype=int,
+    )
+    n_viab = int(len(viab_idx))
+    viability_enabled = n_viab >= MIN_VIABILITY_ROWS
+    y_viab = np.array([float(training_rows[i]["viability_pct"]) for i in viab_idx], dtype=float)
+    X_viab = X_train[viab_idx] if viability_enabled else X_train[:0]
+
+    custom_row = {
+        "recipe_id": "CUSTOM_MIX",
+        "penetrating_cpa_name": pen_name,
+        "penetrating_cpa_smiles": pen_smi,
+        "penetrating_cpa_pct": pen_pct,
+        "amide_modulator_name": am_name,
+        "amide_modulator_smiles": am_smi,
+        "amide_modulator_pct": am_pct,
+        "extracellular_sugar_name": sug_name,
+        "extracellular_sugar_smiles": sug_smi,
+        "extracellular_sugar_pct": sug_pct,
+        "water_pct": wat_pct,
+    }
+    X_one = _featurize_rows([custom_row])
+    if cooling_rate_feature_used and prediction_cooling_rate_c_min is not None:
+        X_one = np.hstack([X_one, np.array([[math.log10(prediction_cooling_rate_c_min)]], dtype=float)])
+
+    ensemble_size = 5
+    boot_rng = np.random.default_rng(1001)
+    glass_preds = np.zeros(ensemble_size, dtype=float)
+    viab_preds = np.zeros(ensemble_size, dtype=float)
+
+    for seed_idx in range(ensemble_size):
+        boot_indices = boot_rng.choice(n_train, size=n_train, replace=True)
+        if np.std(y_glass_cont[boot_indices]) < 1e-6:
+            boot_indices = np.arange(n_train)
+        g_model = _fit_lgbm_regressor(X_train[boot_indices], y_glass_cont[boot_indices], seed=200 + seed_idx)
+        glass_preds[seed_idx] = float(np.clip(g_model.predict(X_one)[0], 0.0, 1.0))
+        if viability_enabled:
+            v_boot = boot_rng.choice(n_viab, size=n_viab, replace=True)
+            if np.std(y_viab[v_boot]) < 1e-6:
+                v_boot = np.arange(n_viab)
+            v_model = _fit_lgbm_regressor(X_viab[v_boot], y_viab[v_boot], seed=300 + seed_idx)
+            viab_preds[seed_idx] = float(np.clip(v_model.predict(X_one)[0], 0.0, 100.0))
+
+    if solute_sum < 1.0:
+        mean_glass_val = 0.0
+        std_glass_val = 0.0
+    else:
+        mean_glass_val = float(np.clip(np.mean(glass_preds), 0.0, 1.0))
+        std_glass_val = float(np.std(glass_preds))
+
+    active_smiles = {s for s in (pen_smi, am_smi, sug_smi) if s}
+    lngamma_map = _build_solute_lngamma_map(active_smiles, solvation_records, cas_by_smiles=cas_by_smiles)
+    lng_253_val, lng_253_src = _mixture_solute_ln_gamma_253k(custom_row, lngamma_map)
+    solv_bonus = float(np.clip(-0.042 * lng_253_val, -0.025, 0.068)) if lng_253_val is not None else 0.0
+
+    cwr_est, devit_risk, cwr_note = estimate_critical_warming_rate(custom_row)
+    cwr_bonus = float(np.clip((4.5 - math.log10(max(cwr_est, 0.1))) * 0.012, -0.025, 0.025))
+    raw_ucb = mean_glass_val + float(exploration_beta) * std_glass_val + solv_bonus + cwr_bonus
+
+    viab_val: float | None = None
+    floor_val: bool | None = None
+    if viability_enabled:
+        mean_viab_raw = float(np.clip(np.mean(viab_preds), 0.0, 100.0))
+        viab_val = round(mean_viab_raw, 1)
+        floor_val = bool(mean_viab_raw >= float(viability_floor_pct))
+        viab_ratio = float(np.clip(mean_viab_raw / max(float(viability_floor_pct), 1.0), 0.05, 1.0))
+        if not floor_val:
+            raw_ucb = raw_ucb * (0.20 * viab_ratio)
+
+    training_domain = build_training_domain(training_rows)
+    in_dom, dom_note = assess_well_domain(custom_row, training_domain)
+    osm_val, pen_mol_val, load_prot = compute_recipe_osmotic_metrics(custom_row)
+
+    vt_dir = cosmo_sac.resolve_vt2005_dir()
+    water_vt = cosmo_sac.profile_for_smiles("O", vt_dir) if vt_dir is not None else None
+    ge_rt_val = _mixture_excess_gibbs_253k(custom_row, vt_dir, water_vt, cas_by_smiles=cas_by_smiles)
+
+    glass_prob = round(mean_glass_val, 4)
+    well_rec = PlateWellRecommendation(
+        well_id="CUSTOM",
+        row="C",
+        col=1,
+        recipe_id="CUSTOM_MIX",
+        well_role="primary_candidate",
+        predicted_state=classify_predicted_state(glass_prob),  # type: ignore[arg-type]
+        penetrating_cpa_name=pen_name,
+        penetrating_cpa_smiles=pen_smi,
+        penetrating_cpa_pct=pen_pct,
+        amide_modulator_name=am_name,
+        amide_modulator_smiles=am_smi,
+        amide_modulator_pct=am_pct,
+        extracellular_sugar_name=sug_name,
+        extracellular_sugar_smiles=sug_smi,
+        extracellular_sugar_pct=sug_pct,
+        water_pct=wat_pct,
+        total_cpa_pct=round(solute_sum, 1),
+        total_solute_pct=round(solute_sum, 1),
+        amide_to_penetrating_ratio=round(am_pct / max(pen_pct, 1.0), 3),
+        pred_glass_prob=glass_prob,
+        model_uncertainty=round(std_glass_val, 4),
+        pred_viability_pct=viab_val,
+        pred_cell_viability_pct=viab_val,
+        meets_viability_floor=floor_val,
+        solute_ln_gamma_253k=lng_253_val,
+        solute_ln_gamma_source=lng_253_src,
+        ternary_ge_rt_253k=ge_rt_val,
+        osmolality_osm_kg=osm_val,
+        penetrating_molality_mol_kg=pen_mol_val,
+        loading_protocol=load_prot,  # type: ignore[arg-type]
+        est_cwr_c_min=cwr_est,
+        devitrification_risk=devit_risk,  # type: ignore[arg-type]
+        cwr_method_note=cwr_note,
+        acquisition_score=round(float(raw_ucb), 4),
+        active_learning_score=round(float(raw_ucb), 4),
+        data_origin=DataOrigin.model_prediction.value,
+        prediction_cooling_rate_c_min=prediction_cooling_rate_c_min,
+        in_training_domain=in_dom,
+        domain_note=dom_note,
+    )
+    return {
+        "well": well_rec.model_dump(mode="json"),
+        "data_source": data_source,
+        "viability_model_status": "trained" if viability_enabled else "no_viability_data",
+    }
+
+
+def _main(argv: Sequence[str] | None = None) -> int:
+    import argparse
+    import json
+    from vcw.stage1_curation import curate_catalog_csv as _curate
+    from vcw.stage2_solvation import evaluate_solvation_stage as _eval_s2
+
+    parser = argparse.ArgumentParser(description="Run Stage 4 96-well recipe synthesis, osmolality, and CWR screening.")
+    parser.add_argument("--catalog", default=str(DATA_DIR / "pubchem_cryo_benchmark.csv"), help="Stage 1 catalog CSV.")
+    parser.add_argument("--plate", default="", help="Optional measured 96-well plate CSV for calibration.")
+    parser.add_argument("--beta", type=float, default=1.2, help="UCB exploration weight.")
+    parser.add_argument("--viability-floor", type=float, default=70.0, help="Minimum viability floor percent.")
+    parser.add_argument("--json", action="store_true", help="Print JSON summary.")
+    args = parser.parse_args(argv)
+
+    cands = _curate(Path(args.catalog).read_text(encoding="utf-8"))["candidates"]
+    s2 = _eval_s2(cands)
+    plate_txt = Path(args.plate).read_text(encoding="utf-8") if args.plate else None
+    out = run_active_learning_plate(
+        candidates=cands,
+        solvation_records=s2["records"],
+        uploaded_plate_csv=plate_txt,
+        exploration_beta=args.beta,
+        viability_floor_pct=args.viability_floor,
+    )
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "training_rows_used": out["training_rows_used"],
+                    "empty_wells_masked": out["empty_wells_masked"],
+                    "cv_metrics": out["cv_metrics"],
+                    "viability_model_status": out["viability_model_status"],
+                    "n_wells_in_domain": out["n_wells_in_domain"],
+                    "wells": out["wells"],
+                },
+                indent=2,
+            )
+        )
+    else:
+        w0 = out["wells"][0]
+        print(
+            f"Stage 4 complete: {len(out['wells'])} wells (training_rows={out['training_rows_used']}, "
+            f"AUC={out['cv_metrics']['oof_roc_auc']}, Brier={out['cv_metrics']['oof_brier']}); "
+            f"top well {w0['well_id']}: {w0['penetrating_cpa_name']} {w0['penetrating_cpa_pct']}% + "
+            f"{w0['amide_modulator_name']} {w0['amide_modulator_pct']}% + "
+            f"{w0['extracellular_sugar_name']} {w0['extracellular_sugar_pct']}% "
+            f"(Osm={w0['osmolality_osm_kg']}, CWR={w0['est_cwr_c_min']} C/min)."
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

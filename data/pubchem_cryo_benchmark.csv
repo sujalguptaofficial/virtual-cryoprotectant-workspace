@@ -1,0 +1,33 @@
+catalog_id,chemical_name,pubchem_cid,cas_number,smiles,pubchem_inchikey,pubchem_mw,pubchem_xlogp,pubchem_tpsa,pubchem_hbd,pubchem_hba,pubchem_iupac_name
+PC_001,Dimethyl sulfoxide,679,67-68-5,CS(=O)C,IAZDPXIOMUYVGZ-UHFFFAOYSA-N,78.14,-0.6,36.3,0,2,methylsulfinylmethane
+PC_002,Ethylene glycol,174,107-21-1,C(CO)O,LYCAIKOWRPUZTN-UHFFFAOYSA-N,62.07,-1.4,40.5,2,2,"ethane-1,2-diol"
+PC_003,Propylene glycol,1030,57-55-6,CC(CO)O,DNIAPMSPPWPWGF-UHFFFAOYSA-N,76.09,-0.9,40.5,2,2,"propane-1,2-diol"
+PC_004,"2,3-Butanediol",262,513-85-9,CC(C(C)O)O,OWBTYPJTUOEWEK-UHFFFAOYSA-N,90.12,-0.9,40.5,2,2,"butane-2,3-diol"
+PC_005,"1,3-Propanediol",10442,504-63-2,C(CO)CO,YPFDHNVEDLHUCE-UHFFFAOYSA-N,76.09,-1,40.5,2,2,"propane-1,3-diol"
+PC_006,Diethylene glycol,8117,111-46-6,C(COCCO)O,MTHSVFCYNBDYFN-UHFFFAOYSA-N,106.12,-1.3,49.7,2,3,2-(2-hydroxyethoxy)ethanol
+PC_007,Triethylene glycol,8172,112-27-6,C(COCCOCCO)O,ZIBGPFATKBEMQZ-UHFFFAOYSA-N,150.17,-1.6,58.9,2,4,2-[2-(2-hydroxyethoxy)ethoxy]ethanol
+PC_008,2-Methoxyethanol,8019,109-86-4,COCCO,XNWFRZJHXBZDAG-UHFFFAOYSA-N,76.09,-0.8,29.5,1,2,2-methoxyethanol
+PC_009,"3-Methoxy-1,2-propanediol",92822,623-39-2,COCC(CO)O,PSJBSUHYCGQTHZ-UHFFFAOYSA-N,106.12,-1.2,49.7,2,3,"3-methoxypropane-1,2-diol"
+PC_010,Glycerol,753,56-81-5,C(C(CO)O)O,PEDCQBHIVMGVHV-UHFFFAOYSA-N,92.09,-1.8,60.7,3,3,"propane-1,2,3-triol"
+PC_011,Formamide,713,75-12-7,C(=O)N,ZHNUHDYFZUAESO-UHFFFAOYSA-N,45.041,-0.8,43.1,1,1,formamide
+PC_012,N-Methylformamide,31254,123-39-7,CNC=O,ATHHXGZTWNVVOU-UHFFFAOYSA-N,59.07,-1,29.1,1,1,N-methylformamide
+PC_013,"N,N-Dimethylformamide",6228,68-12-2,CN(C)C=O,ZMXDDKWLCZADIW-UHFFFAOYSA-N,73.09,-1,20.3,0,1,"N,N-dimethylformamide"
+PC_014,Acetamide,178,60-35-5,CC(=O)N,DLFVBJFMPXGRIB-UHFFFAOYSA-N,59.07,-0.9,43.1,1,1,acetamide
+PC_015,"N,N-Dimethylacetamide",31374,127-19-5,CC(=O)N(C)C,FXHOOIRPVKKKFG-UHFFFAOYSA-N,87.12,-0.8,20.3,0,1,"N,N-dimethylacetamide"
+PC_016,2-Pyrrolidone,12025,616-45-5,C1CC(=O)NC1,HNJBEVLQSNELDL-UHFFFAOYSA-N,85.10,-0.8,29.1,1,1,pyrrolidin-2-one
+PC_017,N-Methyl-2-pyrrolidone,13387,872-50-4,CN1CCCC1=O,SECXISVLQFMRJM-UHFFFAOYSA-N,99.13,-0.5,20.3,0,1,1-methylpyrrolidin-2-one
+PC_018,Urea,1176,57-13-6,C(=O)(N)N,XSQUKJJJFZCRTK-UHFFFAOYSA-N,60.056,-1.4,69.1,2,1,urea
+PC_019,Sulfolane,31347,126-33-0,C1CCS(=O)(=O)C1,HXJUTPCZVOIRIF-UHFFFAOYSA-N,120.17,-0.8,42.5,0,2,"thiolane 1,1-dioxide"
+PC_020,Ethanol,702,64-17-5,CCO,LFQSCWFLJHTTHZ-UHFFFAOYSA-N,46.07,-0.1,20.2,1,1,ethanol
+PC_021,Methanol,887,67-56-1,CO,OKKJLVBELUTLKV-UHFFFAOYSA-N,32.042,-0.5,20.2,1,1,methanol
+PC_022,D-(+)-Trehalose,7427,99-20-7,C([C@@H]1[C@H]([C@@H]([C@H]([C@H](O1)O[C@@H]2[C@@H]([C@H]([C@@H]([C@H](O2)CO)O)O)O)O)O)O)O,HDTRYLNUVZCQOY-LIZSDCNHSA-N,342.30,-4.2,190,8,11,"(2R,3S,4S,5R,6R)-2-(hydroxymethyl)-6-[(2R,3R,4S,5S,6R)-3,4,5-trihydroxy-6-(hydroxymethyl)oxan-2-yl]oxyoxane-3,4,5-triol"
+PC_023,Sucrose,5988,57-50-1,C([C@@H]1[C@H]([C@@H]([C@H]([C@H](O1)O[C@]2([C@H]([C@@H]([C@H](O2)CO)O)O)CO)O)O)O)O,CZMRCDWAGMRECN-UGDNZRGBSA-N,342.30,-3.7,190,8,11,"(2R,3R,4S,5S,6R)-2-[(2S,3S,4S,5R)-3,4-dihydroxy-2,5-bis(hydroxymethyl)oxolan-2-yl]oxy-6-(hydroxymethyl)oxane-3,4,5-triol"
+PC_024,D-Sorbitol,5780,50-70-4,C([C@H]([C@H]([C@@H]([C@H](CO)O)O)O)O)O,FBPFZTCFMRRESA-JGWLITMVSA-N,182.17,-3.1,121,6,6,"(2R,3R,4R,5S)-hexane-1,2,3,4,5,6-hexol"
+PC_025,D-Raffinose,439242,512-69-6,C([C@@H]1[C@@H]([C@@H]([C@H]([C@H](O1)OC[C@@H]2[C@H]([C@@H]([C@H]([C@H](O2)O[C@]3([C@H]([C@@H]([C@H](O3)CO)O)O)CO)O)O)O)O)O)O)O,MUPFEKGTMRGPLJ-ZQSKZDJDSA-N,504.4,-5.8,269,11,16,"(2S,3R,4S,5R,6R)-2-[[(2R,3S,4S,5R,6R)-6-[(2S,3S,4S,5R)-3,4-dihydroxy-2,5-bis(hydroxymethyl)oxolan-2-yl]oxy-3,4,5-trihydroxyoxan-2-yl]methoxy]-6-(hydroxymethyl)oxane-3,4,5-triol"
+PC_026,Choline chloride,6209,67-48-1,C[N+](C)(C)CCO.[Cl-],SGMZJAMFUVOLNK-UHFFFAOYSA-M,139.62,,20.2,1,2,2-hydroxyethyl(trimethyl)azanium chloride
+PC_027,Glutaraldehyde,3485,111-30-8,C(CC=O)CC=O,SXRSQZLOMIGNAQ-UHFFFAOYSA-N,100.12,-0.5,34.1,0,2,pentanedial
+PC_028,tert-Butyl hydroperoxide,6410,75-91-2,CC(C)(C)OO,CIHOLLKRGTVIJN-UHFFFAOYSA-N,90.12,0.6,29.5,1,2,2-hydroperoxy-2-methylpropane
+PC_029,Epichlorohydrin,7835,106-89-8,C1C(O1)CCl,BRLQWZUYTZBJKN-UHFFFAOYSA-N,92.52,0.5,12.5,0,1,2-(chloromethyl)oxirane
+PC_030,Oxalyl chloride,65578,79-37-8,C(=O)(C(=O)Cl)Cl,CTSLXHKWHWQRSH-UHFFFAOYSA-N,126.92,1.7,34.1,0,2,oxalyl dichloride
+PC_031,1-Octanol,957,111-87-5,CCCCCCCCO,KBPLFHHGFOOTCA-UHFFFAOYSA-N,130.23,3,20.2,1,1,octan-1-ol
+PC_032,Dimethyl sulfoxide dipolar alias,679,67-68-5,C[S+](C)[O-],IAZDPXIOMUYVGZ-UHFFFAOYSA-N,78.14,-0.6,36.3,0,2,methylsulfinylmethane

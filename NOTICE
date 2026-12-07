@@ -1,0 +1,94 @@
+Virtual Cryoprotectant Workspace (vcw)
+Copyright (c) 2026 Sujal Gupta (https://sujalgupta.vercel.app | sujalguptaofficial@gmail.com)
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, version 3 of the License (AGPL-3.0-only, see LICENSE).
+
+Organizations that require a separate commercial license for closed-source or
+proprietary network deployments outside AGPL-3.0 terms can contact Sujal Gupta
+at sujalguptaofficial@gmail.com.
+
+------------------------------------------------------------------------
+Code derived from the NIST COSMOSAC reference implementation
+------------------------------------------------------------------------
+
+  The COSMO-SAC model in vcw/cosmo_sac.py follows the NIST reference
+  implementation (https://github.com/usnistgov/COSMOSAC), described in
+  https://doi.org/10.1021/acs.jctc.9b01016 (J. Chem. Theory Comput. 2020),
+  and the model of Lin and Sandler (Ind. Eng. Chem. Res. 2002, 41, 899).
+  The NIST code is distributed under the license below.
+
+  NIST license:
+
+    Copyright 2018* United States Secretary of Commerce, NIST.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be included
+    in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+    OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+    IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+    TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+    SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------
+Python dependencies (installed by the package manager, not bundled)
+------------------------------------------------------------------------
+
+1. RDKit (https://www.rdkit.org/), BSD 3-Clause License.
+   SMILES parsing, canonicalization, InChIKey, substructure filters, 2D
+   depiction, ETKDGv3 conformers, and MMFF94/UFF minimization.
+
+2. LightGBM (https://lightgbm.readthedocs.io/), MIT License.
+   Gradient-boosted tree ensembles for Stage 4.
+
+3. FastAPI (https://fastapi.tiangolo.com/), MIT License.
+   Local HTTP API and static file server.
+
+4. Pydantic (https://docs.pydantic.dev/), MIT License.
+   Request, response, provenance, and mass-balance validation.
+
+5. Uvicorn, scikit-learn, NumPy, SciPy, and pandas, BSD 3-Clause License.
+   ASGI server, cross-validation metrics, and numerical arrays.
+
+------------------------------------------------------------------------
+Optional external tools (not bundled and not redistributed)
+------------------------------------------------------------------------
+
+- VT-2005 sigma profile database (Mullins et al., Ind. Eng. Chem. Res.
+  2006, 45, 4389; https://doi.org/10.1021/ie060370h). The NIST COSMOSAC
+  repository states that its profiles/VT2005 and profiles/UD files are
+  covered by licenses less permissive than the NIST code license, limited
+  to academic, non-commercial use. They are not included in this
+  repository. Users who download their own copy can point the workspace at it.
+
+- opencosmorspy (LGPL-3.0, https://github.com/TUHH-TVT/openCOSMO-RS_py).
+  An optional Python package compatible with AGPL-3.0 that the user may
+  install in their local environment. Virtual Cryoprotectant Workspace
+  checks for it at runtime with importlib and runs without it. No source
+  code, parameter files, or .orcacosmo files from opencosmorspy are
+  included in this repository.
+
+- ORCA (quantum chemistry program, distributed by its authors under its own
+  license). The workspace writes ORCA input files and can parse .orcacosmo
+  output that the user supplies. When the user runs the workspace locally,
+  has an orca executable on PATH, and asks for it, the workspace calls that
+  executable as a separate process. ORCA itself is not included.
+
+- GROMACS (LGPL-2.1). A molecular dynamics suite the user may install. The
+  workspace calls the external gmx executable automatically when it is
+  installed on the local system.
+
+- cloudflared or another tunnel program. Only mentioned in printed
+  instructions for sharing mode. The workspace never installs or starts it.

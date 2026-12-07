@@ -1,0 +1,500 @@
+# Copyright 2026 Sujal Gupta
+# SPDX-License-Identifier: AGPL-3.0-only (see LICENSE)
+
+"""Stage 1 chemistry script: RDKit vendor catalog curation, reactive-group quarantine, and 2D depictions."""
+
+from __future__ import annotations
+
+import csv
+import io
+import math
+import re
+from pathlib import Path
+from typing import Any, Sequence
+
+from rdkit import Chem, RDLogger
+from rdkit.Chem import AllChem, Descriptors, FilterCatalog, rdDepictor, rdMolDescriptors
+from rdkit.Chem.Draw import rdMolDraw2D
+
+from vcw.schemas import (
+    CuratedCandidate,
+    DataOrigin,
+    QuarantinedCompound,
+    sha256_text,
+)
+
+# Keep RDKit parser warnings quiet when screening malformed vendor SMILES strings
+RDLogger.DisableLog("rdApp.*")
+
+PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PACKAGE_ROOT / "data"
+
+# Precompiled reactive substructure alerts (leaves benign amides like NC=O and cyclic sugars untouched)
+_PEROXIDE_SMARTS = Chem.MolFromSmarts("[OX2][OX2]")
+_EPOXIDE_SMARTS = Chem.MolFromSmarts("C1OC1")
+_ACYL_HALIDE_SMARTS = Chem.MolFromSmarts("[CX3](=O)[F,Cl,Br,I]")
+_ALDEHYDE_SMARTS = Chem.MolFromSmarts("[CX3H1](=O)[#6,#1]")
+_ANHYDRIDE_SMARTS = Chem.MolFromSmarts("[CX3](=O)[OX2][CX3](=O)")
+_ISOCYANATE_SMARTS = Chem.MolFromSmarts("[NX2]=[CX2]=[OX1,SX1]")
+_DIPOLAR_SULFOXIDE_RXN = AllChem.ReactionFromSmarts("[#16+1;X3:1]([#8-1;X1:2])>>[#16+0:1]=[#8+0:2]")
+_CAS_RE = re.compile(r"^\d{2,7}-\d{2}-\d$")
+
+_PAINS_CATALOG: FilterCatalog.FilterCatalog | None = None
+
+
+def _get_pains_catalog() -> FilterCatalog.FilterCatalog:
+    """Build and cache the RDKit PAINS A/B/C filter catalog once per process."""
+    global _PAINS_CATALOG
+    if _PAINS_CATALOG is None:
+        params = FilterCatalog.FilterCatalogParams()
+        params.AddCatalog(FilterCatalog.FilterCatalogParams.FilterCatalogs.PAINS)
+        _PAINS_CATALOG = FilterCatalog.FilterCatalog(params)
+    return _PAINS_CATALOG
+
+
+def _pick_column(row: dict[str, Any], candidates: Sequence[str], default: str = "") -> str:
+    """Read the first matching column name (case-insensitive) from a streamed CSV row."""
+    lowered = {str(k).strip().lower(): ("" if v is None else str(v).strip()) for k, v in row.items() if k is not None}
+    for key in candidates:
+        if key in lowered and lowered[key] != "":
+            return lowered[key]
+    for key in candidates:
+        if key in lowered:
+            return lowered[key]
+    return default
+
+
+def _render_molecule_svg(mol: Chem.Mol, width: int = 240, height: int = 165) -> str:
+    """Draw a 2D structure SVG with an explicit #ffffff white background."""
+    mol_2d = Chem.RemoveHs(Chem.Mol(mol))
+    rdDepictor.Compute2DCoords(mol_2d)
+    drawer = rdMolDraw2D.MolDraw2DSVG(width, height)
+    opts = drawer.drawOptions()
+    opts.setBackgroundColour((1.0, 1.0, 1.0, 1.0))
+    opts.bondLineWidth = 1.8
+    opts.padding = 0.10
+    drawer.DrawMolecule(mol_2d)
+    drawer.FinishDrawing()
+    svg = drawer.GetDrawingText()
+    svg = svg.replace("fill:#FFFFFF", "fill:#ffffff")
+    return svg
+
+
+def curate_catalog_csv(
+    csv_text: str,
+    max_penetrating_mw: float = 180.0,
+    max_penetrating_logp: float = 0.5,
+    min_h_bonds: int = 1,
+    max_extracellular_mw: float = 600.0,
+) -> dict[str, Any]:
+    """Stream and curate a chemical catalog CSV into penetrating and extracellular protectants."""
+    if not isinstance(csv_text, str) or not csv_text.strip():
+        raise ValueError("Catalog CSV text is empty.")
+
+    input_sha256 = sha256_text(csv_text)
+    normalized_text = csv_text.lstrip("\ufeff")
+    reader = csv.DictReader(io.StringIO(normalized_text))
+    if not reader.fieldnames:
+        raise ValueError("Catalog CSV header row is missing.")
+
+    pains_catalog = _get_pains_catalog()
+    seen_smiles: dict[str, str] = {}
+    seen_inchikeys: dict[str, str] = {}
+    quarantined_by_id: dict[str, str] = {}
+
+    candidates: list[dict[str, Any]] = []
+    quarantined: list[dict[str, Any]] = []
+    reason_counts: dict[str, int] = {}
+    penetrating_count = 0
+    extracellular_count = 0
+    total_rows = 0
+
+    def record_quarantine(
+        row_num: int,
+        cat_id: str,
+        chem_name: str,
+        raw_smi: str,
+        can_smi: str | None,
+        code: str,
+        detail: str,
+        rule: str,
+    ) -> None:
+        item = QuarantinedCompound(
+            row_number=row_num,
+            catalog_id=cat_id,
+            chemical_name=chem_name,
+            raw_smiles=raw_smi,
+            canonical_smiles=can_smi,
+            reason_code=code,
+            reason_detail=detail,
+            matched_rule=rule,
+        )
+        quarantined.append(item.model_dump(mode="json"))
+        quarantined_by_id.setdefault(cat_id, code)
+        reason_counts[code] = reason_counts.get(code, 0) + 1
+
+    for idx, row in enumerate(reader, start=1):
+        if not any(v is not None and str(v).strip() for v in row.values()):
+            continue
+        total_rows += 1
+
+        cat_id = _pick_column(row, ("catalog_id", "compound_id", "id"), default=f"ROW_{idx:04d}")
+        chem_name = _pick_column(row, ("chemical_name", "name", "compound_name"), default=f"Compound {idx}")
+        raw_smiles = _pick_column(row, ("smiles", "canonical_smiles", "raw_smiles"), default="")
+        raw_cas = _pick_column(row, ("cas_number", "cas", "cas_rn"), default="")
+        cas_val = raw_cas if (raw_cas and _CAS_RE.match(raw_cas)) else None
+        raw_price = _pick_column(row, ("price_usd_per_100g", "price_usd", "price"), default="")
+
+        price_val: float | None = None
+        if raw_price:
+            try:
+                parsed_price = float(raw_price)
+                if math.isfinite(parsed_price) and parsed_price >= 0.0:
+                    price_val = round(parsed_price, 2)
+            except ValueError:
+                price_val = None
+
+        if not raw_smiles:
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                None,
+                "INVALID_SMILES",
+                "Missing SMILES string in row.",
+                "RDKit:MolFromSmiles",
+            )
+            continue
+
+        mol = Chem.MolFromSmiles(raw_smiles)
+        if mol is None or mol.GetNumAtoms() == 0:
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                None,
+                "INVALID_SMILES",
+                "Unparseable or valence-corrupted SMILES token.",
+                "RDKit:MolFromSmiles",
+            )
+            continue
+
+        if _DIPOLAR_SULFOXIDE_RXN is not None:
+            try:
+                prods = _DIPOLAR_SULFOXIDE_RXN.RunReactants((mol,))
+                if prods and prods[0]:
+                    norm_mol = prods[0][0]
+                    Chem.SanitizeMol(norm_mol)
+                    mol = norm_mol
+            except Exception:
+                pass
+
+        canonical_smiles = Chem.MolToSmiles(mol, canonical=True)
+        try:
+            inchikey = Chem.MolToInchiKey(mol) or f"SMI-{sha256_text(canonical_smiles)[:20]}"
+        except Exception:
+            inchikey = f"SMI-{sha256_text(canonical_smiles)[:20]}"
+
+        # Step 1: Deduplicate identical molecular graphs across vendor synonyms
+        if canonical_smiles in seen_smiles or inchikey in seen_inchikeys:
+            first_id = seen_smiles.get(canonical_smiles) or seen_inchikeys.get(inchikey, "earlier_row")
+            prior_quarantine = quarantined_by_id.get(first_id)
+            dup_detail = (
+                f"Identical canonical structure already quarantined under {first_id} ({prior_quarantine})."
+                if prior_quarantine
+                else f"Identical canonical structure already retained under {first_id}."
+            )
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "DUPLICATE_STRUCTURE",
+                dup_detail,
+                "CanonicalSMILES+InChIKey",
+            )
+            continue
+
+        seen_smiles[canonical_smiles] = cat_id
+        seen_inchikeys[inchikey] = cat_id
+
+        # Step 1b: Quarantine multi-component salts/mixtures and open-shell or net-charged ions
+        if "." in canonical_smiles or len(Chem.GetMolFrags(mol)) > 1:
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "SALT_OR_MIXTURE",
+                "Contains disconnected counterions or multi-fragment mixture; submit single neutral solutes.",
+                "RDKit:GetMolFrags",
+            )
+            continue
+
+        if Chem.GetFormalCharge(mol) != 0 or any(a.GetNumRadicalElectrons() > 0 for a in mol.GetAtoms()):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "CHARGED_OR_RADICAL_SPECIES",
+                "Contains net formal charge or unpaired radical electrons outside neutral solute scope.",
+                "RDKit:FormalCharge+Radicals",
+            )
+            continue
+
+        # Step 2: Screen reactive hazards and PAINS alerts before descriptor gating
+        if _PEROXIDE_SMARTS is not None and mol.HasSubstructMatch(_PEROXIDE_SMARTS):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "REACTIVE_PEROXIDE",
+                "Contains O-O peroxide bond prone to radical oxidation in cells.",
+                "SMARTS:OO",
+            )
+            continue
+
+        if _EPOXIDE_SMARTS is not None and mol.HasSubstructMatch(_EPOXIDE_SMARTS):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "REACTIVE_EPOXIDE",
+                "Contains strained three-membered epoxide ring (alkylating hazard).",
+                "SMARTS:C1OC1",
+            )
+            continue
+
+        if _ACYL_HALIDE_SMARTS is not None and mol.HasSubstructMatch(_ACYL_HALIDE_SMARTS):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "REACTIVE_ACYL_HALIDE",
+                "Contains reactive acyl halide group that hydrolyzes exothermically.",
+                "SMARTS:[CX3](=O)[F,Cl,Br,I]",
+            )
+            continue
+
+        if _ALDEHYDE_SMARTS is not None and mol.HasSubstructMatch(_ALDEHYDE_SMARTS):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "REACTIVE_ALDEHYDE",
+                "Contains free aldehyde group prone to Schiff-base protein cross-linking in cells.",
+                "SMARTS:[CX3H1](=O)[#6,#1]",
+            )
+            continue
+
+        if _ANHYDRIDE_SMARTS is not None and mol.HasSubstructMatch(_ANHYDRIDE_SMARTS):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "REACTIVE_ANHYDRIDE",
+                "Contains reactive acid anhydride acylating group.",
+                "SMARTS:[CX3](=O)[OX2][CX3](=O)",
+            )
+            continue
+
+        if _ISOCYANATE_SMARTS is not None and mol.HasSubstructMatch(_ISOCYANATE_SMARTS):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "REACTIVE_ISOCYANATE",
+                "Contains reactive isocyanate or isothiocyanate electrophile.",
+                "SMARTS:[NX2]=[CX2]=[OX1,SX1]",
+            )
+            continue
+
+        pains_match = pains_catalog.GetFirstMatch(mol)
+        if pains_match is not None:
+            alert_name = pains_match.GetDescription() or "PAINS substructure"
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "PAINS_ALERT",
+                f"Matched pan-assay interference motif ({alert_name}).",
+                f"PAINS:{alert_name}",
+            )
+            continue
+
+        # Step 3: Compute physicochemical descriptors and classify cryoprotectant role
+        mw = float(Descriptors.MolWt(mol))
+        logp = float(Descriptors.MolLogP(mol))
+        tpsa = float(Descriptors.TPSA(mol))
+        hbd = int(rdMolDescriptors.CalcNumHBD(mol))
+        hba = int(rdMolDescriptors.CalcNumHBA(mol))
+        rot_bonds = int(rdMolDescriptors.CalcNumRotatableBonds(mol))
+        heavy_atoms = int(mol.GetNumHeavyAtoms())
+
+        is_penetrating = (
+            mw < max_penetrating_mw
+            and logp < max_penetrating_logp
+            and (hbd + hba) >= min_h_bonds
+        )
+        is_extracellular = (
+            max_penetrating_mw <= mw <= max_extracellular_mw
+            and logp <= -1.0
+            and tpsa >= 90.0
+        )
+
+        if is_penetrating:
+            role = "penetrating_solute"
+            penetrating_count += 1
+        elif is_extracellular:
+            role = "extracellular_protectant"
+            extracellular_count += 1
+        else:
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "OUTSIDE_CPA_WINDOW",
+                (
+                    f"Outside penetrating and extracellular bounds "
+                    f"(MW={mw:.1f}, LogP={logp:.2f}, TPSA={tpsa:.1f}, HBD+HBA={hbd + hba})."
+                ),
+                "CPA_Property_Window",
+            )
+            continue
+
+        candidate = CuratedCandidate(
+            catalog_id=cat_id,
+            chemical_name=chem_name,
+            cas_number=cas_val,
+            input_smiles=raw_smiles,
+            canonical_smiles=canonical_smiles,
+            inchikey=inchikey,
+            cryo_role=role,
+            mw=round(mw, 2),
+            logp=round(logp, 3),
+            tpsa=round(tpsa, 2),
+            hbd=hbd,
+            hba=hba,
+            rotatable_bonds=rot_bonds,
+            heavy_atoms=heavy_atoms,
+            price_usd_per_100g=price_val,
+            svg_2d=_render_molecule_svg(mol),
+            data_origin=DataOrigin.computed_rdkit,
+        )
+        candidates.append(candidate.model_dump(mode="json"))
+
+    clean_buf = io.StringIO()
+    clean_fields = [
+        "catalog_id",
+        "chemical_name",
+        "cas_number",
+        "canonical_smiles",
+        "inchikey",
+        "cryo_role",
+        "mw",
+        "logp",
+        "tpsa",
+        "hbd",
+        "hba",
+        "rotatable_bonds",
+        "heavy_atoms",
+        "price_usd_per_100g",
+        "data_origin",
+    ]
+    clean_writer = csv.DictWriter(clean_buf, fieldnames=clean_fields, lineterminator="\n")
+    clean_writer.writeheader()
+    for cand in candidates:
+        clean_writer.writerow({k: ("" if cand.get(k) is None else cand.get(k, "")) for k in clean_fields})
+
+    quar_buf = io.StringIO()
+    quar_fields = [
+        "row_number",
+        "catalog_id",
+        "chemical_name",
+        "raw_smiles",
+        "canonical_smiles",
+        "reason_code",
+        "reason_detail",
+        "matched_rule",
+    ]
+    quar_writer = csv.DictWriter(quar_buf, fieldnames=quar_fields, lineterminator="\n")
+    quar_writer.writeheader()
+    for qrow in quarantined:
+        quar_writer.writerow({k: qrow.get(k, "") for k in quar_fields})
+
+    return {
+        "input_sha256": input_sha256,
+        "total_rows": total_rows,
+        "candidates": candidates,
+        "quarantined": quarantined,
+        "clean_csv": clean_buf.getvalue(),
+        "quarantined_csv": quar_buf.getvalue(),
+        "summary": {
+            "total_rows": total_rows,
+            "retained_count": len(candidates),
+            "penetrating_count": penetrating_count,
+            "extracellular_count": extracellular_count,
+            "quarantined_count": len(quarantined),
+            "quarantine_breakdown": reason_counts,
+            "data_origin": DataOrigin.computed_rdkit.value,
+        },
+    }
+
+
+def _main(argv: Sequence[str] | None = None) -> int:
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="Run Stage 1 RDKit catalog curation on a vendor CSV.")
+    parser.add_argument(
+        "csv_path",
+        nargs="?",
+        default=str(DATA_DIR / "pubchem_cryo_benchmark.csv"),
+        help="Path to input catalog CSV.",
+    )
+    parser.add_argument("--json", action="store_true", help="Print full JSON summary.")
+    args = parser.parse_args(argv)
+
+    out = curate_catalog_csv(Path(args.csv_path).read_text(encoding="utf-8"))
+    if args.json:
+        slim = {
+            "total_rows": out["total_rows"],
+            "summary": out["summary"],
+            "candidates": [{k: v for k, v in c.items() if k != "svg_2d"} for c in out["candidates"]],
+            "quarantined": out["quarantined"],
+        }
+        print(json.dumps(slim, indent=2))
+    else:
+        s = out["summary"]
+        print(
+            f"Stage 1 complete: {s['retained_count']}/{s['total_rows']} retained "
+            f"({s['penetrating_count']} penetrating, {s['extracellular_count']} extracellular), "
+            f"{s['quarantined_count']} quarantined."
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())
