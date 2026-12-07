@@ -13,6 +13,8 @@ import json
 import os
 import re
 import shlex
+import shutil
+import sys
 import tarfile
 import urllib.parse
 from datetime import datetime, timezone
@@ -23,6 +25,39 @@ from fastapi import Request
 
 WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_VAULT_DIR = Path.home() / ".vcw_local"
+
+
+def uses_bundled_wheel_data(workspace_root: Path = WORKSPACE_ROOT) -> bool:
+    """True when running from an installed Python wheel instead of a source or archive checkout."""
+    root = Path(workspace_root)
+    if (root / "vcw" / "_bundled_data").is_dir():
+        return True
+    return (
+        not (root / "data").exists()
+        and not (root / "pyproject.toml").is_file()
+        and not (root / ".git").exists()
+    )
+
+
+def resolve_data_dir(workspace_root: Path = WORKSPACE_ROOT) -> Path:
+    """Return data/ in a source checkout, or vcw/_bundled_data/ when installed from a wheel."""
+    root = Path(workspace_root)
+    if uses_bundled_wheel_data(root):
+        return root / "vcw" / "_bundled_data"
+    return root / "data"
+
+
+def workspace_archive_rel_path(workspace_root: Path, rel_path: str) -> str:
+    """Return the workspace-relative path used on disk and inside recovery snapshots."""
+    if rel_path.startswith("data/") and uses_bundled_wheel_data(workspace_root):
+        return f"vcw/_bundled_data/{rel_path.removeprefix('data/')}"
+    return rel_path
+
+
+def resolve_workspace_file(workspace_root: Path, rel_path: str) -> Path:
+    """Resolve a required relative path across source checkouts and wheel installations."""
+    root = Path(workspace_root)
+    return root / workspace_archive_rel_path(root, rel_path)
 DEFAULT_RUNTIME_DIR = DEFAULT_VAULT_DIR / "runtime"
 RECOVERY_ARCHIVE_NAME = "workspace_recovery.tar.gz"
 AUTHOR_EMAIL = "sujalguptaofficial@gmail.com"
@@ -317,11 +352,34 @@ def build_engine_install_commands(workspace_root: Path = WORKSPACE_ROOT, localho
         'git -C "$HOME\\.vcw_local\\openCOSMO-RS_py" sparse-checkout set tests/COSMO_ORCA'
     )
 
-    ocrs_posix = f"{px}uv sync --extra cosmors --inexact && {orca_prof_posix}"
-    ocrs_win = f"{wx}uv sync --extra cosmors --inexact; {orca_prof_win}"
-
-    core_posix = f"{px}uv sync --inexact"
-    core_win = f"{wx}uv sync --inexact"
+    if uses_bundled_wheel_data(workspace_root):
+        core_specs = "rdkit lightgbm scikit-learn scipy numpy pandas"
+        if localhost and shutil.which("uv"):
+            py_px = shlex.quote(sys.executable)
+            py_wx = sys.executable.replace("'", "''")
+            core_posix = f"uv pip install --python {py_px} {core_specs}"
+            core_win = f"uv pip install --python '{py_wx}' {core_specs}"
+            ocrs_pkg_posix = f"uv pip install --python {py_px} 'opencosmorspy>=1.0.0'"
+            ocrs_pkg_win = f"uv pip install --python '{py_wx}' 'opencosmorspy>=1.0.0'"
+        elif localhost:
+            py_px = shlex.quote(sys.executable)
+            py_wx = sys.executable.replace("'", "''")
+            core_posix = f"{py_px} -m pip install {core_specs}"
+            core_win = f"& '{py_wx}' -m pip install {core_specs}"
+            ocrs_pkg_posix = f"{py_px} -m pip install 'opencosmorspy>=1.0.0'"
+            ocrs_pkg_win = f"& '{py_wx}' -m pip install 'opencosmorspy>=1.0.0'"
+        else:
+            core_posix = f"python -m pip install {core_specs}"
+            core_win = f"python -m pip install {core_specs}"
+            ocrs_pkg_posix = 'python -m pip install "opencosmorspy>=1.0.0"'
+            ocrs_pkg_win = 'python -m pip install "opencosmorspy>=1.0.0"'
+        ocrs_posix = f"{ocrs_pkg_posix} && {orca_prof_posix}"
+        ocrs_win = f"{ocrs_pkg_win}; {orca_prof_win}"
+    else:
+        ocrs_posix = f"{px}uv sync --extra cosmors --inexact && {orca_prof_posix}"
+        ocrs_win = f"{wx}uv sync --extra cosmors --inexact; {orca_prof_win}"
+        core_posix = f"{px}uv sync --inexact"
+        core_win = f"{wx}uv sync --inexact"
 
     return {
         "core": {
@@ -382,6 +440,10 @@ def build_file_restore_commands(
             "install_windows": f"{wx}git checkout HEAD -- {quoted_win}",
         }
 
+    archive_paths = [workspace_archive_rel_path(root_path, p) for p in clean_paths]
+    arch_quoted_posix = " ".join(shlex.quote(p) for p in archive_paths)
+    arch_quoted_win = " ".join(f"'{p}'" for p in archive_paths)
+
     eff_runtime = Path(runtime_dir) if runtime_dir is not None else Path(os.environ.get("VCW_RUNTIME_DIR") or DEFAULT_RUNTIME_DIR)
     archive_path = eff_runtime / RECOVERY_ARCHIVE_NAME
     if localhost and archive_path.is_file():
@@ -390,16 +452,16 @@ def build_file_restore_commands(
         w_arch = str(archive_path).replace("'", "''")
         w_root = str(root_path).replace("'", "''")
         return {
-            "install_mac": f"tar -xzf {q_arch_posix} -C {q_root_posix} {quoted_posix}",
-            "install_linux": f"tar -xzf {q_arch_posix} -C {q_root_posix} {quoted_posix}",
-            "install_windows": f"tar -xzf '{w_arch}' -C '{w_root}' {quoted_win}",
+            "install_mac": f"tar -xzf {q_arch_posix} -C {q_root_posix} {arch_quoted_posix}",
+            "install_linux": f"tar -xzf {q_arch_posix} -C {q_root_posix} {arch_quoted_posix}",
+            "install_windows": f"tar -xzf '{w_arch}' -C '{w_root}' {arch_quoted_win}",
         }
 
     if not localhost:
         return {
-            "install_mac": f'tar -xzf "$HOME/.vcw_local/runtime/{RECOVERY_ARCHIVE_NAME}" {quoted_posix}',
-            "install_linux": f'tar -xzf "$HOME/.vcw_local/runtime/{RECOVERY_ARCHIVE_NAME}" {quoted_posix}',
-            "install_windows": f'tar -xzf "$HOME\\.vcw_local\\runtime\\{RECOVERY_ARCHIVE_NAME}" {quoted_win}',
+            "install_mac": f'tar -xzf "$HOME/.vcw_local/runtime/{RECOVERY_ARCHIVE_NAME}" {arch_quoted_posix}',
+            "install_linux": f'tar -xzf "$HOME/.vcw_local/runtime/{RECOVERY_ARCHIVE_NAME}" {arch_quoted_posix}',
+            "install_windows": f'tar -xzf "$HOME\\.vcw_local\\runtime\\{RECOVERY_ARCHIVE_NAME}" {arch_quoted_win}',
         }
 
     joined = ", ".join(clean_paths)
@@ -446,7 +508,7 @@ class PreflightMonitor:
             archive_mtime = self.recovery_archive_path.stat().st_mtime
             sources_newer = False
             for rel_path, _ in REQUIRED_WORKSPACE_FILES:
-                src_chk = self.workspace_root / rel_path
+                src_chk = resolve_workspace_file(self.workspace_root, rel_path)
                 if not src_chk.is_file() or src_chk.stat().st_size == 0:
                     return
                 if src_chk.stat().st_mtime > archive_mtime:
@@ -458,11 +520,11 @@ class PreflightMonitor:
             self.runtime_dir.mkdir(parents=True, exist_ok=True)
             with tarfile.open(tmp_archive, "w:gz", compresslevel=6) as tf:
                 for rel_path, _ in REQUIRED_WORKSPACE_FILES:
-                    src = self.workspace_root / rel_path
+                    src = resolve_workspace_file(self.workspace_root, rel_path)
                     if not src.is_file() or src.stat().st_size == 0:
                         tmp_archive.unlink(missing_ok=True)
                         return
-                    tf.add(src, arcname=rel_path)
+                    tf.add(src, arcname=workspace_archive_rel_path(self.workspace_root, rel_path))
             tmp_archive.replace(self.recovery_archive_path)
             with contextlib.suppress(OSError):
                 os.chmod(self.recovery_archive_path, 0o600)
@@ -551,7 +613,7 @@ class PreflightMonitor:
                 )
 
         for rel_path, role in REQUIRED_WORKSPACE_FILES:
-            full_path = self.workspace_root / rel_path
+            full_path = resolve_workspace_file(self.workspace_root, rel_path)
             if full_path.is_file() and full_path.stat().st_size > 0:
                 ever_files.add(rel_path)
             else:

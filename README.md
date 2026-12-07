@@ -14,9 +14,23 @@ Virtual Cryoprotectant Workspace (`VCW`) is a local-first computational cryobiol
 
 To download, verify every scientific dependency, and launch Virtual Cryoprotectant Workspace automatically, follow the steps below.
 
-### Step 1: paste one command into your terminal
+### Step 1: install from GitHub (`uv` / `pip` / `git clone`) or run the full workstation bootstrap
 
-Open **Terminal** (on macOS or Linux / WSL2) or **Command Prompt / PowerShell** (on Windows), paste the single command for your system, and press **Enter**:
+**Option A: standard Python package or source checkout (isolated virtual environment):**
+
+```bash
+# Run directly in an ephemeral uv tool environment:
+uvx --from "virtual-cryoprotectant-workspace[cosmors] @ git+https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" vcw
+
+# Or install into any active Python 3.11+ virtual environment with pip or uv pip:
+pip install "virtual-cryoprotectant-workspace[cosmors] @ git+https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" && vcw
+
+# Or clone the repository and run with uv:
+git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git
+cd virtual-cryoprotectant-workspace && uv sync --extra cosmors && uv run vcw
+```
+
+**Option B: one-line workstation bootstrap (also installs `uv`, quantum profile caches, and `GROMACS` if missing):**
 
 **macOS or Linux / WSL2 (Terminal):**
 
@@ -46,7 +60,7 @@ You do not need to install Python packages or quantum profile databases manually
 - If your browser does not open automatically, paste `http://127.0.0.1:8765` into your address bar.
 - To launch again later from inside `virtual-cryoprotectant-workspace`, run `./start_mac.command` (macOS), `./start_linux.sh` (Linux / WSL2), `.\start_windows.bat` (Windows), or `.venv/bin/python run_workspace.py --host 127.0.0.1 --port 8765`.
 - You can upload your own vendor `.csv` catalog or lab plate `.csv`, or click any **Stage 01** to **Stage 04** execution button right away to run the built-in demo sample datasets (`data/demo_vendor_catalog.csv` and `data/sample_96well_upload.csv`).
-- Your active stage, inputs, and computed results persist automatically across browser refreshes (`Cmd+R` / `Ctrl+R`). Once all four stages have been executed, click **Work on a New Project** in Stage 4 or Stage 1 to clear the session and start fresh.
+- Your active stage, inputs, and computed results persist automatically across browser refreshes (`Cmd+R` / `Ctrl+R`). Once all four stages have been executed, click **Start new run** in Stage 4 or Stage 1 to clear the session and start fresh.
 - Click **System check** in the fixed frosted-glass top header at any time to inspect live runtime engine status and copy-paste recovery commands.
 
 ## Four-stage computational workflow
@@ -61,7 +75,7 @@ You do not need to install Python packages or quantum profile databases manually
 
 1. `COSMO-SAC` (`vcw/cosmo_sac.py`): pure-Python Lin and Sandler (2002) solver resolving NIST `VT-2005` (`1,432` CAS entries, Mullins et al. 2006) and sibling University of Delaware `UD-2017` (`2,261` `InChIKey` entries, Fingerhut et al. 2017) DMol3 `.cosmo`/`.sigma` profiles from `~/.vcw_local/COSMOSAC` or `VCW_VT2005_DIR`.
 2. `openCOSMO-RS` (optional): computes `openCOSMORS24a` `ln(gamma)` when `opencosmorspy` and real `ORCA` `.orcacosmo` profiles (`~/.vcw_local/openCOSMO-RS_py/tests/COSMO_ORCA`, `VCW_ORCACOSMO_DIR`, or browser upload including water mapped to `O`) are present.
-3. Uncached structures (`pending_external_qc`): molecules without a cached quantum surface profile (such as non-volatile disaccharides absent from gas-phase databases) leave `ln(gamma)` blank rather than fabricating values, and export an `ORCA 6` `BP86 def2-TZVPD CPCM` `.inp` calculation deck.
+3. Uncached structures (`pending_external_qc`): molecules without a cached quantum surface profile (such as non-volatile disaccharides absent from gas-phase databases) leave `ln(gamma)` blank without synthetic estimates, and export an `ORCA 6` `BP86 def2-TZVPD CPCM` `.inp` calculation deck.
 
 ### Stage 3: 3D conformers, viscosity & `Tg`, and live GROMACS `TIP4P/Ice` (`vcw/stage3_gromacs.py`)
 
@@ -107,7 +121,7 @@ cloudflared tunnel --url http://127.0.0.1:8765
 
 ## Known limitations
 
-Stage 3 executes fast Steepest-Descent PME energy minimization and short picosecond `253.15 K` NPT equilibration (`< 1 s`) rather than microsecond glass-relaxation trajectories, and uses automated `MMFF94`/`UFF` partial charges rather than `RESP` or `OpenFF Sage` free-energy charges. Stage 2 continuum models evaluate equilibrium solvation rather than crystal-growth kinetics. Stage 4 multi-solute glass probabilities, `Tg`-synergy `CWR` estimates, and reference-cell (`Lp = 0.65 um/(min*atm)`) `2P` volume bounds remain pre-lab model estimates (`in_training_domain = false`) until calibrated against assay plates and cell-specific `Lp`/`Ps` parameters for your target biology.
+Stage 3 executes fast Steepest-Descent PME energy minimization and short picosecond `253.15 K` NPT equilibration (`< 1 s`; full glass-relaxation studies require microsecond trajectories), and assigns automated `MMFF94`/`UFF` partial charges (publication free-energy workflows use `RESP` or `OpenFF Sage` charges). Stage 2 continuum models evaluate equilibrium solvation thermodynamics and do not model crystal-growth kinetics. Stage 4 multi-solute glass probabilities, `Tg`-synergy `CWR` estimates, and reference-cell (`Lp = 0.65 um/(min*atm)`) `2P` volume bounds remain pre-lab model estimates (`in_training_domain = false`) until calibrated against assay plates and cell-specific `Lp`/`Ps` parameters for your target biology.
 
 ## Verification and licensing
 

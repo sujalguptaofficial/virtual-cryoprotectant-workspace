@@ -1732,7 +1732,7 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
     html_text = (REPO_ROOT / "vcw" / "static" / "index.html").read_text(encoding="utf-8")
     css_text = (REPO_ROOT / "vcw" / "static" / "styles.css").read_text(encoding="utf-8")
 
-    # 1. Verify Work on a New Project buttons exist below Preview Stage 1 & Stage 4 Python script buttons and start hidden
+    # 1. Verify Start new run buttons exist below Preview Stage 1 & Stage 4 Python script buttons and start hidden
     s1_preview_pos = html_text.index('data-code-module="stage1"')
     s1_new_pos = html_text.index('id="btn-new-project-stage1"')
     s1_controls_pos = html_text.index('id="stage1-csv-input"')
@@ -1746,7 +1746,9 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
     for new_btn_id in ("btn-new-project-stage1", "btn-new-project-stage4"):
         tag_m = re.search(rf'<button[^>]+id="{new_btn_id}"[^>]*>', html_text)
         assert tag_m is not None and "hidden" in tag_m.group(0)
-    assert html_text.count("Work on a New Project") == 2
+        assert "title=" in tag_m.group(0)
+    assert html_text.count("Start new run") == 2
+    assert "Work on a New Project" not in html_text
 
     # 2. Verify .top-header is genuinely translucent frosted/foggy glass (single gradient layer, <0.55 alpha) and .top-header-shield only clips the top gap
     glass_var = re.search(r"--glass-header:\s*([^;]+);", css_text, flags=re.DOTALL)
@@ -2368,6 +2370,146 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
         check=False,
     )
     assert proc.returncode == 0, f"Persistence and New Project VM test failed ({proc.returncode}):\n{proc.stderr}"
+
+
+def test_pep517_wheel_layout_and_git_plus_https_cli_packaging(tmp_path: Path) -> None:
+    import sys
+    import tomllib
+    import zipfile
+
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["scripts"]["vcw"] == "run_workspace:main"
+    force_inc = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    assert force_inc["run_workspace.py"] == "run_workspace.py"
+    assert force_inc["data"] == "vcw/_bundled_data"
+    assert not (REPO_ROOT / "vcw" / "_bundled_data").exists()
+
+    site_pkgs = tmp_path / "wheel_site_packages"
+    uv_bin = shutil.which("uv")
+    built_from_uv = False
+    if uv_bin:
+        wheel_out = tmp_path / "dist_wheels"
+        build_proc = subprocess.run(
+            [uv_bin, "build", "--wheel", "--out-dir", str(wheel_out)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+        if build_proc.returncode == 0:
+            wheels = list(wheel_out.glob("*.whl"))
+            assert len(wheels) == 1
+            with zipfile.ZipFile(wheels[0], "r") as zf:
+                names = set(zf.namelist())
+                assert "run_workspace.py" in names
+                assert "vcw/app.py" in names
+                assert "vcw/static/index.html" in names
+                assert "vcw/_bundled_data/demo_vendor_catalog.csv" in names
+                assert "vcw/_bundled_data/literature_vitrification.csv" in names
+                assert "vcw/_bundled_data/hopkins2012_cwr_benchmark.csv" in names
+                assert "vcw/_bundled_data/cosmo_sac_reference_lngamma.json" in names
+                assert not any(n.startswith("data/") for n in names)
+                site_pkgs.mkdir(parents=True, exist_ok=True)
+                zf.extractall(site_pkgs)
+                built_from_uv = True
+
+    if not built_from_uv:
+        shutil.copytree(REPO_ROOT / "vcw", site_pkgs / "vcw")
+        shutil.copytree(REPO_ROOT / "data", site_pkgs / "vcw" / "_bundled_data")
+        shutil.copyfile(REPO_ROOT / "run_workspace.py", site_pkgs / "run_workspace.py")
+
+    assert not (site_pkgs / "data").exists()
+    assert not (site_pkgs / "pyproject.toml").exists()
+
+    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert 'uvx --from "virtual-cryoprotectant-workspace[cosmors] @ git+https://' in readme_text
+    assert 'pip install "virtual-cryoprotectant-workspace[cosmors] @ git+https://' in readme_text
+
+    probe_code = """
+import os, shutil, subprocess, sys
+from pathlib import Path
+site_dir = Path(sys.argv[1]).resolve()
+rt_dir = Path(sys.argv[2]).resolve()
+sys.path.insert(0, str(site_dir))
+os.environ["VCW_RUNTIME_DIR"] = str(rt_dir)
+os.environ["VCW_DISABLE_VT2005_AUTODETECT"] = "1"
+os.environ["VCW_DISABLE_ORCA_AUTODETECT"] = "1"
+os.environ.pop("VCW_SKIP_SYSTEM_BINARY_INSTALL", None)
+os.environ.pop("VCW_ALLOW_SYSTEM_BINARY_INSTALL", None)
+
+import run_workspace
+import vcw.app as app_mod
+from fastapi.testclient import TestClient
+
+assert Path(app_mod.__file__).resolve().parent.parent == site_dir
+try:
+    run_workspace.main(["--help"])
+except SystemExit as exc:
+    assert exc.code == 0
+
+orig_gmx = run_workspace._gmx_present
+orig_subproc_run = run_workspace.subprocess.run
+sys_pkg_calls = []
+def guarded_run(cmd, *a, **kw):
+    if cmd and Path(str(cmd[0])).name.lower() in {"brew", "winget", "apt-get"}:
+        sys_pkg_calls.append(list(cmd))
+        raise AssertionError(f"Wheel execution must not invoke global package manager: {cmd}")
+    return orig_subproc_run(cmd, *a, **kw)
+
+run_workspace._gmx_present = lambda: False
+run_workspace.subprocess.run = guarded_run
+try:
+    dl = run_workspace.auto_fulfill_missing_requirements(workspace_root=site_dir, vault_dir=rt_dir / "vault")
+finally:
+    run_workspace._gmx_present = orig_gmx
+    run_workspace.subprocess.run = orig_subproc_run
+assert isinstance(dl, list) and sys_pkg_calls == []
+
+client = TestClient(app_mod.create_app(runtime_dir=rt_dir), base_url="http://127.0.0.1:8765")
+st = client.get("/api/system/status").json()
+assert st["preflight"]["ready_to_work"] is True
+assert st["preflight"]["deleted_files"] == []
+assert "uv sync" not in st["engines"]["opencosmors"]["install_mac"]
+assert "pip install" in st["engines"]["opencosmors"]["install_mac"]
+assert "uv sync" not in st["engines"]["rdkit"]["install_mac"]
+assert str(site_dir) not in st["engines"]["rdkit"]["install_mac"]
+assert client.get("/api/demo-data").status_code == 200
+assert client.get("/api/code/run_workspace").status_code == 200
+
+s1 = client.post("/api/pipeline/stage1", json={})
+assert s1.status_code == 200 and len(s1.json()["candidates"]) == 11
+s2 = client.post("/api/pipeline/stage2", json={"candidates": s1.json()["candidates"][:2]})
+assert s2.status_code == 200
+s3 = client.post("/api/pipeline/stage3", json={"candidates": s1.json()["candidates"][:2], "run_gmx_solvate": False})
+assert s3.status_code == 200
+s4 = client.post("/api/pipeline/stage4", json={"candidates": s1.json()["candidates"], "solvation_records": s2.json()["records"]})
+assert s4.status_code == 200 and len(s4.json()["wells"]) == 96
+
+# Verify wheel self-healing and tar recovery restore into vcw/_bundled_data without polluting site-packages/data
+bundled_lit = site_dir / "vcw" / "_bundled_data" / "literature_vitrification.csv"
+bundled_lit.unlink()
+r_missing = client.post("/api/pipeline/stage4", json={})
+assert r_missing.status_code == 503
+subprocess.run(["/bin/sh", "-c", r_missing.json()["install_mac"]], check=True)
+assert bundled_lit.is_file() and not (site_dir / "data").exists()
+assert client.post("/api/pipeline/stage4", json={}).status_code == 200
+
+shutil.rmtree(site_dir / "vcw" / "_bundled_data")
+restored = run_workspace.restore_missing_workspace_files(workspace_root=site_dir, runtime_dir=rt_dir)
+assert restored == ["Required workspace modules and reference datasets"]
+assert bundled_lit.is_file() and not (site_dir / "data").exists()
+"""
+    probe_proc = subprocess.run(
+        [sys.executable, "-c", probe_code, str(site_pkgs), str(tmp_path / "wheel_rt")],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=False,
+    )
+    assert probe_proc.returncode == 0, f"Wheel layout runtime verification failed:\n{probe_proc.stdout}\n{probe_proc.stderr}"
+
 
 
 

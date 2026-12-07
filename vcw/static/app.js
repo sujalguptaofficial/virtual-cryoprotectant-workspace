@@ -2322,7 +2322,7 @@
     switchTab("stage1");
     scrollWorkspaceTop();
     persistReady = true;
-    showBanner("Workspace cleared. Ready to start a new project from Stage 1.", "ok");
+    showBanner("Workspace cleared. Ready to start a new run from Stage 1.", "ok");
   }
 
   const STAGE_FLOW_BUTTON_IDS = ["btn-next-stage2", "btn-next-stage3", "btn-next-stage4", "btn-s2-inspect-all"];

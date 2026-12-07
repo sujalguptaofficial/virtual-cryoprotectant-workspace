@@ -118,11 +118,13 @@ from vcw.system_preflight import (
     build_file_restore_commands,
     is_share_mode,
     is_trusted_local_request,
+    resolve_data_dir,
+    resolve_workspace_file,
     validate_same_origin_request,
 )
 
 STATIC_DIR = WORKSPACE_ROOT / "vcw" / "static"
-DATA_DIR = WORKSPACE_ROOT / "data"
+DATA_DIR = resolve_data_dir(WORKSPACE_ROOT)
 
 ALLOWED_CODE_MODULES: dict[str, Path] = {
     "stage1": WORKSPACE_ROOT / "vcw" / "stage1_curation.py",
@@ -825,7 +827,8 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
         missing_rel = [
             rel
             for rel in checked_rel_files
-            if not (WORKSPACE_ROOT / rel).is_file() or (WORKSPACE_ROOT / rel).stat().st_size == 0
+            if not resolve_workspace_file(WORKSPACE_ROOT, rel).is_file()
+            or resolve_workspace_file(WORKSPACE_ROOT, rel).stat().st_size == 0
         ]
         if missing_rel:
             report = monitor.evaluate(localhost=localhost)

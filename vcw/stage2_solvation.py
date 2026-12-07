@@ -22,11 +22,12 @@ from rdkit.Chem import AllChem, Descriptors, rdMolDescriptors
 
 from vcw import cosmo_sac
 from vcw.schemas import DataOrigin, SolvationRecord, TernaryCocktailRecord
+from vcw.system_preflight import resolve_data_dir
 
 RDLogger.DisableLog("rdApp.*")
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PACKAGE_ROOT / "data"
+DATA_DIR = resolve_data_dir(PACKAGE_ROOT)
 DEFAULT_USER_ORCACOSMO_DIR = Path.home() / ".vcw_local" / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
 DEFAULT_SANDBOX_ORCACOSMO_DIR = PACKAGE_ROOT.parent / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
 

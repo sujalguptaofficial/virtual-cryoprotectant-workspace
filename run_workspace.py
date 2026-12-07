@@ -35,6 +35,9 @@ from vcw.system_preflight import (
     REQUIRED_WORKSPACE_FILES,
     WORKSPACE_ROOT,
     PreflightMonitor,
+    resolve_workspace_file,
+    uses_bundled_wheel_data,
+    workspace_archive_rel_path,
 )
 
 LOOPBACK_BIND_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -252,7 +255,8 @@ def restore_missing_workspace_files(
     missing_rel = [
         rel
         for rel, _ in REQUIRED_WORKSPACE_FILES
-        if not (workspace_root / rel).is_file() or (workspace_root / rel).stat().st_size == 0
+        if not resolve_workspace_file(workspace_root, rel).is_file()
+        or resolve_workspace_file(workspace_root, rel).stat().st_size == 0
     ]
     if not missing_rel:
         return []
@@ -271,7 +275,8 @@ def restore_missing_workspace_files(
     still_missing = [
         rel
         for rel in missing_rel
-        if not (workspace_root / rel).is_file() or (workspace_root / rel).stat().st_size == 0
+        if not resolve_workspace_file(workspace_root, rel).is_file()
+        or resolve_workspace_file(workspace_root, rel).stat().st_size == 0
     ]
     if still_missing:
         eff_runtime = (
@@ -281,12 +286,16 @@ def restore_missing_workspace_files(
         )
         archive_path = eff_runtime / RECOVERY_ARCHIVE_NAME
         if archive_path.is_file():
-            wanted = set(still_missing)
+            wanted_targets: dict[str, Path] = {}
+            for rel in still_missing:
+                target_dest = resolve_workspace_file(workspace_root, rel).resolve()
+                wanted_targets[workspace_archive_rel_path(workspace_root, rel)] = target_dest
+                wanted_targets[rel] = target_dest
             with contextlib.suppress(OSError, tarfile.TarError):
                 with tarfile.open(archive_path, "r:gz") as tf:
                     for member in tf.getmembers():
-                        if member.isfile() and member.name in wanted:
-                            dest = (workspace_root / member.name).resolve()
+                        dest = wanted_targets.get(member.name)
+                        if member.isfile() and dest is not None:
                             if workspace_root.resolve() in dest.parents:
                                 dest.parent.mkdir(parents=True, exist_ok=True)
                                 extracted = tf.extractfile(member)
@@ -296,7 +305,8 @@ def restore_missing_workspace_files(
     restored_count = sum(
         1
         for rel in missing_rel
-        if (workspace_root / rel).is_file() and (workspace_root / rel).stat().st_size > 0
+        if resolve_workspace_file(workspace_root, rel).is_file()
+        and resolve_workspace_file(workspace_root, rel).stat().st_size > 0
     )
     if restored_count > 0:
         return ["Required workspace modules and reference datasets"]
@@ -395,7 +405,7 @@ def auto_fulfill_missing_requirements(
         for pkg_label, import_name, _ in REQUIRED_PACKAGES
         if importlib.util.find_spec(import_name) is None
     ]
-    if missing_core and uv_bin:
+    if missing_core and uv_bin and (workspace_root / "pyproject.toml").is_file():
         print(f"Checking core Python packages: installing missing {', '.join(missing_core)}...")
         proc = subprocess.run(
             [uv_bin, "sync", "--inexact"],
@@ -411,7 +421,7 @@ def auto_fulfill_missing_requirements(
 
     # 3. openCOSMO-RS solver (opencosmorspy)
     importlib.invalidate_caches()
-    if importlib.util.find_spec("opencosmorspy") is None and uv_bin:
+    if importlib.util.find_spec("opencosmorspy") is None and uv_bin and (workspace_root / "pyproject.toml").is_file():
         print("Checking openCOSMO-RS solver: missing, downloading opencosmorspy automatically...")
         proc = subprocess.run(
             [uv_bin, "sync", "--extra", "cosmors", "--inexact"],
@@ -467,8 +477,11 @@ def auto_fulfill_missing_requirements(
             if cloned_orca:
                 downloaded.append("TU Hamburg ORCA .orcacosmo solvation reference profiles")
 
-    # 6. Optional GROMACS host binary when launched directly without platform shell script
-    if os.environ.get("VCW_SKIP_SYSTEM_BINARY_INSTALL", "").strip() != "1" and not _gmx_present():
+    # 6. Optional GROMACS host binary for source checkouts (never mutate system package managers from an isolated wheel unless opted in)
+    allow_sys_bin = (
+        not uses_bundled_wheel_data(workspace_root) and (workspace_root / "pyproject.toml").is_file()
+    ) or os.environ.get("VCW_ALLOW_SYSTEM_BINARY_INSTALL", "").strip() == "1"
+    if allow_sys_bin and os.environ.get("VCW_SKIP_SYSTEM_BINARY_INSTALL", "").strip() != "1" and not _gmx_present():
         sys_name = platform.system().lower()
         if sys_name == "darwin" and shutil.which("brew"):
             print("Checking GROMACS (gmx): missing, installing via Homebrew...")

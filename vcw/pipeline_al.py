@@ -33,9 +33,10 @@ from vcw.schemas import (
     validate_mass_balance_wt_pct,
 )
 from vcw.stage3_gromacs import compute_mixture_rheology_and_tg
+from vcw.system_preflight import resolve_data_dir
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PACKAGE_ROOT / "data"
+DATA_DIR = resolve_data_dir(PACKAGE_ROOT)
 LITERATURE_CSV_PATH = DATA_DIR / "literature_vitrification.csv"
 DEMO_CATALOG_CSV_PATH = DATA_DIR / "demo_vendor_catalog.csv"
 SAMPLE_UPLOAD_CSV_PATH = DATA_DIR / "sample_96well_upload.csv"

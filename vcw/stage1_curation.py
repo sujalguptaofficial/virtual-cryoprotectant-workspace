@@ -23,12 +23,13 @@ from vcw.schemas import (
     QuarantinedCompound,
     sha256_text,
 )
+from vcw.system_preflight import resolve_data_dir
 
 # Keep RDKit parser warnings quiet when screening malformed vendor SMILES strings
 RDLogger.DisableLog("rdApp.*")
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PACKAGE_ROOT / "data"
+DATA_DIR = resolve_data_dir(PACKAGE_ROOT)
 
 # Precompiled reactive substructure alerts (leaves benign amides like NC=O and cyclic sugars untouched)
 _PEROXIDE_SMARTS = Chem.MolFromSmarts("[OX2][OX2]")
