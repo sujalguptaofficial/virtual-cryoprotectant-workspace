@@ -31,11 +31,23 @@
   const WORKSPACE_IDB_NAME = "vcw_workspace_db_v1";
   const WORKSPACE_IDB_STORE = "snapshots";
   const WORKSPACE_IDB_KEY = "active_project";
+  const PERSISTED_DETAILS_IDS = [
+    "stage1-quarantine-details",
+    "stage1-console-details",
+    "s2-orca-upload-details",
+    "stage2-console-details",
+    "stage3-gmx-log-details",
+    "stage4-calibration-details",
+    "stage4-cv-details",
+    "stage4-console-details"
+  ];
 
   let persistReady = false;
+  let persistDirty = false;
   let persistSeq = 0;
   let persistDebounceTimer = null;
   let memoryResetEpoch = 0;
+  let cachedIdbDb = null;
 
   const state = {
     systemStatus: {
@@ -90,6 +102,8 @@
     plateMetric: "cooling_state",
     selectedWellId: "A1",
     activeVesselWell: null,
+    customPourDirty: false,
+    s4CustomConsoleLog: "",
     workspaceRestored: false,
     plateAnim: {
       running: false,
@@ -696,16 +710,31 @@
 
   function openWorkspaceIdb() {
     if (!hasIndexedDb()) return Promise.resolve(null);
+    if (cachedIdbDb) return Promise.resolve(cachedIdbDb);
     return new Promise(function (resolve) {
       let settled = false;
       function finish(db) {
         if (settled) {
-          if (db && typeof db.close === "function") {
+          if (db && db !== cachedIdbDb && typeof db.close === "function") {
             try { db.close(); } catch (_e) {}
           }
           return;
         }
         settled = true;
+        if (db) {
+          cachedIdbDb = db;
+          try {
+            db.onversionchange = function () {
+              if (cachedIdbDb === db) cachedIdbDb = null;
+              try { db.close(); } catch (_e) {}
+            };
+            db.onclose = function () {
+              if (cachedIdbDb === db) cachedIdbDb = null;
+            };
+          } catch (_e) {
+            // Mock IDB handles without lifecycle setters continue cleanly
+          }
+        }
         resolve(db || null);
       }
       const guardTimer = setTimeout(function () {
@@ -743,7 +772,6 @@
     return openWorkspaceIdb().then(function (db) {
       if (!db) return false;
       if (snap.epoch !== readResetEpoch()) {
-        try { db.close(); } catch (_e) {}
         return false;
       }
       return new Promise(function (resolve) {
@@ -751,18 +779,16 @@
           const tx = db.transaction(WORKSPACE_IDB_STORE, "readwrite");
           tx.objectStore(WORKSPACE_IDB_STORE).put(snap, WORKSPACE_IDB_KEY);
           tx.oncomplete = function () {
-            try { db.close(); } catch (_e) {}
             resolve(true);
           };
           tx.onerror = function () {
-            try { db.close(); } catch (_e) {}
             resolve(false);
           };
           tx.onabort = function () {
-            try { db.close(); } catch (_e) {}
             resolve(false);
           };
         } catch (_e) {
+          if (cachedIdbDb === db) cachedIdbDb = null;
           try { db.close(); } catch (_err) {}
           resolve(false);
         }
@@ -779,7 +805,6 @@
         function finish(val) {
           if (done) return;
           done = true;
-          try { db.close(); } catch (_e) {}
           resolve(val || null);
         }
         const guardTimer = setTimeout(function () {
@@ -797,6 +822,8 @@
             finish(null);
           };
         } catch (_e) {
+          if (cachedIdbDb === db) cachedIdbDb = null;
+          try { db.close(); } catch (_err) {}
           clearTimeout(guardTimer);
           finish(null);
         }
@@ -813,19 +840,63 @@
           const tx = db.transaction(WORKSPACE_IDB_STORE, "readwrite");
           tx.objectStore(WORKSPACE_IDB_STORE).delete(WORKSPACE_IDB_KEY);
           tx.oncomplete = function () {
-            try { db.close(); } catch (_e) {}
             resolve(true);
           };
           tx.onerror = function () {
-            try { db.close(); } catch (_e) {}
             resolve(false);
           };
         } catch (_e) {
+          if (cachedIdbDb === db) cachedIdbDb = null;
           try { db.close(); } catch (_err) {}
           resolve(false);
         }
       });
     });
+  }
+
+  function rehydrateCompactGroFromIdb(primarySnap, idbSnap) {
+    if (!primarySnap || !primarySnap.isCompact || !idbSnap) return primarySnap;
+    const out = Object.assign({}, primarySnap);
+    if (
+      out.stage3Result &&
+      Array.isArray(out.stage3Result.records) &&
+      idbSnap.stage3Result &&
+      Array.isArray(idbSnap.stage3Result.records) &&
+      Number(out.stage3ForRunId) === Number(idbSnap.stage3ForRunId)
+    ) {
+      const idbGroByKey = new Map();
+      idbSnap.stage3Result.records.forEach(function (r) {
+        if (r && typeof r.gro_content === "string" && r.gro_content.length > 0) {
+          const key = String(r.catalog_id || r.canonical_smiles || r.chemical_name || "");
+          if (key) idbGroByKey.set(key, r.gro_content);
+        }
+      });
+      out.stage3Result = Object.assign({}, out.stage3Result, {
+        records: out.stage3Result.records.map(function (r) {
+          if (r && (!r.gro_content || r.gro_content.length === 0)) {
+            const key = String(r.catalog_id || r.canonical_smiles || r.chemical_name || "");
+            const restoredGro = key ? idbGroByKey.get(key) : null;
+            if (restoredGro) {
+              return Object.assign({}, r, { gro_content: restoredGro });
+            }
+          }
+          return r;
+        })
+      });
+    }
+    if (
+      out.stage3CocktailResult &&
+      (!out.stage3CocktailResult.gro_content || out.stage3CocktailResult.gro_content.length === 0) &&
+      idbSnap.stage3CocktailResult &&
+      typeof idbSnap.stage3CocktailResult.gro_content === "string" &&
+      idbSnap.stage3CocktailResult.gro_content.length > 0 &&
+      out.stage3CocktailResult.top_content === idbSnap.stage3CocktailResult.top_content
+    ) {
+      out.stage3CocktailResult = Object.assign({}, out.stage3CocktailResult, {
+        gro_content: idbSnap.stage3CocktailResult.gro_content
+      });
+    }
+    return out;
   }
 
   function compactSnapshotForLocalStorage(snap) {
@@ -898,12 +969,19 @@
       plateMetric: state.plateMetric || "cooling_state",
       selectedWellId: state.selectedWellId || "A1",
       activeVesselWell: state.activeVesselWell || null,
+      customPourDirty: Boolean(state.customPourDirty),
+      s4CustomConsoleLog: String(state.s4CustomConsoleLog || ""),
       pourCpaSelect: $("pour-cpa-select") ? $("pour-cpa-select").value : "",
       pourCpa: $("pour-cpa") ? $("pour-cpa").value : "0",
       pourAmideSelect: $("pour-amide-select") ? $("pour-amide-select").value : "",
       pourAmide: $("pour-amide") ? $("pour-amide").value : "0",
       pourSugarSelect: $("pour-sugar-select") ? $("pour-sugar-select").value : "",
-      pourSugar: $("pour-sugar") ? $("pour-sugar").value : "0"
+      pourSugar: $("pour-sugar") ? $("pour-sugar").value : "0",
+      detailsOpen: PERSISTED_DETAILS_IDS.reduce(function (acc, id) {
+        const el = $(id);
+        if (el) acc[id] = Boolean(el.open);
+        return acc;
+      }, {})
     };
   }
 
@@ -913,6 +991,7 @@
       clearTimeout(persistDebounceTimer);
       persistDebounceTimer = null;
     }
+    persistDirty = false;
     const snap = buildWorkspaceSnapshot();
     if (hasLocalStorage()) {
       try {
@@ -930,8 +1009,14 @@
     }
   }
 
+  function flushWorkspaceSnapshotOnUnload() {
+    if (!persistReady || !persistDirty) return;
+    saveWorkspaceSnapshotNow();
+  }
+
   function scheduleWorkspaceSave() {
     if (!persistReady || !hasBrowserPersistence()) return;
+    persistDirty = true;
     if (persistDebounceTimer !== null) {
       clearTimeout(persistDebounceTimer);
     }
@@ -946,6 +1031,7 @@
       clearTimeout(persistDebounceTimer);
       persistDebounceTimer = null;
     }
+    persistDirty = false;
     bumpResetEpoch();
     persistSeq = 0;
     if (hasLocalStorage()) {
@@ -997,7 +1083,7 @@
     if (idbSnap && lsSnap) {
       const idbSeq = Number(idbSnap.seq) || 0;
       const lsSeq = Number(lsSnap.seq) || 0;
-      snap = idbSeq >= lsSeq ? idbSnap : lsSnap;
+      snap = idbSeq >= lsSeq ? idbSnap : rehydrateCompactGroFromIdb(lsSnap, idbSnap);
     } else {
       snap = idbSnap || lsSnap;
     }
@@ -1049,11 +1135,6 @@
       drawSigmaCanvas();
     }
 
-    if (isNum(snap.viewer3dShellRadius)) {
-      state.viewer3d.shellRadius = Number(snap.viewer3dShellRadius);
-      if ($("s3-shell-radius")) $("s3-shell-radius").value = String(state.viewer3d.shellRadius);
-      if ($("s3-shell-radius-val")) $("s3-shell-radius-val").textContent = state.viewer3d.shellRadius.toFixed(1) + " A";
-    }
     if (snap.viewer3dAutoSpin !== undefined) {
       state.viewer3d.autoSpin = Boolean(snap.viewer3dAutoSpin);
       if ($("s3-autospin")) $("s3-autospin").checked = state.viewer3d.autoSpin;
@@ -1082,12 +1163,17 @@
     }
     if (snap.stage3CocktailResult && typeof snap.stage3CocktailResult === "object") {
       state.stage3CocktailResult = snap.stage3CocktailResult;
-      renderCocktailResult(state.stage3CocktailResult);
+      renderCocktailResult(state.stage3CocktailResult, { skipViewSwitch: true });
     }
     state.stage3ViewMode = snap.stage3ViewMode === "cocktail" && state.stage3CocktailResult ? "cocktail" : "single";
+    if (isNum(snap.viewer3dShellRadius)) {
+      state.viewer3d.shellRadius = Number(snap.viewer3dShellRadius);
+      if ($("s3-shell-radius")) $("s3-shell-radius").value = String(state.viewer3d.shellRadius);
+      if ($("s3-shell-radius-val")) $("s3-shell-radius-val").textContent = state.viewer3d.shellRadius.toFixed(1) + " A";
+    }
     setStage3InspectorTab(snap.stage3InspectorTab || "log");
     if (state.stage3Result || state.stage3CocktailResult) {
-      syncSelectedStage3Details();
+      syncSelectedStage3Details({ preserveShellRadius: true });
     }
 
     state.stage4Mode = snap.stage4Mode === "upload" ? "upload" : "literature";
@@ -1112,51 +1198,53 @@
       if ($("s4-viability-val")) $("s4-viability-val").textContent = String(snap.s4ViabilityFloor) + "%";
     }
     if (snap.selectedWellId) state.selectedWellId = String(snap.selectedWellId);
+    state.s4CustomConsoleLog = typeof snap.s4CustomConsoleLog === "string" ? snap.s4CustomConsoleLog : "";
+
+    const pCpa = parseFloat(String(snap.pourCpa || "0")) || 0;
+    const pAm = parseFloat(String(snap.pourAmide || "0")) || 0;
+    const pSug = parseFloat(String(snap.pourSugar || "0")) || 0;
 
     if (snap.stage4Result && typeof snap.stage4Result === "object") {
       state.stage4Result = snap.stage4Result;
       state.plateAnim.filledCol = 12;
       state.plateAnim.tempC = -140;
-      renderStage4Result(state.stage4Result);
+      renderStage4Result(state.stage4Result, { noAnimate: true });
       if (snap.plateMetric) setPlateMetric(String(snap.plateMetric));
       if (snap.activeVesselWell && snap.activeVesselWell.well_id === "CUSTOM") {
         pourWellIntoVessel(snap.activeVesselWell, false);
-      } else if (snap.activeVesselWell === null) {
-        const activeWell = getWellById(state.selectedWellId);
-        const pCpa = parseFloat(String(snap.pourCpa || "0")) || 0;
-        const pAm = parseFloat(String(snap.pourAmide || "0")) || 0;
-        const pSug = parseFloat(String(snap.pourSugar || "0")) || 0;
-        const differsFromWell = !activeWell ||
-          Math.abs(pCpa - Number(activeWell.penetrating_cpa_pct || 0)) > 0.05 ||
-          Math.abs(pAm - Number(activeWell.amide_modulator_pct || 0)) > 0.05 ||
-          Math.abs(pSug - Number(activeWell.extracellular_sugar_pct || 0)) > 0.05;
-        if (differsFromWell && (pCpa > 0 || pAm > 0 || pSug > 0)) {
-          if (snap.pourCpaSelect) populateSoluteSelect("pour-cpa-select", buildCustomPourPalettes().cpa, String(snap.pourCpaSelect));
-          if (snap.pourAmideSelect) populateSoluteSelect("pour-amide-select", buildCustomPourPalettes().amide, String(snap.pourAmideSelect));
-          if (snap.pourSugarSelect) populateSoluteSelect("pour-sugar-select", buildCustomPourPalettes().sugar, String(snap.pourSugarSelect));
-          if ($("pour-cpa")) $("pour-cpa").value = String(pCpa);
-          if ($("pour-amide")) $("pour-amide").value = String(pAm);
-          if ($("pour-sugar")) $("pour-sugar").value = String(pSug);
-          handleCustomPourSliders("");
-        }
+      } else if (snap.customPourDirty) {
+        if (snap.pourCpaSelect) populateSoluteSelect("pour-cpa-select", buildCustomPourPalettes().cpa, String(snap.pourCpaSelect));
+        if (snap.pourAmideSelect) populateSoluteSelect("pour-amide-select", buildCustomPourPalettes().amide, String(snap.pourAmideSelect));
+        if (snap.pourSugarSelect) populateSoluteSelect("pour-sugar-select", buildCustomPourPalettes().sugar, String(snap.pourSugarSelect));
+        if ($("pour-cpa")) $("pour-cpa").value = String(pCpa);
+        if ($("pour-amide")) $("pour-amide").value = String(pAm);
+        if ($("pour-sugar")) $("pour-sugar").value = String(pSug);
+        handleCustomPourSliders("", { fromRestore: true });
       }
     } else {
       syncCustomPourSoluteOptions();
       if (snap.pourCpaSelect) populateSoluteSelect("pour-cpa-select", buildCustomPourPalettes().cpa, String(snap.pourCpaSelect));
       if (snap.pourAmideSelect) populateSoluteSelect("pour-amide-select", buildCustomPourPalettes().amide, String(snap.pourAmideSelect));
       if (snap.pourSugarSelect) populateSoluteSelect("pour-sugar-select", buildCustomPourPalettes().sugar, String(snap.pourSugarSelect));
-      const pCpa = parseFloat(String(snap.pourCpa || "0")) || 0;
-      const pAm = parseFloat(String(snap.pourAmide || "0")) || 0;
-      const pSug = parseFloat(String(snap.pourSugar || "0")) || 0;
-      if (pCpa > 0 || pAm > 0 || pSug > 0) {
+      if (snap.activeVesselWell && snap.activeVesselWell.well_id === "CUSTOM") {
+        pourWellIntoVessel(snap.activeVesselWell, false);
+      } else if (snap.customPourDirty || pCpa > 0 || pAm > 0 || pSug > 0) {
         if ($("pour-cpa")) $("pour-cpa").value = String(pCpa);
         if ($("pour-amide")) $("pour-amide").value = String(pAm);
         if ($("pour-sugar")) $("pour-sugar").value = String(pSug);
-        handleCustomPourSliders("");
+        handleCustomPourSliders("", { fromRestore: true });
       }
-      if (snap.activeVesselWell && snap.activeVesselWell.well_id === "CUSTOM") {
-        pourWellIntoVessel(snap.activeVesselWell, false);
+      if (state.s4CustomConsoleLog) {
+        setStageConsoleOutput("s4-console-pre", "s4-log-badge", "s4-copy-feedback", state.s4CustomConsoleLog, state.s4CustomConsoleLog);
       }
+    }
+
+    if (snap.detailsOpen && typeof snap.detailsOpen === "object") {
+      PERSISTED_DETAILS_IDS.forEach(function (id) {
+        if (Object.prototype.hasOwnProperty.call(snap.detailsOpen, id) && $(id)) {
+          $(id).open = Boolean(snap.detailsOpen[id]);
+        }
+      });
     }
 
     updateStageTabProgress();
@@ -1864,8 +1952,7 @@
   function areAllFourStagesWorkedOn() {
     return Boolean(
       state.stage1Result &&
-      Array.isArray(state.stage1Result.candidates) &&
-      state.stage1Result.candidates.length > 0 &&
+      (state.stage1RunId > 0 || (Array.isArray(state.stage1Result.candidates) && state.stage1Result.candidates.length > 0)) &&
       state.stage2Result &&
       getStage2Records().length > 0 &&
       state.stage3Result &&
@@ -1998,6 +2085,7 @@
     clearWorkspaceSnapshot();
     stopPlateAnimation(false);
     hideDemoSampleToast();
+    ["engine-modal", "orca-modal", "code-drawer"].forEach(closeModal);
 
     state.userCatalogUploaded = false;
     state.userPlateUploaded = false;
@@ -2019,6 +2107,11 @@
     state.plateMetric = "cooling_state";
     state.selectedWellId = "A1";
     state.activeVesselWell = null;
+    state.customPourDirty = false;
+    state.s4CustomConsoleLog = "";
+    state.activeDrawerModule = "stage1";
+    state.currentDrawerSource = "";
+    if ($("terminal-feedback")) $("terminal-feedback").textContent = "";
     state.plateAnim.filledCol = 12;
     state.plateAnim.tempC = -140;
     state.orcaFiles = [];
@@ -2179,7 +2272,7 @@
       viabMetricBtn.title = "";
     }
     setPlateMetric("cooling_state");
-    resetEmptyVesselState();
+    resetEmptyVesselState({ noAnimate: true });
     if ($("kpi-s4-rows")) $("kpi-s4-rows").textContent = "23";
     if ($("kpi-s4-source")) {
       $("kpi-s4-source").textContent = "Hopkins et al. (2012, % w/w)";
@@ -3316,7 +3409,8 @@
     renderStage3InspectorPanel();
   }
 
-  function syncSelectedStage3Details() {
+  function syncSelectedStage3Details(opts) {
+    const options = opts || {};
     const rec = getActiveStage3Record();
     $("btn-download-gro").disabled = !rec || !rec.gro_content;
     $("btn-download-itp").disabled = !rec || !rec.itp_content;
@@ -3344,7 +3438,7 @@
         '<span class="muted-meta">Cocktail:</span>' + provBadge(ck.gmx_md_executed ? "gromacs_solvate" : "display_placement_not_md",
           ck.gmx_md_executed ? "GROMACS 253.15 K NPT" : "Pre-MD lattice",
           parts.join(" + "));
-      if ($("s3-shell-radius") && parseFloat($("s3-shell-radius").value) < 6.5) {
+      if (!options.preserveShellRadius && $("s3-shell-radius") && parseFloat($("s3-shell-radius").value) < 6.5) {
         state.viewer3d.shellRadius = 6.5;
         $("s3-shell-radius").value = "6.5";
         $("s3-shell-radius-val").textContent = "6.5 A";
@@ -3568,8 +3662,9 @@
     syncCocktailWaterLabel();
   }
 
-  function renderCocktailResult(ck) {
+  function renderCocktailResult(ck, opts) {
     if (!ck) return;
+    const options = opts || {};
     $("s3-ck-tier").innerHTML = viscosityTierBadgeHtml(ck.viscosity_tier);
     $("s3-ck-visc").textContent =
       fmtNum(ck.est_viscosity_298k_mpas, 2) + " / " + fmtNum(ck.est_viscosity_253k_mpas, 1) + " mPa.s";
@@ -3596,8 +3691,10 @@
     $("btn-view-cocktail-3d").disabled = false;
     $("btn-dl-cocktail-gro").disabled = !ck.gro_content;
     $("btn-dl-cocktail-top").disabled = !ck.top_content;
-    state.stage3ViewMode = "cocktail";
-    syncSelectedStage3Details();
+    if (!options.skipViewSwitch) {
+      state.stage3ViewMode = "cocktail";
+      syncSelectedStage3Details();
+    }
   }
 
   async function executeCocktailSimulation() {
@@ -4028,6 +4125,7 @@
       function (res) {
         state.stage4Result = res;
         state.stage4ForRunId = activeRunId;
+        state.s4CustomConsoleLog = "";
         state.plateAnim.filledCol = 12;
         state.plateAnim.tempC = -140;
         renderStage4Result(res);
@@ -4321,7 +4419,8 @@
     if (parsed.length > 0) renderCalibrationRecordsTable(parsed, false);
   }
 
-  function renderStage4Result(res) {
+  function renderStage4Result(res, opts) {
+    const options = opts || {};
     const nRows = pick(res, ["n_training_rows", "training_rows_used"]);
     $("kpi-s4-rows").textContent = isNum(nRows) ? String(nRows) : "-";
     $("kpi-s4-source").textContent = dataSourceLabel(res.data_source, nRows);
@@ -4394,12 +4493,15 @@
     renderPlateSvg();
     renderStage4RecipesTable(wells);
     const activeWell = getWellById(state.selectedWellId);
-    if (activeWell) pourWellIntoVessel(activeWell, true);
+    if (activeWell) pourWellIntoVessel(activeWell, !options.noAnimate);
+    const combinedLog = (res && res.console_log && state.s4CustomConsoleLog)
+      ? (res.console_log + "\n\n" + state.s4CustomConsoleLog)
+      : ((res && res.console_log) || state.s4CustomConsoleLog || "");
     setStageConsoleOutput(
       "s4-console-pre",
       "s4-log-badge",
       "s4-copy-feedback",
-      res && res.console_log,
+      combinedLog,
       "Stage 4 complete (" + wells.length + " wells generated)."
     );
   }
@@ -5074,6 +5176,7 @@
   function pourWellIntoVessel(well, animateStream) {
     if (!well) return;
     state.activeVesselWell = well;
+    state.customPourDirty = false;
     const cpa = Number(well.penetrating_cpa_pct || 0);
     const amide = Number(well.amide_modulator_pct || 0);
     const sugar = Number(well.extracellular_sugar_pct || 0);
@@ -5166,7 +5269,8 @@
     }
   }
 
-  function handleCustomPourSliders(changedId) {
+  function handleCustomPourSliders(changedId, opts) {
+    const options = opts || {};
     if (stopPlateAnimation(true)) renderPlateSvg();
     let cpa = parseFloat($("pour-cpa").value) || 0;
     let amide = parseFloat($("pour-amide").value) || 0;
@@ -5244,8 +5348,11 @@
     $("pred-extrap-badge").hidden = true;
     $("pred-domain-note").hidden = true;
     state.activeVesselWell = null;
+    state.customPourDirty = true;
     updateVesselLayersSvg(cpa, amide, sugar, water, false);
-    scheduleWorkspaceSave();
+    if (!options.fromRestore) {
+      scheduleWorkspaceSave();
+    }
   }
 
   async function scoreCustomMix() {
@@ -5333,6 +5440,7 @@
       if (res && res.well) {
         pourWellIntoVessel(res.well, true);
         if (res.console_log) {
+          state.s4CustomConsoleLog = String(res.console_log);
           const baseLog = (state.stage4Result && state.stage4Result.console_log)
             ? (state.stage4Result.console_log + "\n\n" + res.console_log)
             : res.console_log;
@@ -5353,8 +5461,10 @@
     }
   }
 
-  function resetEmptyVesselState() {
+  function resetEmptyVesselState(opts) {
+    const options = opts || {};
     state.activeVesselWell = null;
+    state.customPourDirty = false;
     const palettes = buildCustomPourPalettes();
     const defaultCpa = (palettes.cpa && palettes.cpa[0] && palettes.cpa[0].name) || "None";
     syncCustomPourSoluteOptions({
@@ -5381,7 +5491,7 @@
     $("pour-cpa-lbl").textContent = "0.0%";
     $("pour-amide-lbl").textContent = "0.0%";
     $("pour-sugar-lbl").textContent = "0.0%";
-    updateVesselLayersSvg(0, 0, 0, 100, true);
+    updateVesselLayersSvg(0, 0, 0, 100, !options.noAnimate);
   }
 
   /* Stage-focused Python script drawer */
@@ -6087,12 +6197,21 @@
       const btn = $(btnId);
       if (btn) btn.addEventListener("click", resetWorkspaceForNewProject);
     });
-    window.addEventListener("pagehide", saveWorkspaceSnapshotNow);
-    window.addEventListener("beforeunload", saveWorkspaceSnapshotNow);
+    PERSISTED_DETAILS_IDS.forEach(function (detailsId) {
+      const detailsEl = $(detailsId);
+      if (detailsEl) {
+        detailsEl.addEventListener("toggle", function () {
+          scheduleWorkspaceSave();
+        });
+      }
+    });
+    window.addEventListener("pagehide", flushWorkspaceSnapshotOnUnload);
+    window.addEventListener("beforeunload", flushWorkspaceSnapshotOnUnload);
     $("btn-inspect-calibration").addEventListener("click", function () {
       const calDetails = $("stage4-calibration-details");
       if (calDetails) {
         calDetails.open = true;
+        saveWorkspaceSnapshotNow();
         if (typeof calDetails.scrollIntoView === "function") {
           try {
             calDetails.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });

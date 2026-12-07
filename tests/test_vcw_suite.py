@@ -109,7 +109,7 @@ def test_repository_isolation_zero_external_paths_or_undeclared_imports(
     forbidden_path_tokens = decode_hex_tokens(EXTERNAL_LOCAL_PATH_HEX)
 
     shipping_files: list[Path] = []
-    for folder_name in ("vcw", "data"):
+    for folder_name in ("vcw", "data", ".github"):
         folder = REPO_ROOT / folder_name
         if folder.is_dir():
             for item in sorted(folder.rglob("*")):
@@ -125,8 +125,11 @@ def test_repository_isolation_zero_external_paths_or_undeclared_imports(
         "README.md",
         "LICENSE",
         "NOTICE",
+        "CITATION.cff",
         "pyproject.toml",
         "run_workspace.py",
+        "install.sh",
+        "install.ps1",
         "start_mac.command",
         "start_linux.sh",
         "start_windows.bat",
@@ -229,7 +232,7 @@ def test_ascii_dash_hygiene_and_static_ui_serving(
     en_dash = chr(8211)
 
     tracked_candidates: list[Path] = []
-    for folder_name in ("vcw", "data", "tests"):
+    for folder_name in ("vcw", "data", "tests", ".github"):
         folder = REPO_ROOT / folder_name
         if folder.is_dir():
             for item in sorted(folder.rglob("*")):
@@ -245,8 +248,11 @@ def test_ascii_dash_hygiene_and_static_ui_serving(
         "README.md",
         "LICENSE",
         "NOTICE",
+        "CITATION.cff",
         "pyproject.toml",
         "run_workspace.py",
+        "install.sh",
+        "install.ps1",
         "start_mac.command",
         "start_linux.sh",
         "start_windows.bat",
@@ -255,7 +261,7 @@ def test_ascii_dash_hygiene_and_static_ui_serving(
         assert root_file.is_file(), f"Expected root file {root_name} to exist"
         tracked_candidates.append(root_file)
 
-    dash_checked_suffixes = {".md", ".py", ".html", ".js", ".css"}
+    dash_checked_suffixes = {".md", ".py", ".html", ".js", ".css", ".sh", ".ps1", ".command", ".bat", ".cff", ".yml"}
     violations: list[str] = []
     for file_path in tracked_candidates:
         rel = file_path.relative_to(REPO_ROOT).as_posix()

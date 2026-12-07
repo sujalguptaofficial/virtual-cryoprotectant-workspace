@@ -101,9 +101,15 @@ EOF
 
   if [ ! -f "$target_dir/run_workspace.py" ]; then
     echo "Downloading Virtual Cryoprotectant Workspace into $target_dir..."
-    if has_usable_git; then
-      git clone "$repo_git_url" "$target_dir"
+    if [ -e "$target_dir" ] && [ "$target_dir" != "$(pwd)" ] && [ "$target_dir" != "$HOME" ] && [ "$target_dir" != "/" ]; then
+      rm -rf "$target_dir"
+    fi
+    if has_usable_git && git clone "$repo_git_url" "$target_dir"; then
+      :
     else
+      if [ -e "$target_dir" ] && [ ! -f "$target_dir/run_workspace.py" ] && [ "$target_dir" != "$(pwd)" ] && [ "$target_dir" != "$HOME" ] && [ "$target_dir" != "/" ]; then
+        rm -rf "$target_dir"
+      fi
       download_repo_archive "$repo_tar_url" "$target_dir"
     fi
     vcw_cloned=1

@@ -36,6 +36,55 @@ record_download() {
   fi
 }
 
+has_usable_git() {
+  command -v git >/dev/null 2>&1 && git --version >/dev/null 2>&1
+}
+
+download_github_subdirs() {
+  local tar_url="$1"
+  local dest_root="$2"
+  shift 2
+  local tmp_dir
+  tmp_dir="$(mktemp -d 2>/dev/null || mktemp -d -t vcw_prof)"
+  local archive_file="$tmp_dir/profiles.tar.gz"
+  if command -v curl >/dev/null 2>&1; then
+    if ! curl -fsSL "$tar_url" -o "$archive_file" 2>/dev/null; then
+      rm -rf "$tmp_dir"
+      return 1
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    if ! wget -qO "$archive_file" "$tar_url" 2>/dev/null; then
+      rm -rf "$tmp_dir"
+      return 1
+    fi
+  else
+    rm -rf "$tmp_dir"
+    return 1
+  fi
+  mkdir -p "$tmp_dir/extracted"
+  if ! tar -xzf "$archive_file" -C "$tmp_dir/extracted" 2>/dev/null; then
+    rm -rf "$tmp_dir"
+    return 1
+  fi
+  local inner_dir
+  inner_dir="$(find "$tmp_dir/extracted" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+  if [ -z "$inner_dir" ]; then
+    rm -rf "$tmp_dir"
+    return 1
+  fi
+  rm -rf "$dest_root"
+  mkdir -p "$dest_root"
+  local rel_sub
+  for rel_sub in "$@"; do
+    if [ -d "$inner_dir/$rel_sub" ]; then
+      mkdir -p "$(dirname "$dest_root/$rel_sub")"
+      mv "$inner_dir/$rel_sub" "$dest_root/$rel_sub"
+    fi
+  done
+  rm -rf "$tmp_dir"
+  return 0
+}
+
 if [ "${VCW_REPO_CLONED:-0}" = "1" ]; then
   record_download "Virtual Cryoprotectant Workspace repository and reference datasets"
 fi
@@ -140,13 +189,16 @@ fi
 
 if [ "$VT_PRESENT" = "1" ]; then
   echo "      [OK] COSMO-SAC sigma profiles verified."
-elif [ "${VCW_DISABLE_VT2005_AUTODETECT:-0}" != "1" ] && [ -z "${VCW_VT2005_DIR:-}" ] && command -v git >/dev/null 2>&1; then
+elif [ "${VCW_DISABLE_VT2005_AUTODETECT:-0}" != "1" ] && [ -z "${VCW_VT2005_DIR:-}" ]; then
   echo "      COSMO-SAC profiles missing; downloading NIST VT-2005 and UD-2017 into ~/.vcw_local/COSMOSAC..."
   mkdir -p "$HOME/.vcw_local"
   chmod 700 "$HOME/.vcw_local" 2>/dev/null || true
   rm -rf "$HOME/.vcw_local/COSMOSAC"
-  if git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git "$HOME/.vcw_local/COSMOSAC" >/dev/null 2>&1; then
+  if has_usable_git && git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git "$HOME/.vcw_local/COSMOSAC" >/dev/null 2>&1; then
     git -C "$HOME/.vcw_local/COSMOSAC" sparse-checkout set profiles/VT2005 profiles/UD >/dev/null 2>&1 || true
+  fi
+  if [ ! -f "$USER_VT2005_DIR/Sigma_Profile_Database_Index_v2.txt" ]; then
+    download_github_subdirs "${VCW_COSMOSAC_TAR_URL:-https://github.com/usnistgov/COSMOSAC/archive/refs/heads/master.tar.gz}" "$HOME/.vcw_local/COSMOSAC" "profiles/VT2005" "profiles/UD" || true
   fi
   if [ -f "$USER_VT2005_DIR/Sigma_Profile_Database_Index_v2.txt" ]; then
     record_download "NIST VT-2005 and UD-2017 COSMO-SAC sigma profiles"
@@ -170,13 +222,16 @@ fi
 
 if [ "$ORCA_PRESENT" = "1" ]; then
   echo "      [OK] ORCA .orcacosmo solvation profiles verified."
-elif [ "${VCW_DISABLE_ORCA_AUTODETECT:-0}" != "1" ] && [ -z "${VCW_ORCACOSMO_DIR:-}" ] && command -v git >/dev/null 2>&1; then
+elif [ "${VCW_DISABLE_ORCA_AUTODETECT:-0}" != "1" ] && [ -z "${VCW_ORCACOSMO_DIR:-}" ]; then
   echo "      ORCA .orcacosmo profiles missing; downloading TU Hamburg reference profiles into ~/.vcw_local/openCOSMO-RS_py..."
   mkdir -p "$HOME/.vcw_local"
   chmod 700 "$HOME/.vcw_local" 2>/dev/null || true
   rm -rf "$HOME/.vcw_local/openCOSMO-RS_py"
-  if git clone --depth 1 --filter=blob:none --sparse https://github.com/TUHH-TVT/openCOSMO-RS_py.git "$HOME/.vcw_local/openCOSMO-RS_py" >/dev/null 2>&1; then
+  if has_usable_git && git clone --depth 1 --filter=blob:none --sparse https://github.com/TUHH-TVT/openCOSMO-RS_py.git "$HOME/.vcw_local/openCOSMO-RS_py" >/dev/null 2>&1; then
     git -C "$HOME/.vcw_local/openCOSMO-RS_py" sparse-checkout set tests/COSMO_ORCA >/dev/null 2>&1 || true
+  fi
+  if [ ! -f "$USER_ORCA_DIR/water.orcacosmo" ]; then
+    download_github_subdirs "${VCW_OPENCOSMORS_TAR_URL:-https://github.com/TUHH-TVT/openCOSMO-RS_py/archive/refs/heads/master.tar.gz}" "$HOME/.vcw_local/openCOSMO-RS_py" "tests/COSMO_ORCA" || true
   fi
   if [ -f "$USER_ORCA_DIR/water.orcacosmo" ]; then
     record_download "TU Hamburg ORCA .orcacosmo solvation reference profiles"

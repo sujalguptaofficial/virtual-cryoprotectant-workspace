@@ -1748,11 +1748,12 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
         assert tag_m is not None and "hidden" in tag_m.group(0)
     assert html_text.count("Work on a New Project") == 2
 
-    # 2. Verify .top-header is genuinely translucent frosted/foggy glass and .top-header-shield only clips the top gap
+    # 2. Verify .top-header is genuinely translucent frosted/foggy glass (single gradient layer, <0.55 alpha) and .top-header-shield only clips the top gap
     glass_var = re.search(r"--glass-header:\s*([^;]+);", css_text, flags=re.DOTALL)
     assert glass_var is not None
+    assert glass_var.group(1).count("gradient(") == 1, "Double-stacked header gradients over-opacify frosted glass"
     alphas = [float(a) for a in re.findall(r"rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)", glass_var.group(1))]
-    assert alphas and all(0.25 <= a <= 0.80 for a in alphas), f"Expected translucent frosted header alphas, got {alphas}"
+    assert alphas and all(0.25 <= a <= 0.55 for a in alphas), f"Expected translucent frosted header alphas, got {alphas}"
 
     header_rule = re.search(r"\.top-header\s*\{([^}]*)\}", css_text, flags=re.DOTALL)
     assert header_rule is not None
@@ -1869,6 +1870,70 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
     assert "STUB_LAUNCHER cloned=1 welcome=1 args=--help" in tar_proc.stdout
     assert (fresh_nogit_laptop / "virtual-cryoprotectant-workspace" / "run_workspace.py").is_file()
 
+    # Interrupted partial directory + failed git clone self-heals and falls back to .tar.gz archive
+    partial_laptop = tmp_path / "partial_laptop"
+    (partial_laptop / "virtual-cryoprotectant-workspace").mkdir(parents=True)
+    (partial_laptop / "virtual-cryoprotectant-workspace" / "broken_partial.tmp").write_text("interrupted", encoding="utf-8")
+    partial_proc = subprocess.run(
+        ["/bin/bash", "-s", "--", "--help"],
+        input=install_sh_body,
+        cwd=str(partial_laptop),
+        env={
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "VCW_NO_TTY": "1",
+            "VCW_REPO_GIT_URL": str(tmp_path / "nonexistent_git_remote"),
+            "VCW_REPO_TAR_URL": f"file://{tar_path}",
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert partial_proc.returncode == 0, f"install.sh partial dir recovery failed:\n{partial_proc.stdout}\n{partial_proc.stderr}"
+    assert "STUB_LAUNCHER cloned=1 welcome=1 args=--help" in partial_proc.stdout
+    assert not (partial_laptop / "virtual-cryoprotectant-workspace" / "broken_partial.tmp").exists()
+    assert (partial_laptop / "virtual-cryoprotectant-workspace" / "run_workspace.py").is_file()
+
+    # Non-git profile archive fallback in run_workspace.auto_fulfill_missing_requirements
+    import run_workspace as _rw
+
+    vt_tar = tmp_path / "cosmosac_master.tar.gz"
+    vt_stage = tmp_path / "vt_stage"
+    (vt_stage / "profiles" / "VT2005").mkdir(parents=True)
+    (vt_stage / "profiles" / "UD").mkdir(parents=True)
+    (vt_stage / "profiles" / "VT2005" / "Sigma_Profile_Database_Index_v2.txt").write_text("IDX\n", encoding="utf-8")
+    (vt_stage / "profiles" / "UD" / "sample.sigma").write_text("0.0 1.0\n", encoding="utf-8")
+    with _tarfile.open(vt_tar, "w:gz") as tf:
+        tf.add(vt_stage / "profiles", arcname="COSMOSAC-master/profiles")
+
+    orca_tar = tmp_path / "opencosmors_master.tar.gz"
+    orca_stage = tmp_path / "orca_stage"
+    (orca_stage / "tests" / "COSMO_ORCA").mkdir(parents=True)
+    (orca_stage / "tests" / "COSMO_ORCA" / "water.orcacosmo").write_text("#ORCA\n", encoding="utf-8")
+    with _tarfile.open(orca_tar, "w:gz") as tf:
+        tf.add(orca_stage / "tests", arcname="openCOSMO-RS_py-master/tests")
+
+    nogit_vault = tmp_path / "nogit_vault"
+    monkeypatch.setattr(_rw, "_usable_git_executable", lambda: None)
+    monkeypatch.delenv("VCW_VT2005_DIR", raising=False)
+    monkeypatch.delenv("VCW_ORCACOSMO_DIR", raising=False)
+    monkeypatch.delenv("VCW_DISABLE_VT2005_AUTODETECT", raising=False)
+    monkeypatch.delenv("VCW_DISABLE_ORCA_AUTODETECT", raising=False)
+    monkeypatch.setenv("VCW_COSMOSAC_TAR_URL", f"file://{vt_tar}")
+    monkeypatch.setenv("VCW_OPENCOSMORS_TAR_URL", f"file://{orca_tar}")
+    monkeypatch.setenv("VCW_SKIP_SYSTEM_BINARY_INSTALL", "1")
+    isolated_ws = tmp_path / "isolated_ws_root" / "virtual-cryoprotectant-workspace"
+    (isolated_ws / "data").mkdir(parents=True)
+    (isolated_ws / "vcw" / "static").mkdir(parents=True)
+    for rel_req, _ in _rw.REQUIRED_WORKSPACE_FILES:
+        shutil.copyfile(REPO_ROOT / rel_req, isolated_ws / rel_req)
+    nogit_dl = _rw.auto_fulfill_missing_requirements(workspace_root=isolated_ws, vault_dir=nogit_vault)
+    assert "NIST VT-2005 and UD-2017 COSMO-SAC sigma profiles" in nogit_dl
+    assert "TU Hamburg ORCA .orcacosmo solvation reference profiles" in nogit_dl
+    assert (nogit_vault / "COSMOSAC" / "profiles" / "VT2005" / "Sigma_Profile_Database_Index_v2.txt").is_file()
+    assert (nogit_vault / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA" / "water.orcacosmo").is_file()
+
     # 4. Deep Node VM verification of Cmd+R refresh persistence (IndexedDB + localStorage quota fallback)
     #    and Work on a New Project visibility & complete workspace reset
     node_bin = shutil.which("node")
@@ -1884,11 +1949,24 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
     s3 = client.post("/api/pipeline/stage3", json={"candidates": s1["candidates"][:3], "run_gmx_solvate": False}).json()
     # Attach a large >200 KB .gro payload to compound 0 to test localStorage QuotaExceededError + IndexedDB lossless recovery
     s3["records"][0]["gro_content"] = "GRO_HEADER\n" + ("   1CPA     C1    1   1.500   1.500   1.500\n" * 5200)
+    ck = client.post(
+        "/api/pipeline/stage3/cocktail-md",
+        json={
+            "penetrating_cpa_name": "Dimethyl sulfoxide",
+            "penetrating_cpa_pct": 24.0,
+            "amide_modulator_name": "Formamide",
+            "amide_modulator_pct": 14.0,
+            "extracellular_sugar_name": "D-(+)-Trehalose",
+            "extracellular_sugar_pct": 6.0,
+            "run_gmx_md": False,
+        },
+    ).json()
+    ck["gro_content"] = "COCKTAIL_GRO\n" + ("   1CPA     C1    1   1.200   1.200   1.200\n" * 4800)
     s4 = client.post("/api/pipeline/stage4", json={"candidates": s1["candidates"], "solvation_records": s2["records"]}).json()
 
     payload_path = tmp_path / "persist_vm_payloads.json"
     payload_path.write_text(
-        json.dumps({"sys_status": sys_status, "demo": demo, "s1": s1, "s2": s2, "s3": s3, "s4": s4}),
+        json.dumps({"sys_status": sys_status, "demo": demo, "s1": s1, "s2": s2, "s3": s3, "ck": ck, "s4": s4}),
         encoding="utf-8",
     )
 
@@ -1903,6 +1981,8 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
     const sharedLocalStorageMap = new Map();
     const sharedIdbStores = new Map();
     let enforceStrictLocalStorageQuota = false;
+    let simulateUnloadingTeardown = false;
+    let forceZeroStage1Candidates = false;
 
     const sharedLocalStorage = {
       getItem(k) { return sharedLocalStorageMap.has(k) ? sharedLocalStorageMap.get(k) : null; },
@@ -1937,6 +2017,10 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
                 objectStore() {
                   return {
                     put(val, key) {
+                      if (simulateUnloadingTeardown) {
+                        // Simulate real browser cancelling async IDB writes initiated inside beforeunload/pagehide
+                        return {};
+                      }
                       const cloned = JSON.parse(JSON.stringify(val));
                       setImmediate(() => {
                         map.set(key, cloned);
@@ -1984,6 +2068,7 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
     async function bootBrowserTabSession() {
       const elements = {};
       const listeners = {};
+      const winListeners = {};
       const apiCalls = [];
 
       function makeEl(id) {
@@ -2093,8 +2178,11 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
           let data = {};
           if (url.includes("/api/system/status")) data = payloads.sys_status;
           else if (url.includes("/api/demo-data")) data = payloads.demo;
-          else if (url.includes("/api/pipeline/stage1")) data = payloads.s1;
+          else if (url.includes("/api/pipeline/stage1")) {
+            data = forceZeroStage1Candidates ? Object.assign({}, payloads.s1, { candidates: [] }) : payloads.s1;
+          }
           else if (url.includes("/api/pipeline/stage2")) data = payloads.s2;
+          else if (url.includes("/api/pipeline/stage3/cocktail-md")) data = payloads.ck;
           else if (url.includes("/api/pipeline/stage3")) data = payloads.s3;
           else if (url.includes("/api/pipeline/stage4/score-mix")) {
             data = {
@@ -2103,7 +2191,8 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
                 penetrating_cpa_name: bodyObj.penetrating_cpa_name,
                 penetrating_cpa_pct: bodyObj.penetrating_cpa_pct,
                 water_pct: bodyObj.water_pct
-              })
+              }),
+              console_log: "[CUSTOM_MIX_SCORE] Custom pour evaluated cleanly."
             };
           }
           else if (url.includes("/api/pipeline/stage4")) data = payloads.s4;
@@ -2125,12 +2214,25 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
         window: {
           devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900,
           scrollTo: () => {}, matchMedia: () => ({ matches: true }),
-          addEventListener: () => {}
+          addEventListener: (ev, fn) => { winListeners[ev] = fn; }
         }
       };
       vm.runInNewContext(js, sandbox);
       await flushAsync(8);
-      return { elements, listeners, apiCalls };
+      return {
+        elements,
+        listeners,
+        apiCalls,
+        triggerBrowserUnload() {
+          simulateUnloadingTeardown = true;
+          try {
+            if (winListeners["beforeunload"]) winListeners["beforeunload"]();
+            if (winListeners["pagehide"]) winListeners["pagehide"]();
+          } finally {
+            simulateUnloadingTeardown = false;
+          }
+        }
+      };
     }
 
     (async () => {
@@ -2156,33 +2258,42 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
       await tab.elements["btn-run-stage1"].click();
       await tab.elements["btn-next-stage2"].click();
       await tab.elements["btn-next-stage3"].click();
+      await tab.elements["btn-run-cocktail-md"].click();
       tab.elements["stage3-compound-select"].value = "1";
       tab.listeners["stage3-compound-select:change"]();
-      tab.elements["s3-shell-radius"].value = "5.6";
-      tab.listeners["s3-shell-radius:input"]({ target: tab.elements["s3-shell-radius"] });
+      tab.elements["stage3-gmx-log-details"].open = true;
+      if (tab.listeners["stage3-gmx-log-details:toggle"]) tab.listeners["stage3-gmx-log-details:toggle"]();
       tab.listeners["s3-inspector-tabs:click"]({ target: { closest: () => ({ getAttribute: () => "top" }) } });
       await flushAsync(8);
+
+      // Drag shell radius to 3.8 A (< 6.5 A) and IMMEDIATELY (<50 ms, before 180 ms debounce fires) press Cmd+R!
+      tab.elements["s3-shell-radius"].value = "3.8";
+      tab.listeners["s3-shell-radius:input"]({ target: tab.elements["s3-shell-radius"] });
 
       // Still only 3 stages worked on -> Work on a New Project hidden
       if (tab.elements["btn-new-project-stage1"].hidden !== true || tab.elements["btn-new-project-stage4"].hidden !== true) {
         process.exit(12);
       }
 
-      // Simulate Cmd+R browser refresh while on Stage 3!
+      // Simulate real Cmd+R browser unload (beforeunload + pagehide while IDB async put is cancelled) + reload on Stage 3!
+      tab.triggerBrowserUnload();
       const reloadedOnStage3 = await bootBrowserTabSession();
       if (reloadedOnStage3.elements["panel-stage3"].hidden !== false || reloadedOnStage3.elements["panel-stage1"].hidden !== true) {
         process.exit(13);
       }
       if (reloadedOnStage3.elements["kpi-s1-retained"].textContent !== "11") process.exit(14);
       if (reloadedOnStage3.elements["stage3-compound-select"].value !== "1") process.exit(15);
-      if (reloadedOnStage3.elements["s3-shell-radius-val"].textContent !== "5.6 A") process.exit(16);
+      // Shell radius 3.8 A MUST NOT be clobbered to 6.5 A by cocktail restoration, and open <details> MUST stay open!
+      if (reloadedOnStage3.elements["s3-shell-radius-val"].textContent !== "3.8 A") process.exit(16);
+      if (reloadedOnStage3.elements["stage3-gmx-log-details"].open !== true) process.exit(41);
       if (!reloadedOnStage3.elements["s3-gmx-log-pre"].textContent.includes("[ system ]")) process.exit(17);
       if (reloadedOnStage3.elements["btn-next-stage4"].disabled !== false) process.exit(18);
-      // Verify full >200 KB .gro on compound 0 was restored losslessly from IndexedDB despite localStorage QuotaExceededError!
+      // Verify full >200 KB .gro on compound 0 AND cocktail .gro were rehydrated losslessly from IndexedDB despite QuotaExceededError + unload!
       reloadedOnStage3.elements["stage3-compound-select"].value = "0";
       reloadedOnStage3.listeners["stage3-compound-select:change"]();
       reloadedOnStage3.listeners["s3-inspector-tabs:click"]({ target: { closest: () => ({ getAttribute: () => "gro" }) } });
       if (reloadedOnStage3.elements["s3-gmx-log-pre"].textContent.length < 200000) process.exit(19);
+      if (reloadedOnStage3.elements["btn-dl-cocktail-gro"].disabled !== false) process.exit(42);
       if (reloadedOnStage3.elements["btn-new-project-stage4"].hidden !== true) process.exit(20);
 
       // Advance to Stage 4 and run Stage 4 -> all 4 stages have now been worked on!
@@ -2191,28 +2302,44 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
       if (reloadedOnStage3.elements["btn-new-project-stage4"].hidden !== false) process.exit(21);
       if (reloadedOnStage3.elements["btn-new-project-stage1"].hidden !== false) process.exit(22);
 
-      // Score a custom pour mix, press Cmd+R again on Stage 4, and verify everything + Work on a New Project persists!
-      reloadedOnStage3.elements["pour-cpa"].value = "32";
-      reloadedOnStage3.listeners["pour-cpa:input"]({ target: reloadedOnStage3.elements["pour-cpa"] });
-      await reloadedOnStage3.elements["btn-score-custom-pour"].click();
+      // Change ONLY custom pour CPA dropdown (without changing %) and reload -> unscored solute change MUST persist!
+      reloadedOnStage3.elements["pour-cpa-select"].value = "Ethylene glycol";
+      reloadedOnStage3.listeners["pour-cpa-select:change"]({ target: reloadedOnStage3.elements["pour-cpa-select"] });
+      reloadedOnStage3.triggerBrowserUnload();
+      const reloadedUnscoredPour = await bootBrowserTabSession();
+      if (reloadedUnscoredPour.elements["vessel-well-id"].textContent !== "Custom mix") process.exit(43);
+      if (reloadedUnscoredPour.elements["lbl-cpa-name"].textContent !== "Ethylene glycol") process.exit(44);
+
+      // Score a custom pour mix, press Cmd+R again on Stage 4, and verify custom mix + console log + Work on a New Project persist!
+      reloadedUnscoredPour.elements["pour-cpa"].value = "32";
+      reloadedUnscoredPour.listeners["pour-cpa:input"]({ target: reloadedUnscoredPour.elements["pour-cpa"] });
+      await reloadedUnscoredPour.elements["btn-score-custom-pour"].click();
       await flushAsync(8);
 
+      reloadedUnscoredPour.triggerBrowserUnload();
       const reloadedOnStage4 = await bootBrowserTabSession();
       if (reloadedOnStage4.elements["panel-stage4"].hidden !== false) process.exit(23);
       if (reloadedOnStage4.elements["s4-recipe-count"].textContent !== "96 recipes") process.exit(24);
       if (reloadedOnStage4.elements["vessel-well-id"].textContent !== "Custom mix") process.exit(25);
+      if (!reloadedOnStage4.elements["s4-console-pre"].textContent.includes("[CUSTOM_MIX_SCORE]")) process.exit(45);
       if (reloadedOnStage4.elements["btn-new-project-stage4"].hidden !== false) process.exit(26);
       if (reloadedOnStage4.elements["btn-new-project-stage1"].hidden !== false) process.exit(27);
 
-      // Navigate back to Stage 1, edit Stage 1 CSV slightly -> button in Stage 1 MUST remain visible so user can reset!
+      // Navigate back to Stage 1, edit CSV and even run a 0-candidate Stage 1 filter -> button in Stage 1 MUST remain visible so user can reset!
       reloadedOnStage4.elements["tab-stage1"].click();
       reloadedOnStage4.elements["stage1-csv-input"].value += "\\nEXTRA,Ethanol,CCO";
       reloadedOnStage4.listeners["stage1-csv-input:input"]();
+      forceZeroStage1Candidates = true;
+      await reloadedOnStage4.elements["btn-run-stage1"].click();
+      forceZeroStage1Candidates = false;
       if (reloadedOnStage4.elements["btn-new-project-stage1"].hidden !== false) process.exit(28);
+      reloadedOnStage4.elements["code-drawer"].hidden = false;
 
-      // Click Work on a New Project in Stage 1 -> wipes everything fresh, hides buttons, resets to Stage 1!
+      // Click Work on a New Project in Stage 1 -> wipes everything fresh, closes open drawer & <details>, hides buttons, resets to Stage 1!
       reloadedOnStage4.elements["btn-new-project-stage1"].click();
       await flushAsync(8);
+      if (reloadedOnStage4.elements["code-drawer"].hidden !== true) process.exit(46);
+      if (reloadedOnStage4.elements["stage3-gmx-log-details"].open !== false) process.exit(47);
       if (sharedLocalStorage.getItem("vcw_workspace_state_v1") !== null) process.exit(39);
       if (sharedIdbStores.has("snapshots") && sharedIdbStores.get("snapshots").has("active_project")) process.exit(40);
       if (reloadedOnStage4.elements["panel-stage1"].hidden !== false || reloadedOnStage4.elements["panel-stage4"].hidden !== true) process.exit(29);

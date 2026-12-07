@@ -34,7 +34,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/suj
 
 You do not need to install Python packages or quantum profile databases manually. The repository's bootstrap script (`install.sh` / `install.ps1`) executes six automated checks in order:
 
-1. Displays the welcome banner (`Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta`) and clones `https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git` (falling back to the release archive if `git` is not installed).
+1. Displays the welcome banner (`Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta`) and clones `https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git` (falling back to the repository archive if `git` is not installed).
 2. Checks for `uv` and a local Python `3.11+` virtual environment (`.venv`), downloading them automatically if missing.
 3. Checks core scientific engines (`RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`, `FastAPI`, plus macOS `libomp` or Linux `libgomp1`), installing any missing wheels automatically.
 4. Checks `openCOSMO-RS` (`opencosmorspy`), installing the solver automatically if missing.

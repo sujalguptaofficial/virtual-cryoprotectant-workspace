@@ -2,8 +2,9 @@
 REM Launch Virtual Cryoprotectant Workspace on Windows (127.0.0.1:8765)
 REM Copyright 2026 Sujal Gupta. SPDX-License-Identifier: AGPL-3.0-only (see LICENSE).
 
-setlocal EnableDelayedExpansion
 cd /d "%~dp0"
+set "VCW_SCRIPT_ROOT=%CD%"
+setlocal EnableDelayedExpansion
 
 set "PATH=%USERPROFILE%\.local\bin;%USERPROFILE%\.cargo\bin;%PATH%"
 
@@ -141,32 +142,35 @@ if !ERRORLEVEL! NEQ 0 (
 
 echo [4/6] Checking COSMO-SAC quantum sigma profiles ^(NIST VT-2005 and UD-2017^)...
 set "USER_VT_INDEX=%USERPROFILE%\.vcw_local\COSMOSAC\profiles\VT2005\Sigma_Profile_Database_Index_v2.txt"
-set "SIBLING_VT_INDEX=%~dp0..\COSMOSAC\profiles\VT2005\Sigma_Profile_Database_Index_v2.txt"
+set "SIBLING_VT_INDEX=!VCW_SCRIPT_ROOT!\..\COSMOSAC\profiles\VT2005\Sigma_Profile_Database_Index_v2.txt"
 set "VT_PRESENT=0"
 if not "%VCW_VT2005_DIR%"=="" (
     if exist "%VCW_VT2005_DIR%\Sigma_Profile_Database_Index_v2.txt" set "VT_PRESENT=1"
 ) else (
     if exist "%USER_VT_INDEX%" set "VT_PRESENT=1"
-    if exist "%SIBLING_VT_INDEX%" set "VT_PRESENT=1"
+    if exist "!SIBLING_VT_INDEX!" set "VT_PRESENT=1"
 )
 if "!VT_PRESENT!"=="1" (
     echo       [OK] COSMO-SAC sigma profiles verified.
 ) else (
     if not "%VCW_DISABLE_VT2005_AUTODETECT%"=="1" if "%VCW_VT2005_DIR%"=="" (
+        echo       COSMO-SAC profiles missing; downloading NIST VT-2005 and UD-2017...
+        if not exist "%USERPROFILE%\.vcw_local" mkdir "%USERPROFILE%\.vcw_local"
+        if exist "%USERPROFILE%\.vcw_local\COSMOSAC" rmdir /s /q "%USERPROFILE%\.vcw_local\COSMOSAC"
         where git >nul 2>nul
         if !ERRORLEVEL! EQU 0 (
-            echo       COSMO-SAC profiles missing; downloading NIST VT-2005 and UD-2017...
-            if not exist "%USERPROFILE%\.vcw_local" mkdir "%USERPROFILE%\.vcw_local"
-            if exist "%USERPROFILE%\.vcw_local\COSMOSAC" rmdir /s /q "%USERPROFILE%\.vcw_local\COSMOSAC"
             git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git "%USERPROFILE%\.vcw_local\COSMOSAC" >nul 2>nul
             if exist "%USERPROFILE%\.vcw_local\COSMOSAC\.git" (
                 git -C "%USERPROFILE%\.vcw_local\COSMOSAC" sparse-checkout set profiles/VT2005 profiles/UD >nul 2>nul
             )
-            if exist "%USER_VT_INDEX%" (
-                call :record_dl "NIST VT-2005 and UD-2017 COSMO-SAC sigma profiles"
-                echo       [OK] COSMO-SAC sigma profiles downloaded.
-                set "VT_PRESENT=1"
-            )
+        )
+        if not exist "%USER_VT_INDEX%" (
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; $t=Join-Path ([IO.Path]::GetTempPath()) ('vcw_vt_' + [Guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Force $t | Out-Null; try { $z=Join-Path $t 'vt.zip'; $x=Join-Path $t 'ex'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/usnistgov/COSMOSAC/archive/refs/heads/master.zip' -OutFile $z; Expand-Archive -LiteralPath $z -DestinationPath $x -Force; $in=Get-ChildItem -LiteralPath $x -Directory | Select-Object -First 1; $d=Join-Path $env:USERPROFILE '.vcw_local\COSMOSAC\profiles'; if (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.vcw_local\COSMOSAC')) { Remove-Item -LiteralPath (Join-Path $env:USERPROFILE '.vcw_local\COSMOSAC') -Recurse -Force }; New-Item -ItemType Directory -Force $d | Out-Null; foreach ($s in @('VT2005','UD')) { $p=Join-Path $in.FullName ('profiles\' + $s); if (Test-Path -LiteralPath $p) { Move-Item -LiteralPath $p -Destination (Join-Path $d $s) } } } finally { Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue }" >nul 2>nul
+        )
+        if exist "%USER_VT_INDEX%" (
+            call :record_dl "NIST VT-2005 and UD-2017 COSMO-SAC sigma profiles"
+            echo       [OK] COSMO-SAC sigma profiles downloaded.
+            set "VT_PRESENT=1"
         )
     )
     if not "!VT_PRESENT!"=="1" (
@@ -176,32 +180,35 @@ if "!VT_PRESENT!"=="1" (
 
 echo [5/6] Checking ORCA .orcacosmo solvation reference profiles...
 set "USER_ORCA_WATER=%USERPROFILE%\.vcw_local\openCOSMO-RS_py\tests\COSMO_ORCA\water.orcacosmo"
-set "SIBLING_ORCA_WATER=%~dp0..\openCOSMO-RS_py\tests\COSMO_ORCA\water.orcacosmo"
+set "SIBLING_ORCA_WATER=!VCW_SCRIPT_ROOT!\..\openCOSMO-RS_py\tests\COSMO_ORCA\water.orcacosmo"
 set "ORCA_PRESENT=0"
 if not "%VCW_ORCACOSMO_DIR%"=="" (
     if exist "%VCW_ORCACOSMO_DIR%\water.orcacosmo" set "ORCA_PRESENT=1"
 ) else (
     if exist "%USER_ORCA_WATER%" set "ORCA_PRESENT=1"
-    if exist "%SIBLING_ORCA_WATER%" set "ORCA_PRESENT=1"
+    if exist "!SIBLING_ORCA_WATER!" set "ORCA_PRESENT=1"
 )
 if "!ORCA_PRESENT!"=="1" (
     echo       [OK] ORCA .orcacosmo solvation profiles verified.
 ) else (
     if not "%VCW_DISABLE_ORCA_AUTODETECT%"=="1" if "%VCW_ORCACOSMO_DIR%"=="" (
+        echo       ORCA .orcacosmo profiles missing; downloading TU Hamburg reference profiles...
+        if not exist "%USERPROFILE%\.vcw_local" mkdir "%USERPROFILE%\.vcw_local"
+        if exist "%USERPROFILE%\.vcw_local\openCOSMO-RS_py" rmdir /s /q "%USERPROFILE%\.vcw_local\openCOSMO-RS_py"
         where git >nul 2>nul
         if !ERRORLEVEL! EQU 0 (
-            echo       ORCA .orcacosmo profiles missing; downloading TU Hamburg reference profiles...
-            if not exist "%USERPROFILE%\.vcw_local" mkdir "%USERPROFILE%\.vcw_local"
-            if exist "%USERPROFILE%\.vcw_local\openCOSMO-RS_py" rmdir /s /q "%USERPROFILE%\.vcw_local\openCOSMO-RS_py"
             git clone --depth 1 --filter=blob:none --sparse https://github.com/TUHH-TVT/openCOSMO-RS_py.git "%USERPROFILE%\.vcw_local\openCOSMO-RS_py" >nul 2>nul
             if exist "%USERPROFILE%\.vcw_local\openCOSMO-RS_py\.git" (
                 git -C "%USERPROFILE%\.vcw_local\openCOSMO-RS_py" sparse-checkout set tests/COSMO_ORCA >nul 2>nul
             )
-            if exist "%USER_ORCA_WATER%" (
-                call :record_dl "TU Hamburg ORCA .orcacosmo solvation reference profiles"
-                echo       [OK] ORCA .orcacosmo solvation profiles downloaded.
-                set "ORCA_PRESENT=1"
-            )
+        )
+        if not exist "%USER_ORCA_WATER%" (
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; $t=Join-Path ([IO.Path]::GetTempPath()) ('vcw_orca_' + [Guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Force $t | Out-Null; try { $z=Join-Path $t 'orca.zip'; $x=Join-Path $t 'ex'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/TUHH-TVT/openCOSMO-RS_py/archive/refs/heads/master.zip' -OutFile $z; Expand-Archive -LiteralPath $z -DestinationPath $x -Force; $in=Get-ChildItem -LiteralPath $x -Directory | Select-Object -First 1; $d=Join-Path $env:USERPROFILE '.vcw_local\openCOSMO-RS_py\tests'; if (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.vcw_local\openCOSMO-RS_py')) { Remove-Item -LiteralPath (Join-Path $env:USERPROFILE '.vcw_local\openCOSMO-RS_py') -Recurse -Force }; New-Item -ItemType Directory -Force $d | Out-Null; $p=Join-Path $in.FullName 'tests\COSMO_ORCA'; if (Test-Path -LiteralPath $p) { Move-Item -LiteralPath $p -Destination (Join-Path $d 'COSMO_ORCA') } } finally { Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue }" >nul 2>nul
+        )
+        if exist "%USER_ORCA_WATER%" (
+            call :record_dl "TU Hamburg ORCA .orcacosmo solvation reference profiles"
+            echo       [OK] ORCA .orcacosmo solvation profiles downloaded.
+            set "ORCA_PRESENT=1"
         )
     )
     if not "!ORCA_PRESENT!"=="1" (

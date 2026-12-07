@@ -225,6 +225,25 @@ def _gmx_present() -> bool:
     return False
 
 
+def _usable_git_executable() -> str | None:
+    """Return a working git binary without triggering the macOS Xcode Command Line Tools dialog."""
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return None
+    if platform.system().lower() == "darwin" and Path(git_bin).as_posix() == "/usr/bin/git":
+        try:
+            xc = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True, timeout=3, check=False)
+            if xc.returncode != 0:
+                return None
+        except (OSError, subprocess.SubprocessError):
+            return None
+    try:
+        ver = subprocess.run([git_bin, "--version"], capture_output=True, text=True, timeout=3, check=False)
+        return git_bin if ver.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def restore_missing_workspace_files(
     workspace_root: Path = WORKSPACE_ROOT,
     runtime_dir: Path | None = None,
@@ -238,7 +257,7 @@ def restore_missing_workspace_files(
     if not missing_rel:
         return []
 
-    git_bin = shutil.which("git")
+    git_bin = _usable_git_executable()
     if git_bin and (workspace_root / ".git").exists():
         print(f"Checking workspace files: restoring {len(missing_rel)} missing file(s) from git...")
         subprocess.run(
@@ -313,13 +332,57 @@ def _sparse_clone_profiles(git_bin: str, repo_url: str, dest_dir: Path, sparse_p
         return False
 
 
+def _archive_download_profiles(tar_url: str, dest_dir: Path, sparse_paths: list[str]) -> bool:
+    """Download and extract requested profile subdirectories over HTTPS without requiring git."""
+    import tempfile
+
+    clean_prefixes = [p.strip("/") + "/" for p in sparse_paths if p.strip("/")]
+    if not clean_prefixes:
+        return False
+    try:
+        dest_dir.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(dest_dir.parent, 0o700)
+        with tempfile.TemporaryDirectory(prefix="vcw_prof_") as tmp_root:
+            archive_file = Path(tmp_root) / "profiles.tar.gz"
+            req = urllib.request.Request(tar_url, headers={"User-Agent": "Virtual-Cryoprotectant-Workspace/1.9"})
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                archive_file.write_bytes(resp.read())
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir, ignore_errors=True)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest_resolved = dest_dir.resolve()
+            extracted_any = False
+            with tarfile.open(archive_file, "r:gz") as tf:
+                for member in tf.getmembers():
+                    if not member.isfile():
+                        continue
+                    parts = Path(member.name).parts
+                    if len(parts) < 2:
+                        continue
+                    rel_inside = "/".join(parts[1:])
+                    if not any(rel_inside.startswith(pref) for pref in clean_prefixes):
+                        continue
+                    out_file = (dest_dir / rel_inside).resolve()
+                    if dest_resolved not in out_file.parents:
+                        continue
+                    out_file.parent.mkdir(parents=True, exist_ok=True)
+                    src_f = tf.extractfile(member)
+                    if src_f is not None:
+                        out_file.write_bytes(src_f.read())
+                        extracted_any = True
+            return extracted_any
+    except (OSError, tarfile.TarError, urllib.error.URLError):
+        return False
+
+
 def auto_fulfill_missing_requirements(
     workspace_root: Path = WORKSPACE_ROOT,
     vault_dir: Path = DEFAULT_VAULT_DIR,
 ) -> list[str]:
     """Check and automatically download missing packages or quantum profile caches when launched directly."""
     downloaded: list[str] = []
-    git_bin = shutil.which("git")
+    git_bin = _usable_git_executable()
     uv_bin = shutil.which("uv")
 
     # 1. Restore any accidentally deleted tracked workspace files
@@ -363,26 +426,45 @@ def auto_fulfill_missing_requirements(
             downloaded.append("openCOSMO-RS continuum solvation solver (opencosmorspy)")
 
     # 4. NIST VT-2005 + UD-2017 COSMO-SAC sigma profiles
-    if git_bin and not _env_disabled("VCW_VT2005_DIR", "VCW_DISABLE_VT2005_AUTODETECT"):
+    if not _env_disabled("VCW_VT2005_DIR", "VCW_DISABLE_VT2005_AUTODETECT"):
         if not _vt2005_profiles_present(workspace_root, vault_dir):
             print("Checking COSMO-SAC profiles: missing, downloading NIST VT-2005 and UD-2017 profiles...")
             user_vt_idx = vault_dir / "COSMOSAC" / "profiles" / "VT2005" / "Sigma_Profile_Database_Index_v2.txt"
-            if (
-                _sparse_clone_profiles(git_bin, COSMOSAC_GIT_URL, vault_dir / "COSMOSAC", ["profiles/VT2005", "profiles/UD"])
+            cloned_vt = bool(
+                git_bin
+                and _sparse_clone_profiles(git_bin, COSMOSAC_GIT_URL, vault_dir / "COSMOSAC", ["profiles/VT2005", "profiles/UD"])
                 and user_vt_idx.is_file()
-            ):
+            )
+            if not cloned_vt:
+                vt_tar_url = os.environ.get(
+                    "VCW_COSMOSAC_TAR_URL", "https://github.com/usnistgov/COSMOSAC/archive/refs/heads/master.tar.gz"
+                )
+                cloned_vt = _archive_download_profiles(vt_tar_url, vault_dir / "COSMOSAC", ["profiles/VT2005", "profiles/UD"]) and user_vt_idx.is_file()
+            if cloned_vt:
                 downloaded.append("NIST VT-2005 and UD-2017 COSMO-SAC sigma profiles")
 
     # 5. TU Hamburg ORCA .orcacosmo reference profiles for openCOSMO-RS
-    if git_bin and not _env_disabled("VCW_ORCACOSMO_DIR", "VCW_DISABLE_ORCA_AUTODETECT"):
+    if not _env_disabled("VCW_ORCACOSMO_DIR", "VCW_DISABLE_ORCA_AUTODETECT"):
         if not _orcacosmo_profiles_present(workspace_root, vault_dir):
             print("Checking ORCA .orcacosmo profiles: missing, downloading TU Hamburg reference profiles...")
             user_orca_dir = vault_dir / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
-            if (
-                _sparse_clone_profiles(git_bin, OPENCOSMORS_GIT_URL, vault_dir / "openCOSMO-RS_py", ["tests/COSMO_ORCA"])
+            cloned_orca = bool(
+                git_bin
+                and _sparse_clone_profiles(git_bin, OPENCOSMORS_GIT_URL, vault_dir / "openCOSMO-RS_py", ["tests/COSMO_ORCA"])
                 and user_orca_dir.is_dir()
                 and any(user_orca_dir.rglob("*.orcacosmo"))
-            ):
+            )
+            if not cloned_orca:
+                orca_tar_url = os.environ.get(
+                    "VCW_OPENCOSMORS_TAR_URL",
+                    "https://github.com/TUHH-TVT/openCOSMO-RS_py/archive/refs/heads/master.tar.gz",
+                )
+                cloned_orca = (
+                    _archive_download_profiles(orca_tar_url, vault_dir / "openCOSMO-RS_py", ["tests/COSMO_ORCA"])
+                    and user_orca_dir.is_dir()
+                    and any(user_orca_dir.rglob("*.orcacosmo"))
+                )
+            if cloned_orca:
                 downloaded.append("TU Hamburg ORCA .orcacosmo solvation reference profiles")
 
     # 6. Optional GROMACS host binary when launched directly without platform shell script
