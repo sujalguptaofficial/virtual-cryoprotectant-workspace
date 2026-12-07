@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -509,3 +510,405 @@ def test_frontend_stage3_cocktail_and_viscosity_vm_flow(
         check=False,
     )
     assert proc.returncode == 0, f"Stage 3/4 viscosity & cocktail VM test failed ({proc.returncode}):\n{proc.stderr}"
+
+
+def test_lightweight_console_bars_and_cocktail_thermal_viewer_dropdown_regressions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    html_text = (REPO_ROOT / "vcw" / "static" / "index.html").read_text(encoding="utf-8")
+    js_text = (REPO_ROOT / "vcw" / "static" / "app.js").read_text(encoding="utf-8")
+
+    # 1. Every <details> across Stages 1 to 4 is collapsed by default (no 'open' attribute), and 'Uncut' is removed
+    expected_details_ids = (
+        "stage1-quarantine-details",
+        "stage1-console-details",
+        "stage2-console-details",
+        "stage3-gmx-log-details",
+        "stage4-calibration-details",
+        "stage4-cv-details",
+        "stage4-console-details",
+    )
+    for det_id in expected_details_ids:
+        det_match = re.search(rf'<details[^>]+id="{det_id}"[^>]*>', html_text)
+        assert det_match is not None, f"Missing <details id='{det_id}'>"
+        assert not re.search(r"\bopen\b", det_match.group(0)), f"{det_id} must stay collapsed until clicked"
+
+    assert "uncut" not in html_text.lower()
+    assert "uncut" not in js_text.lower()
+    assert '<span id="s3-log-title">GROMACS console output</span>' in html_text
+
+    # 2. Backend console_log across Stages 1, 2, 4, and custom mix contains real engine diagnostics and zero host paths
+    ctx = make_isolated_app(tmp_path, monkeypatch)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+    forbidden_paths = decode_hex_tokens(EXTERNAL_LOCAL_PATH_HEX)
+
+    demo = client.get("/api/demo-data").json()
+    s1 = client.post("/api/pipeline/stage1", json={"csv_text": demo["demo_vendor_catalog_csv"]}).json()
+    assert "=== Stage 1: RDKit catalog curation" in s1["console_log"]
+    assert "[RETAINED]" in s1["console_log"]
+    assert "[QUARANTINED]" in s1["console_log"]
+
+    s2 = client.post("/api/pipeline/stage2", json={"candidates": s1["candidates"]}).json()
+    assert "=== Stage 2: continuum solvation thermodynamics ===" in s2["console_log"]
+    assert "[SOLVED]" in s2["console_log"]
+    assert "Ternary cocktail complexation" in s2["console_log"]
+
+    s4 = client.post(
+        "/api/pipeline/stage4",
+        json={"candidates": s1["candidates"], "solvation_records": s2["records"]},
+    ).json()
+    assert "[Stage 4] LightGBM " in s4["console_log"]
+    assert "96-well plate layout: 96 wells" in s4["console_log"]
+    assert "oof_roc_auc=" in s4["console_log"] and "oof_brier=" in s4["console_log"]
+    assert "unavailable (None)" not in s4["console_log"]
+
+    s4_custom = client.post(
+        "/api/pipeline/stage4/score-mix",
+        json={
+            "penetrating_cpa_name": "Dimethyl sulfoxide",
+            "penetrating_cpa_pct": 24.0,
+            "amide_modulator_name": "Formamide",
+            "amide_modulator_pct": 14.0,
+            "extracellular_sugar_name": "D-(+)-Trehalose",
+            "extracellular_sugar_pct": 6.0,
+            "candidates": s1["candidates"],
+            "solvation_records": s2["records"],
+        },
+    ).json()
+    assert "[Stage 4 Custom Mix]" in s4_custom["console_log"]
+
+    for log_blob in (s1["console_log"], s2["console_log"], s4["console_log"], s4_custom["console_log"]):
+        for tok in forbidden_paths:
+            assert tok not in log_blob.lower()
+
+    # 3. 3D cocktail viewer round-robin sampling & PBC unwrapping: Low-viscosity amide mix shows BOTH CPA and amide
+    r_amide_mix = client.post(
+        "/api/pipeline/stage3/cocktail-md",
+        json={
+            "penetrating_cpa_name": "Ethylene glycol",
+            "penetrating_cpa_smiles": "OCCO",
+            "penetrating_cpa_pct": 30.0,
+            "amide_modulator_name": "Formamide",
+            "amide_modulator_smiles": "NC=O",
+            "amide_modulator_pct": 18.0,
+            "extracellular_sugar_name": "None",
+            "extracellular_sugar_pct": 0.0,
+            "water_pct": 52.0,
+            "box_nm": 2.6,
+            "run_gmx_md": False,
+        },
+    )
+    assert r_amide_mix.status_code == 200
+    ck_amide = r_amide_mix.json()
+    sol_atoms = ck_amide["viewer_3d"]["solute_atoms"]
+    sol_bonds = ck_amide["viewer_3d"]["solute_bonds"]
+    role_counts: dict[str, int] = {}
+    for atom_row in sol_atoms:
+        role_tag = str(atom_row[5])
+        role_counts[role_tag] = role_counts.get(role_tag, 0) + 1
+    assert role_counts.get("penetrating_cpa", 0) >= 60
+    assert role_counts.get("amide_modulator", 0) >= 60
+    for a_idx, b_idx, _order in sol_bonds:
+        dx = sol_atoms[a_idx][1] - sol_atoms[b_idx][1]
+        dy = sol_atoms[a_idx][2] - sol_atoms[b_idx][2]
+        dz = sol_atoms[a_idx][3] - sol_atoms[b_idx][3]
+        assert math.sqrt(dx * dx + dy * dy + dz * dz) < 2.15
+
+    # 4. Live GROMACS 253.15 K NVT+NPT thermal & density convergence on default Trehalose-stabilized glass preset
+    gmx_bin = shutil.which("gmx") or ("/opt/homebrew/bin/gmx" if Path("/opt/homebrew/bin/gmx").is_file() else None)
+    if gmx_bin is not None:
+        r_tre_253 = client.post(
+            "/api/pipeline/stage3/cocktail-md",
+            json={
+                "penetrating_cpa_name": "Dimethyl sulfoxide",
+                "penetrating_cpa_smiles": "CS(C)=O",
+                "penetrating_cpa_pct": 24.0,
+                "amide_modulator_name": "Formamide",
+                "amide_modulator_smiles": "NC=O",
+                "amide_modulator_pct": 14.0,
+                "extracellular_sugar_name": "D-(+)-Trehalose",
+                "extracellular_sugar_pct": 6.0,
+                "water_pct": 56.0,
+                "box_nm": 2.6,
+                "temp_k": 253.15,
+                "npt_steps": 250,
+                "run_gmx_md": True,
+            },
+        )
+        assert r_tre_253.status_code == 200
+        md_253 = r_tre_253.json()
+        assert md_253["gmx_md_executed"] is True
+        assert md_253["npt_temperature_k"] is not None
+        assert 246.0 <= md_253["npt_temperature_k"] <= 260.0
+        assert md_253["npt_density_kg_m3"] is not None
+        assert 1005.0 <= md_253["npt_density_kg_m3"] <= 1250.0
+        assert "=== gmx mdrun -deffnm nvt" in md_253["gmx_terminal_log"]
+        assert "=== gmx mdrun -deffnm npt" in md_253["gmx_terminal_log"]
+        assert "A. Bondi" in md_253["gmx_terminal_log"]
+        assert "seamlessly" not in md_253["gmx_terminal_log"].lower()
+        assert "[ atomtypes ]" in md_253["itp_content"] and "[ moleculetype ]" in md_253["itp_content"]
+        assert abs(md_253["actual_box_wt_pct"]["TIP4P/Ice H2O"] - 56.0) <= 1.0
+        for tok in forbidden_paths:
+            assert tok not in md_253["gmx_terminal_log"].lower()
+
+        # Preset 2 (Low-viscosity amide mix: 30% EG + 18% Formamide + 52% H2O) must equilibrate above pure water density
+        r_amide_live = client.post(
+            "/api/pipeline/stage3/cocktail-md",
+            json={
+                "penetrating_cpa_name": "Ethylene glycol",
+                "penetrating_cpa_smiles": "OCCO",
+                "penetrating_cpa_pct": 30.0,
+                "amide_modulator_name": "Formamide",
+                "amide_modulator_smiles": "NC=O",
+                "amide_modulator_pct": 18.0,
+                "extracellular_sugar_name": "None",
+                "extracellular_sugar_pct": 0.0,
+                "water_pct": 52.0,
+                "box_nm": 2.6,
+                "temp_k": 253.15,
+                "npt_steps": 250,
+                "run_gmx_md": True,
+            },
+        )
+        assert r_amide_live.status_code == 200
+        md_amide_live = r_amide_live.json()
+        assert 246.0 <= md_amide_live["npt_temperature_k"] <= 260.0
+        assert 1008.0 <= md_amide_live["npt_density_kg_m3"] <= 1200.0
+        assert abs(md_amide_live["actual_box_wt_pct"]["Ethylene glycol"] - 30.0) <= 1.5
+        assert abs(md_amide_live["actual_box_wt_pct"]["Formamide"] - 18.0) <= 1.5
+        assert abs(md_amide_live["actual_box_wt_pct"]["TIP4P/Ice H2O"] - 52.0) <= 1.5
+
+        # High-amide multi-solute recipe (20% EG + 45% Formamide + 10% Trehalose + 25% H2O) scales all species uniformly
+        r_hi_amide = client.post(
+            "/api/pipeline/stage3/cocktail-md",
+            json={
+                "penetrating_cpa_name": "Ethylene glycol",
+                "penetrating_cpa_smiles": "OCCO",
+                "penetrating_cpa_pct": 20.0,
+                "amide_modulator_name": "Formamide",
+                "amide_modulator_smiles": "NC=O",
+                "amide_modulator_pct": 45.0,
+                "extracellular_sugar_name": "D-(+)-Trehalose",
+                "extracellular_sugar_pct": 10.0,
+                "water_pct": 25.0,
+                "box_nm": 2.6,
+                "temp_k": 253.15,
+                "npt_steps": 250,
+                "run_gmx_md": True,
+            },
+        )
+        assert r_hi_amide.status_code == 200
+        md_hi_amide = r_hi_amide.json()
+        assert abs(md_hi_amide["actual_box_wt_pct"]["Ethylene glycol"] - 20.0) <= 2.5
+        assert abs(md_hi_amide["actual_box_wt_pct"]["Formamide"] - 45.0) <= 2.5
+        assert abs(md_hi_amide["actual_box_wt_pct"]["D-(+)-Trehalose"] - 10.0) <= 2.5
+        assert abs(md_hi_amide["actual_box_wt_pct"]["TIP4P/Ice H2O"] - 25.0) <= 2.5
+        assert 1020.0 <= md_hi_amide["npt_density_kg_m3"] <= 1250.0
+        # Verify single-solute live GROMACS log emits GROMACS's native Bondi (1964) van der Waals radii citation
+        s3_live = client.post(
+            "/api/pipeline/stage3",
+            json={"candidates": s1["candidates"][:1], "run_gmx_solvate": True},
+        ).json()
+        assert "A. Bondi" in s3_live["records"][0]["gmx_terminal_log"]
+        assert "van der Waals Volumes and Radii" in s3_live["records"][0]["gmx_terminal_log"]
+        # Verify unwrapped intramolecular bonds after real GROMACS periodic boundary trajectories
+        md_atoms = md_253["viewer_3d"]["solute_atoms"]
+        for a_idx, b_idx, _order in md_253["viewer_3d"]["solute_bonds"]:
+            dx = md_atoms[a_idx][1] - md_atoms[b_idx][1]
+            dy = md_atoms[a_idx][2] - md_atoms[b_idx][2]
+            dz = md_atoms[a_idx][3] - md_atoms[b_idx][3]
+            assert math.sqrt(dx * dx + dy * dy + dz * dz) < 2.25
+
+    # 5. Frontend Node VM check: Stage 1/2/3/4 console bars stay closed, populate logs, copy cleanly, and handle 'None' dropdown
+    node_bin = shutil.which("node")
+    if node_bin is not None:
+        sys_status = client.get("/api/system/status").json()
+        s3 = client.post("/api/pipeline/stage3", json={"candidates": s1["candidates"][:2], "run_gmx_solvate": False}).json()
+        payload_path = tmp_path / "console_vm_payloads.json"
+        payload_path.write_text(
+            json.dumps(
+                {
+                    "sys_status": sys_status,
+                    "demo": demo,
+                    "s1": s1,
+                    "s2": s2,
+                    "s3": s3,
+                    "ck": ck_amide,
+                    "s4": s4,
+                    "s4_custom": s4_custom,
+                }
+            ),
+            encoding="utf-8",
+        )
+        vm_code = """
+        const fs = require("fs");
+        const vm = require("vm");
+        const payloads = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+        const html = fs.readFileSync("vcw/static/index.html", "utf8");
+        const js = fs.readFileSync("vcw/static/app.js", "utf8");
+        const elements = {};
+        const listeners = {};
+        const postedCocktailBodies = [];
+        let lastCopied = "";
+        function makeEl(id) {
+          return {
+            id, value: "", textContent: "", innerHTML: "", className: "", title: "",
+            open: false, options: [], selectedOptions: [],
+            hidden: id.endsWith("-modal") || id === "code-drawer",
+            disabled: false, checked: false, files: [], style: {}, attrs: {}, children: [],
+            get firstChild() { return this.children[0] || null; },
+            classList: { _s: new Set(), add(c){this._s.add(c);}, remove(c){this._s.delete(c);}, toggle(c,f){if(f===undefined){this._s.has(c)?this._s.delete(c):this._s.add(c);}else if(f)this._s.add(c);else this._s.delete(c);}, contains(c){return this._s.has(c);} },
+            setAttribute(k, v) { this.attrs[k] = String(v); },
+            getAttribute(k) { return this.attrs[k] || ""; },
+            removeAttribute(k) { delete this.attrs[k]; },
+            appendChild(ch) { this.children.push(ch); return ch; },
+            removeChild(ch) { const i = this.children.indexOf(ch); if (i >= 0) this.children.splice(i, 1); return ch; },
+            remove() {},
+            click() { const fn = listeners[this.id + ":click"]; if (fn) return fn({ preventDefault(){}, stopPropagation(){}, target: this }); },
+            dispatch(ev) { const fn = listeners[this.id + ":" + ev]; if (fn) return fn({ preventDefault(){}, stopPropagation(){}, target: this }); },
+            addEventListener(ev, fn) { listeners[this.id + ":" + ev] = fn; },
+            getBoundingClientRect() { return { left: 0, top: 0, width: 880, height: 380 }; },
+            setPointerCapture() {},
+            getContext() {
+              const noop = () => {};
+              return {
+                setTransform: noop, clearRect: noop, fillRect: noop, beginPath: noop, moveTo: noop,
+                lineTo: noop, stroke: noop, fill: noop, arc: noop, save: noop, restore: noop,
+                translate: noop, rotate: noop, setLineDash: noop, fillText: noop, closePath: noop,
+                measureText: () => ({ width: 40 }),
+                createRadialGradient: () => ({ addColorStop: noop })
+              };
+            }
+          };
+        }
+        for (const m of html.matchAll(/\\bid="([^"]+)"/g)) elements[m[1]] = makeEl(m[1]);
+        elements["s1-max-pen-mw"].value = "180.0";
+        elements["s1-max-logp"].value = "0.5";
+        elements["s1-min-hbonds"].value = "1";
+        elements["s1-max-extra-mw"].value = "600.0";
+        elements["s3-cocktail-preset"].value = "trehalose_glass";
+        elements["s3-ck-cpa-pct"].value = "24.0";
+        elements["s3-ck-amide-pct"].value = "14.0";
+        elements["s3-ck-sugar-pct"].value = "6.0";
+        elements["s4-beta"].value = "1.2";
+        elements["s4-viability-floor"].value = "70.0";
+
+        const sandbox = {
+          console, Math, Number, String, Boolean, Array, Object, Promise, Error, Set, Map, JSON, parseFloat, parseInt, isFinite,
+          setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {}, requestAnimationFrame: () => 1,
+          DOMParser: function() { return { parseFromString: () => ({ querySelector: () => null, querySelectorAll: () => [] }) }; },
+          XMLSerializer: function() { return { serializeToString: () => "<svg/>" }; },
+          FormData: function(){}, Blob: function(){}, URL: { createObjectURL: () => "blob:1", revokeObjectURL: () => {} },
+          navigator: { clipboard: { writeText: async (t) => { lastCopied = t; } } },
+          fetch: async (url, opts) => {
+            let data = {};
+            if (url.includes("/api/system/status")) data = payloads.sys_status;
+            else if (url.includes("/api/demo-data")) data = payloads.demo;
+            else if (url.includes("/api/pipeline/stage1")) data = payloads.s1;
+            else if (url.includes("/api/pipeline/stage2")) data = payloads.s2;
+            else if (url.includes("/api/pipeline/stage3/cocktail-md")) {
+              postedCocktailBodies.push(JSON.parse(opts.body));
+              data = payloads.ck;
+            }
+            else if (url.includes("/api/pipeline/stage3")) data = payloads.s3;
+            else if (url.includes("/api/pipeline/stage4/score-mix")) data = payloads.s4_custom;
+            else if (url.includes("/api/pipeline/stage4")) data = payloads.s4;
+            return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data };
+          },
+          document: {
+            readyState: "complete", hidden: false, documentElement: makeEl("html"), body: makeEl("body"),
+            getElementById(id) { if (!elements[id]) elements[id] = makeEl(id); return elements[id]; },
+            createElement: (t) => makeEl(t), createElementNS: (_ns, t) => makeEl(t),
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            addEventListener: () => {}
+          },
+          window: { devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900, scrollTo: () => {}, matchMedia: () => ({ matches: true }), addEventListener: () => {} }
+        };
+        vm.runInNewContext(js, sandbox);
+        (async () => {
+          await new Promise((r) => setImmediate(r));
+          await new Promise((r) => setImmediate(r));
+
+          await elements["btn-run-stage1"].click();
+          await elements["btn-run-stage2"].click();
+          await elements["btn-run-stage3"].click();
+          await elements["btn-run-stage4"].click();
+
+          if (!elements["s1-console-pre"].textContent.includes("=== Stage 1: RDKit catalog curation")) process.exit(31);
+          if (!elements["s2-console-pre"].textContent.includes("=== Stage 2: continuum solvation thermodynamics ===")) process.exit(32);
+          if (!elements["s4-console-pre"].textContent.includes("[Stage 4] LightGBM")) process.exit(33);
+          if (!elements["s1-log-badge"].textContent.includes("console lines")) process.exit(34);
+          if (!elements["s2-log-badge"].textContent.includes("console lines")) process.exit(35);
+          if (!elements["s4-log-badge"].textContent.includes("console lines")) process.exit(36);
+
+          // Stage 3 title uses 'GROMACS console output: ...' without 'Uncut'
+          if (!elements["s3-log-title"].textContent.startsWith("GROMACS console output:")) process.exit(37);
+          if (elements["s3-log-title"].textContent.toLowerCase().includes("uncut")) process.exit(38);
+
+          // All console <details> remain collapsed (open === false) after pipeline runs
+          for (const dId of ["stage1-console-details", "stage2-console-details", "stage3-gmx-log-details", "stage4-console-details"]) {
+            if (elements[dId].open !== false) process.exit(39);
+          }
+
+          // Copy buttons copy console output cleanly
+          elements["btn-copy-s1-log"].click();
+          if (!lastCopied.includes("=== Stage 1: RDKit catalog curation")) process.exit(40);
+          elements["btn-copy-s2-log"].click();
+          if (!lastCopied.includes("=== Stage 2: continuum solvation thermodynamics ===")) process.exit(41);
+          elements["btn-copy-s4-log"].click();
+          if (!lastCopied.includes("[Stage 4] LightGBM")) process.exit(42);
+
+          // Custom mix scoring appends [Stage 4 Custom Mix] to Stage 4 console output without opening <details>
+          elements["pour-cpa-select"].value = "Dimethyl sulfoxide";
+          elements["pour-cpa"].value = "24";
+          await elements["btn-score-custom-pour"].click();
+          if (!elements["s4-console-pre"].textContent.includes("[Stage 4 Custom Mix]")) process.exit(43);
+          if (elements["stage4-console-details"].open !== false) process.exit(44);
+
+          // Stage 3 cocktail dropdown 'None' zeroes wt%, updates water %, switches preset to stage4_active, and posts valid payload
+          elements["s3-ck-amide-select"].value = "None";
+          elements["s3-ck-amide-select"].dispatch("change");
+          if (elements["s3-ck-amide-pct"].value !== "0.0") process.exit(45);
+          if (elements["s3-ck-water-lbl"].textContent !== "Water 70.0%") process.exit(46);
+          if (elements["s3-cocktail-preset"].value !== "stage4_active") process.exit(47);
+
+          // Selecting a sugar after setting None auto-populates default 6.0 wt%
+          elements["s3-ck-sugar-select"].value = "None";
+          elements["s3-ck-sugar-select"].dispatch("change");
+          if (elements["s3-ck-sugar-pct"].value !== "0.0") process.exit(48);
+          elements["s3-ck-sugar-select"].value = "D-(+)-Trehalose";
+          elements["s3-ck-sugar-select"].dispatch("change");
+          if (elements["s3-ck-sugar-pct"].value !== "6.0") process.exit(49);
+
+          await elements["btn-run-cocktail-md"].click();
+          if (postedCocktailBodies.length !== 1) process.exit(50);
+          if (postedCocktailBodies[0].amide_modulator_name !== "None" || postedCocktailBodies[0].amide_modulator_pct !== 0) process.exit(51);
+          if (postedCocktailBodies[0].npt_steps !== 250) process.exit(52);
+
+          // Typing 0 into a cocktail pct input and blurring ('change') resets its dropdown to 'None'
+          elements["s3-ck-sugar-pct"].value = "0";
+          elements["s3-ck-sugar-pct"].dispatch("change");
+          if (elements["s3-ck-sugar-select"].value !== "None" || elements["s3-ck-sugar-pct"].value !== "0.0") process.exit(53);
+
+          // Selecting a chemical when cpa + amide already sum to 95.0% borrows 5.0 wt% instead of leaving 0.0%
+          elements["s3-ck-cpa-select"].value = "Dimethyl sulfoxide";
+          elements["s3-ck-cpa-pct"].value = "55.0";
+          elements["s3-ck-amide-select"].value = "Formamide";
+          elements["s3-ck-amide-pct"].value = "40.0";
+          elements["s3-ck-sugar-select"].value = "D-(+)-Trehalose";
+          elements["s3-ck-sugar-select"].dispatch("change");
+          if (elements["s3-ck-sugar-pct"].value !== "5.0" || elements["s3-ck-cpa-pct"].value !== "50.0") process.exit(54);
+        })().catch((e) => { console.error(e); process.exit(1); });
+        """
+        vm_runner = tmp_path / "console_vm_runner.js"
+        vm_runner.write_text(vm_code, encoding="utf-8")
+        proc = subprocess.run(
+            [node_bin, str(vm_runner), str(payload_path)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Console & cocktail dropdown VM test failed ({proc.returncode}):\n{proc.stderr}"

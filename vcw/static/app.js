@@ -802,10 +802,10 @@
       key: "cosmo_sac_vt2005",
       title: "COSMO-SAC + NIST VT-2005",
       required: false,
-      role: "Pure-Python COSMO-SAC solver reading local NIST VT-2005 sigma profiles in Stage 2.",
-      install_mac: "mkdir -p \"$HOME/.vcw_local\" && rm -rf \"$HOME/.vcw_local/COSMOSAC\" && git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git \"$HOME/.vcw_local/COSMOSAC\" && git -C \"$HOME/.vcw_local/COSMOSAC\" sparse-checkout set profiles/VT2005",
-      install_linux: "mkdir -p \"$HOME/.vcw_local\" && rm -rf \"$HOME/.vcw_local/COSMOSAC\" && git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git \"$HOME/.vcw_local/COSMOSAC\" && git -C \"$HOME/.vcw_local/COSMOSAC\" sparse-checkout set profiles/VT2005",
-      install_windows: "New-Item -ItemType Directory -Force \"$HOME\\.vcw_local\" | Out-Null; if (Test-Path \"$HOME\\.vcw_local\\COSMOSAC\") { Remove-Item -Recurse -Force \"$HOME\\.vcw_local\\COSMOSAC\" }; git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git \"$HOME\\.vcw_local\\COSMOSAC\"; git -C \"$HOME\\.vcw_local\\COSMOSAC\" sparse-checkout set profiles/VT2005"
+      role: "Pure-Python COSMO-SAC solver reading local NIST VT-2005 and UD sigma profiles in Stage 2.",
+      install_mac: "mkdir -p \"$HOME/.vcw_local\" && rm -rf \"$HOME/.vcw_local/COSMOSAC\" && git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git \"$HOME/.vcw_local/COSMOSAC\" && git -C \"$HOME/.vcw_local/COSMOSAC\" sparse-checkout set profiles/VT2005 profiles/UD",
+      install_linux: "mkdir -p \"$HOME/.vcw_local\" && rm -rf \"$HOME/.vcw_local/COSMOSAC\" && git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git \"$HOME/.vcw_local/COSMOSAC\" && git -C \"$HOME/.vcw_local/COSMOSAC\" sparse-checkout set profiles/VT2005 profiles/UD",
+      install_windows: "New-Item -ItemType Directory -Force \"$HOME\\.vcw_local\" | Out-Null; if (Test-Path \"$HOME\\.vcw_local\\COSMOSAC\") { Remove-Item -Recurse -Force \"$HOME\\.vcw_local\\COSMOSAC\" }; git clone --depth 1 --filter=blob:none --sparse https://github.com/usnistgov/COSMOSAC.git \"$HOME\\.vcw_local\\COSMOSAC\"; git -C \"$HOME\\.vcw_local\\COSMOSAC\" sparse-checkout set profiles/VT2005 profiles/UD"
     },
     {
       key: "opencosmors",
@@ -1379,6 +1379,23 @@
       function (res) { return "Stage 1 complete: " + (res.candidates || []).length + " cryoprotectant candidates retained."; });
   }
 
+  function setStageConsoleOutput(preId, badgeId, feedbackId, logText, fallbackText) {
+    const pre = $(preId);
+    const badge = $(badgeId);
+    const fb = feedbackId ? $(feedbackId) : null;
+    if (fb) fb.textContent = "";
+    if (!pre) return;
+    const text = String(logText || "").trim();
+    if (!text) {
+      pre.textContent = fallbackText;
+      if (badge) badge.textContent = "Ready";
+      return;
+    }
+    pre.textContent = text;
+    const lineCount = text.split(/\r?\n/).length;
+    if (badge) badge.textContent = lineCount + " console lines";
+  }
+
   function renderStage1Result(res) {
     const candidates = res.candidates || [];
     const quarantined = res.quarantined || [];
@@ -1448,6 +1465,13 @@
         );
       }).join("");
     }
+    setStageConsoleOutput(
+      "s1-console-pre",
+      "s1-log-badge",
+      "s1-copy-feedback",
+      res && res.console_log,
+      "Stage 1 RDKit curation complete (" + candidates.length + " retained, " + quarantined.length + " quarantined)."
+    );
   }
 
   /* Stage 2: sigma profiles, COSMO-SAC and openCOSMO-RS */
@@ -1756,6 +1780,13 @@
       }).join("");
     }
 
+    setStageConsoleOutput(
+      "s2-console-pre",
+      "s2-log-badge",
+      "s2-copy-feedback",
+      res && res.console_log,
+      "Stage 2 solvation complete (" + records.length + " binary records, " + ternRows.length + " ternary pairs)."
+    );
     drawSigmaCanvas();
   }
 
@@ -2239,14 +2270,15 @@
     const isCocktail = state.stage3ViewMode === "cocktail" && state.stage3CocktailResult;
     const subj = isCocktail ? state.stage3CocktailResult : getActiveStage3Record();
     if (!subj) {
+      if (titleEl) titleEl.textContent = "GROMACS console output";
       pre.textContent =
-        "Run Stage 3 above to inspect the complete uncut GROMACS solvation (gmx solvate), compilation (gmx grompp), Steepest-Descent PME energy minimization (gmx mdrun), and solute-water energy decomposition (gmx energy) console output.";
+        "Run Stage 3 above to inspect the complete GROMACS solvation (gmx solvate), compilation (gmx grompp), Steepest-Descent PME energy minimization (gmx mdrun), and solute-water energy decomposition (gmx energy) console output.";
       if (badge) badge.textContent = "Waiting for Stage 3 run";
       return;
     }
     const label = isCocktail ? "Concentrated multi-solute cocktail (253.15 K)" : (subj.chemical_name || "Selected solute");
     if (titleEl) {
-      titleEl.textContent = "Uncut GROMACS console output & topology inspector: " + label;
+      titleEl.textContent = "GROMACS console output: " + label;
     }
     const tab = state.stage3InspectorTab || "log";
     let text = "";
@@ -2386,6 +2418,100 @@
     return { cpa: cpa, am: am, sug: sug, wat: wat };
   }
 
+  function handleCocktailBuilderInput(changedId, evType) {
+    let cpa = Math.max(0, parseFloat(($("s3-ck-cpa-pct") && $("s3-ck-cpa-pct").value) || "0") || 0);
+    let am = Math.max(0, parseFloat(($("s3-ck-amide-pct") && $("s3-ck-amide-pct").value) || "0") || 0);
+    let sug = Math.max(0, parseFloat(($("s3-ck-sugar-pct") && $("s3-ck-sugar-pct").value) || "0") || 0);
+
+    if (changedId === "s3-ck-cpa-pct") {
+      if (cpa > 0) ensureNonEmptySoluteSelected("s3-ck-cpa-select");
+      else if (evType === "change") {
+        if ($("s3-ck-cpa-select")) $("s3-ck-cpa-select").value = "None";
+        if ($("s3-ck-cpa-pct")) $("s3-ck-cpa-pct").value = "0.0";
+      }
+    }
+    if (changedId === "s3-ck-amide-pct") {
+      if (am > 0) ensureNonEmptySoluteSelected("s3-ck-amide-select");
+      else if (evType === "change") {
+        if ($("s3-ck-amide-select")) $("s3-ck-amide-select").value = "None";
+        if ($("s3-ck-amide-pct")) $("s3-ck-amide-pct").value = "0.0";
+      }
+    }
+    if (changedId === "s3-ck-sugar-pct") {
+      if (sug > 0) ensureNonEmptySoluteSelected("s3-ck-sugar-select");
+      else if (evType === "change") {
+        if ($("s3-ck-sugar-select")) $("s3-ck-sugar-select").value = "None";
+        if ($("s3-ck-sugar-pct")) $("s3-ck-sugar-pct").value = "0.0";
+      }
+    }
+
+    if (changedId === "s3-ck-cpa-select" && $("s3-ck-cpa-select")) {
+      if ($("s3-ck-cpa-select").value === "None") {
+        cpa = 0;
+        $("s3-ck-cpa-pct").value = "0.0";
+      } else if (cpa <= 0) {
+        const room = Math.max(0, 95.0 - am - sug);
+        if (room >= 0.5) {
+          cpa = Math.min(20.0, room);
+        } else if (am >= sug && am >= 5.0) {
+          am -= 5.0;
+          $("s3-ck-amide-pct").value = am.toFixed(1);
+          cpa = 5.0;
+        } else if (sug >= 5.0) {
+          sug -= 5.0;
+          $("s3-ck-sugar-pct").value = sug.toFixed(1);
+          cpa = 5.0;
+        }
+        $("s3-ck-cpa-pct").value = cpa.toFixed(1);
+      }
+    }
+    if (changedId === "s3-ck-amide-select" && $("s3-ck-amide-select")) {
+      if ($("s3-ck-amide-select").value === "None") {
+        am = 0;
+        $("s3-ck-amide-pct").value = "0.0";
+      } else if (am <= 0) {
+        const room = Math.max(0, 95.0 - cpa - sug);
+        if (room >= 0.5) {
+          am = Math.min(10.0, room);
+        } else if (cpa >= sug && cpa >= 5.0) {
+          cpa -= 5.0;
+          $("s3-ck-cpa-pct").value = cpa.toFixed(1);
+          am = 5.0;
+        } else if (sug >= 5.0) {
+          sug -= 5.0;
+          $("s3-ck-sugar-pct").value = sug.toFixed(1);
+          am = 5.0;
+        }
+        $("s3-ck-amide-pct").value = am.toFixed(1);
+      }
+    }
+    if (changedId === "s3-ck-sugar-select" && $("s3-ck-sugar-select")) {
+      if ($("s3-ck-sugar-select").value === "None") {
+        sug = 0;
+        $("s3-ck-sugar-pct").value = "0.0";
+      } else if (sug <= 0) {
+        const room = Math.max(0, 95.0 - cpa - am);
+        if (room >= 0.5) {
+          sug = Math.min(6.0, room);
+        } else if (cpa >= am && cpa >= 5.0) {
+          cpa -= 5.0;
+          $("s3-ck-cpa-pct").value = cpa.toFixed(1);
+          sug = 5.0;
+        } else if (am >= 5.0) {
+          am -= 5.0;
+          $("s3-ck-amide-pct").value = am.toFixed(1);
+          sug = 5.0;
+        }
+        $("s3-ck-sugar-pct").value = sug.toFixed(1);
+      }
+    }
+
+    if ($("s3-cocktail-preset") && $("s3-cocktail-preset").value !== "stage4_active") {
+      $("s3-cocktail-preset").value = "stage4_active";
+    }
+    syncCocktailWaterLabel();
+  }
+
   function syncCocktailSoluteOptions() {
     const palettes = buildCustomPourPalettes();
     populateSoluteSelect("s3-ck-cpa-select", palettes.cpa, ($("s3-ck-cpa-select") && $("s3-ck-cpa-select").value) || "Dimethyl sulfoxide");
@@ -2487,9 +2613,30 @@
     let cpaName = ($("s3-ck-cpa-select") && $("s3-ck-cpa-select").value) || "None";
     let amName = ($("s3-ck-amide-select") && $("s3-ck-amide-select").value) || "None";
     let sugName = ($("s3-ck-sugar-select") && $("s3-ck-sugar-select").value) || "None";
-    if (pcts.cpa <= 0) cpaName = "None";
-    if (pcts.am <= 0) amName = "None";
-    if (pcts.sug <= 0) sugName = "None";
+    if (pcts.cpa > 0 && cpaName === "None") {
+      showBanner("Choose a penetrating CPA in the dropdown or set its wt% to 0.0.", "error");
+      return false;
+    }
+    if (pcts.am > 0 && amName === "None") {
+      showBanner("Choose an amide modulator in the dropdown or set its wt% to 0.0.", "error");
+      return false;
+    }
+    if (pcts.sug > 0 && sugName === "None") {
+      showBanner("Choose an extracellular sugar in the dropdown or set its wt% to 0.0.", "error");
+      return false;
+    }
+    if (pcts.cpa <= 0) {
+      cpaName = "None";
+      if ($("s3-ck-cpa-select")) $("s3-ck-cpa-select").value = "None";
+    }
+    if (pcts.am <= 0) {
+      amName = "None";
+      if ($("s3-ck-amide-select")) $("s3-ck-amide-select").value = "None";
+    }
+    if (pcts.sug <= 0) {
+      sugName = "None";
+      if ($("s3-ck-sugar-select")) $("s3-ck-sugar-select").value = "None";
+    }
 
     const btn = $("btn-run-cocktail-md");
     state.cocktailBusy = true;
@@ -2513,7 +2660,7 @@
           extracellular_sugar_pct: pcts.sug,
           water_pct: pcts.wat,
           box_nm: 2.6,
-          npt_steps: 150,
+          npt_steps: 250,
           run_gmx_md: canRunMd,
           candidates: stage1Candidates()
         }
@@ -3212,6 +3359,13 @@
     renderStage4RecipesTable(wells);
     const activeWell = getWellById(state.selectedWellId);
     if (activeWell) pourWellIntoVessel(activeWell, true);
+    setStageConsoleOutput(
+      "s4-console-pre",
+      "s4-log-badge",
+      "s4-copy-feedback",
+      res && res.console_log,
+      "Stage 4 complete (" + wells.length + " wells generated)."
+    );
   }
 
   function fmtCwr(val) {
@@ -4118,6 +4272,12 @@
       });
       if (res && res.well) {
         pourWellIntoVessel(res.well, true);
+        if (res.console_log) {
+          const baseLog = (state.stage4Result && state.stage4Result.console_log)
+            ? (state.stage4Result.console_log + "\n\n" + res.console_log)
+            : res.console_log;
+          setStageConsoleOutput("s4-console-pre", "s4-log-badge", "s4-copy-feedback", baseLog, res.console_log);
+        }
         showBanner("Scored custom 100.0 wt% formulation in the cryovial.", "ok");
       }
     } catch (err) {
@@ -4546,8 +4706,11 @@
       applyCocktailPreset(ev.target.value);
     });
     ["s3-ck-cpa-pct", "s3-ck-amide-pct", "s3-ck-sugar-pct"].forEach(function (inpId) {
-      $(inpId).addEventListener("input", syncCocktailWaterLabel);
-      $(inpId).addEventListener("change", syncCocktailWaterLabel);
+      $(inpId).addEventListener("input", function () { handleCocktailBuilderInput(inpId, "input"); });
+      $(inpId).addEventListener("change", function () { handleCocktailBuilderInput(inpId, "change"); });
+    });
+    ["s3-ck-cpa-select", "s3-ck-amide-select", "s3-ck-sugar-select"].forEach(function (selId) {
+      $(selId).addEventListener("change", function () { handleCocktailBuilderInput(selId, "change"); });
     });
     $("btn-run-cocktail-md").addEventListener("click", executeCocktailSimulation);
     $("btn-view-cocktail-3d").addEventListener("click", function () {
@@ -4568,12 +4731,38 @@
       const tabBtn = ev.target && ev.target.closest ? ev.target.closest("[data-s3-tab]") : null;
       if (tabBtn) setStage3InspectorTab(tabBtn.getAttribute("data-s3-tab"));
     });
+    function copyTextWithFeedback(txt, feedbackId, okMsg) {
+      if (!txt) return;
+      const fbEl = feedbackId ? $(feedbackId) : null;
+      if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        Promise.resolve(navigator.clipboard.writeText(txt)).then(
+          function () {
+            if (fbEl) fbEl.textContent = okMsg;
+          },
+          function () {
+            if (fbEl) fbEl.textContent = "Select and copy the console text below.";
+          }
+        );
+      } else if (fbEl) {
+        fbEl.textContent = "Select and copy the console text below.";
+      }
+    }
+    [
+      ["btn-copy-s1-log", "s1-console-pre", "s1-copy-feedback", "Copied Stage 1 console output."],
+      ["btn-copy-s2-log", "s2-console-pre", "s2-copy-feedback", "Copied Stage 2 console output."],
+      ["btn-copy-s4-log", "s4-console-pre", "s4-copy-feedback", "Copied Stage 4 console output."]
+    ].forEach(function (entry) {
+      const btnEl = $(entry[0]);
+      if (btnEl) {
+        btnEl.addEventListener("click", function () {
+          const txt = ($(entry[1]) && $(entry[1]).textContent) || "";
+          copyTextWithFeedback(txt, entry[2], entry[3]);
+        });
+      }
+    });
     $("btn-copy-s3-log").addEventListener("click", function () {
       const txt = ($("s3-gmx-log-pre") && $("s3-gmx-log-pre").textContent) || "";
-      if (navigator.clipboard && txt) {
-        navigator.clipboard.writeText(txt);
-        $("s3-copy-feedback").textContent = "Copied active Stage 3 output.";
-      }
+      copyTextWithFeedback(txt, "s3-copy-feedback", "Copied active Stage 3 output.");
     });
     $("s3-shell-radius").addEventListener("input", function (ev) {
       state.viewer3d.shellRadius = parseFloat(ev.target.value) || 0;

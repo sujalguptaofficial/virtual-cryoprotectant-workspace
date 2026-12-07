@@ -966,6 +966,81 @@ def evaluate_solvation_stage(
     else:
         engine_mode = "pending_external_qc"
 
+    def _safe_src(raw_src: Any) -> str:
+        s = str(raw_src or "").strip()
+        if not s:
+            return "none"
+        return Path(s.replace("\\", "/")).name if ("/" in s or "\\" in s) else s
+
+    temps_str = ", ".join(f"{t:.2f} K" for t in eval_temps)
+    console_lines: list[str] = [
+        "=== Stage 2: continuum solvation thermodynamics ===",
+        (
+            f"Engines: COSMO-SAC (Lin & Sandler 2002, NIST VT-2005 / UD-2017)="
+            f"{'ready' if water_vt is not None else 'no_profiles'} | "
+            f"openCOSMO-RS (openCOSMORS24a)="
+            f"{'ready' if (engine is not None and water_orca is not None) else ('solver_only' if engine is not None else 'not_installed')}"
+        ),
+        f"Grid: 51 bins (-0.0250 to +0.0250 e/A^2) | binary x_solute={x_solute:.3f} | T=[{temps_str}]",
+    ]
+    if water_areas_dict is not None:
+        console_lines.append(
+            f"Water reference ({_safe_src(water_sigma_source)}): "
+            f"total={water_areas_dict['total_area_a2']:.2f} A^2 "
+            f"(HBD={water_areas_dict['hbd_area_a2']:.2f}, "
+            f"NP={water_areas_dict['nonpolar_area_a2']:.2f}, "
+            f"HBA={water_areas_dict['hba_area_a2']:.2f} A^2)"
+        )
+    for w_msg in warnings_out:
+        safe_warn = re.sub(r"/(?:Users|home)/[^\s:/'\"]+", "<user_home>", str(w_msg))
+        safe_warn = re.sub(r"/(?:private/)?var/folders/[^\s:'\"]+", "<orca_sandbox>", safe_warn)
+        safe_warn = re.sub(r"/tmp/vcw_[^\s:'\"]+", "<orca_sandbox>", safe_warn)
+        console_lines.append(f"[WARN] {safe_warn}")
+    console_lines.append("--- Binary aqueous activity coefficients ln(gamma_solute) ---")
+    for r in records:
+        st = r["status"]
+        if st == "pending_external_qc":
+            console_lines.append(
+                f"[PENDING] {r['catalog_id']} ({r['chemical_name']} | {r['canonical_smiles']}) -> "
+                f"no cached sigma profile; exported ORCA 6 deck {r['orca_inp_filename']}"
+            )
+        else:
+            sac_txt = (
+                f"{r['cosmo_sac_ln_gamma_298k']:+.4f} / {r['cosmo_sac_ln_gamma_253k']:+.4f}"
+                if r["cosmo_sac_ln_gamma_298k"] is not None and r["cosmo_sac_ln_gamma_253k"] is not None
+                else "n/a"
+            )
+            crs_txt = (
+                f"{r['opencosmors_ln_gamma_298k']:+.4f} / {r['opencosmors_ln_gamma_253k']:+.4f}"
+                if r["opencosmors_ln_gamma_298k"] is not None and r["opencosmors_ln_gamma_253k"] is not None
+                else "n/a"
+            )
+            console_lines.append(
+                f"[SOLVED]  {r['catalog_id']} ({r['chemical_name']}) [{_safe_src(r['profile_source'])}] -> "
+                f"areas={r['hbd_area_a2']:.1f}/{r['nonpolar_area_a2']:.1f}/{r['hba_area_a2']:.1f} A^2 | "
+                f"COSMO-SAC(298/253 K)={sac_txt} | openCOSMO-RS(298/253 K)={crs_txt}"
+            )
+    tern_w = round(100.0 - float(ternary_cpa_wt_pct) - float(ternary_amide_wt_pct), 1)
+    tern_ver = sum(1 for t in ternary_cocktails if t["status"] != "pending_external_qc")
+    console_lines.append(
+        f"--- Ternary cocktail complexation ({ternary_cpa_wt_pct:.1f} wt% CPA + "
+        f"{ternary_amide_wt_pct:.1f} wt% amide + {tern_w:.1f} wt% water at 253.15 K): "
+        f"{tern_ver}/{len(ternary_cocktails)} verified ---"
+    )
+    for t in ternary_cocktails:
+        if t["status"] != "pending_external_qc" and t["ln_gamma_cpa_253k"] is not None:
+            console_lines.append(
+                f"[{t['cocktail_id']}] {t['penetrating_cpa_name']} + {t['amide_modulator_name']} ({t['status']}) -> "
+                f"ln(g_CPA)={t['ln_gamma_cpa_253k']:+.4f}, ln(g_amide)={t['ln_gamma_amide_253k']:+.4f}, "
+                f"Delta_ln(g_CPA)={t['synergy_delta_lng_cpa_253k']:+.4f}, "
+                f"a_w={t['water_activity_253k']:.4f}, G^E/RT={t['excess_gibbs_ge_rt_253k']:+.4f}"
+            )
+    console_lines.append(
+        f"=== Summary: {len(records)} solutes evaluated "
+        f"(COSMO-SAC={counts['cosmo_sac_vt2005']}, openCOSMO-RS={counts['opencosmors_orca']}, "
+        f"pending={counts['pending_external_qc']}) ==="
+    )
+
     return {
         "engine_mode": engine_mode,
         "opencosmors_available": engine is not None,
@@ -982,6 +1057,7 @@ def evaluate_solvation_stage(
         "water_sigma_profile_source": water_sigma_source,
         "water_areas_a2": water_areas_dict,
         "warnings": warnings_out,
+        "console_log": "\n".join(console_lines),
         "records": records,
         "candidates": records,
         "ternary_cocktails": ternary_cocktails,

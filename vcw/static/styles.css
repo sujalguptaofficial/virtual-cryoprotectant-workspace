@@ -1206,17 +1206,47 @@ body[data-locked="true"] .workspace-gate-wrap {
 }
 
 .audit-summary {
-  padding: 14px 20px;
+  padding: 13px 18px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-weight: 600;
-  font-size: 0.98rem;
+  font-size: 0.95rem;
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-hairline);
   gap: 10px;
   flex-wrap: wrap;
+  list-style: none;
+  user-select: none;
+}
+
+.audit-summary::-webkit-details-marker {
+  display: none;
+}
+
+details.audit-details:not([open]) > .audit-summary {
+  padding: 11px 18px;
+  border-bottom-color: transparent;
+}
+
+.audit-summary > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.audit-summary > span:first-child::before {
+  content: "\25B8";
+  display: inline-block;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+details.audit-details[open] > .audit-summary > span:first-child::before {
+  transform: rotate(90deg);
+  color: var(--ink-primary);
 }
 
 .audit-summary-right {
@@ -1847,6 +1877,10 @@ body[data-locked="true"] .workspace-gate-wrap {
   background: #ffffff;
   border-bottom: 1px solid var(--border-hairline);
   flex-wrap: wrap;
+}
+
+.s3-inspector-bar-end {
+  justify-content: flex-end;
 }
 
 .s3-terminal-pre {

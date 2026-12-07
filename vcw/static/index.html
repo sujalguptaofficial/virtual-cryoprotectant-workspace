@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,SOFT,WONK,wght@9..144,50,0,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=1.9.1">
+  <link rel="stylesheet" href="/static/styles.css?v=1.9.3">
 </head>
 <body data-locked="true">
   <canvas id="cryo-ambient-canvas" aria-hidden="true"></canvas>
@@ -186,7 +186,7 @@
             </div>
           </div>
 
-          <details id="stage1-quarantine-details" class="card audit-details" open>
+          <details id="stage1-quarantine-details" class="card audit-details">
             <summary class="audit-summary">
               <span>Quarantined compounds audit log</span>
               <div class="audit-summary-right">
@@ -211,6 +211,22 @@
                 </tbody>
               </table>
             </div>
+          </details>
+
+          <details id="stage1-console-details" class="card audit-details">
+            <summary class="audit-summary">
+              <span id="s1-log-title">RDKit console output</span>
+              <div class="audit-summary-right">
+                <span class="pill-count mono" id="s1-log-badge">Waiting for Stage 1 run</span>
+              </div>
+            </summary>
+            <div class="s3-inspector-bar s3-inspector-bar-end">
+              <div class="inline-actions">
+                <span class="muted-meta" id="s1-copy-feedback"></span>
+                <button type="button" id="btn-copy-s1-log" class="btn btn-outline btn-xs">Copy console output</button>
+              </div>
+            </div>
+            <pre id="s1-console-pre" class="code-pre s3-terminal-pre">Run Stage 1 above to inspect the RDKit catalog normalization, SMARTS and PAINS hazard screening, and physicochemical classification console output.</pre>
           </details>
         </section>
 
@@ -377,6 +393,22 @@
               </table>
             </div>
           </div>
+
+          <details id="stage2-console-details" class="card audit-details">
+            <summary class="audit-summary">
+              <span id="s2-log-title">COSMO-SAC &amp; openCOSMO-RS console output</span>
+              <div class="audit-summary-right">
+                <span class="pill-count mono" id="s2-log-badge">Waiting for Stage 2 run</span>
+              </div>
+            </summary>
+            <div class="s3-inspector-bar s3-inspector-bar-end">
+              <div class="inline-actions">
+                <span class="muted-meta" id="s2-copy-feedback"></span>
+                <button type="button" id="btn-copy-s2-log" class="btn btn-outline btn-xs">Copy console output</button>
+              </div>
+            </div>
+            <pre id="s2-console-pre" class="code-pre s3-terminal-pre">Run Stage 2 above to inspect the Klamt surface-charge integration, binary COSMO-SAC and openCOSMO-RS ln(gamma), and 253.15 K ternary cocktail complexation console output.</pre>
+          </details>
         </section>
 
         <!-- STAGE 3 -->
@@ -531,8 +563,8 @@
           <div class="card" id="stage3-cocktail-card">
             <div class="card-header-split">
               <div>
-                <h3 class="card-section-title">Concentrated <code>100.0 wt%</code> multi-solute recipe simulator (viscosity, <code>Tg</code>, and <code>253.15 K</code> GROMACS NPT)</h3>
-                <p class="helper-note" id="s3-cocktail-caption">Single-molecule solvation shows dilute hydration, whereas real vitrification happens in <code>40 to 58 wt%</code> multi-solute mixtures. Pick a preset or enter any <code>100.0 wt%</code> recipe below to compute recipe viscosity (<code>25 C</code> and <code>-20 C</code>), multi-component Gordon-Taylor <code>Tg</code>, and pack a stoichiometric multi-molecule <code>TIP4P/Ice</code> box for live <code>253.15 K</code> GROMACS Steepest-Descent + NPT equilibration.</p>
+                <h3 class="card-section-title">Concentrated multi-solute recipe simulator (<code>CPA + amide + sugar + water = 100.0 wt%</code>, <code>253.15 K</code> GROMACS NPT)</h3>
+                <p class="helper-note" id="s3-cocktail-caption">Single-molecule solvation shows dilute hydration, whereas real vitrification happens in <code>40 to 58 wt%</code> multi-solute aqueous mixtures. Pick a preset or enter any mass-balanced <code>100.0 wt%</code> recipe below to compute recipe viscosity (<code>25 C</code> and <code>-20 C</code>), multi-component Gordon-Taylor <code>Tg</code>, and pack a stoichiometric multi-molecule <code>TIP4P/Ice</code> box for live <code>253.15 K</code> GROMACS Steepest-Descent + NVT/NPT equilibration.</p>
               </div>
               <div class="inline-actions">
                 <button type="button" id="btn-run-cocktail-md" class="btn btn-primary btn-sm">Simulate recipe in GROMACS (253 K)</button>
@@ -603,9 +635,9 @@
             </div>
           </div>
 
-          <details id="stage3-gmx-log-details" class="card audit-details" open>
+          <details id="stage3-gmx-log-details" class="card audit-details">
             <summary class="audit-summary">
-              <span id="s3-log-title">Uncut GROMACS console output &amp; topology file inspector</span>
+              <span id="s3-log-title">GROMACS console output</span>
               <div class="audit-summary-right">
                 <span class="pill-count mono" id="s3-log-badge">Waiting for Stage 3 run</span>
               </div>
@@ -623,7 +655,7 @@
                 <button type="button" id="btn-copy-s3-log" class="btn btn-outline btn-xs">Copy active view</button>
               </div>
             </div>
-            <pre id="s3-gmx-log-pre" class="code-pre s3-terminal-pre">Run Stage 3 above to inspect the complete uncut GROMACS solvation (gmx solvate), compilation (gmx grompp), Steepest-Descent PME energy minimization (gmx mdrun), and solute-water energy decomposition (gmx energy) console output.</pre>
+            <pre id="s3-gmx-log-pre" class="code-pre s3-terminal-pre">Run Stage 3 above to inspect the complete GROMACS solvation (gmx solvate), compilation (gmx grompp), Steepest-Descent PME energy minimization (gmx mdrun), and solute-water energy decomposition (gmx energy) console output.</pre>
           </details>
         </section>
 
@@ -1037,6 +1069,22 @@
               <p class="helper-note" id="s4-viability-status"></p>
             </div>
           </details>
+
+          <details id="stage4-console-details" class="card audit-details">
+            <summary class="audit-summary">
+              <span id="s4-log-title">LightGBM &amp; biophysics console output</span>
+              <div class="audit-summary-right">
+                <span class="pill-count mono" id="s4-log-badge">Waiting for Stage 4 run</span>
+              </div>
+            </summary>
+            <div class="s3-inspector-bar s3-inspector-bar-end">
+              <div class="inline-actions">
+                <span class="muted-meta" id="s4-copy-feedback"></span>
+                <button type="button" id="btn-copy-s4-log" class="btn btn-outline btn-xs">Copy console output</button>
+              </div>
+            </div>
+            <pre id="s4-console-pre" class="code-pre s3-terminal-pre">Run Stage 4 above to inspect the 5-seed LightGBM calibration, Kleinhans 2P osmotic excursion bounds, Hopkins 2012 CWR scaling, and 96-well zone synthesis console output.</pre>
+          </details>
         </section>
       </main>
 
@@ -1141,6 +1189,6 @@
     </aside>
   </div>
 
-  <script src="/static/app.js?v=1.9.1" defer></script>
+  <script src="/static/app.js?v=1.9.3" defer></script>
 </body>
 </html>

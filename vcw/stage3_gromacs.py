@@ -511,6 +511,7 @@ def _build_equilibration_mdp(chemical_name: str, ref_temp_k: float = 253.15) -> 
             "nstlist                 = 20",
             "rcoulomb                = 1.0",
             "rvdw                    = 1.0",
+            "DispCorr                = EnerPres",
             "coulombtype             = PME",
             "tcoupl                  = V-rescale",
             "tc-grps                 = System",
@@ -586,6 +587,7 @@ def _build_ligand_gromacs_topology(
         sym = atom.GetSymbol()
         z_num = int(atom.GetAtomicNum())
         mass = float(atom.GetMass())
+        is_polar_h = sym == "H" and any(n.GetSymbol() in {"O", "N", "S"} for n in atom.GetNeighbors())
         if mmff_props is not None:
             mtype = int(mmff_props.GetMMFFAtomType(i))
             atype = f"m_{sym.lower()}_{mtype}"
@@ -593,10 +595,17 @@ def _build_ligand_gromacs_topology(
             r_star_a = float(vdw[2]) if (vdw and float(vdw[2]) > 0.0) else _UFF_LJ_FALLBACK.get(sym, (3.6, 0.08))[0]
             eps_kcal = float(vdw[3]) if (vdw and float(vdw[3]) >= 0.0) else _UFF_LJ_FALLBACK.get(sym, (3.6, 0.08))[1]
         else:
-            atype = f"u_{sym.lower()}_{atom.GetDegree()}"
+            h_tag = "hp" if is_polar_h else sym.lower()
+            atype = f"u_{h_tag}_{atom.GetDegree()}"
             r_star_a, eps_kcal = _UFF_LJ_FALLBACK.get(sym, (3.6, 0.08))
-        sigma_nm = (r_star_a / two_sixth) * 0.1
-        eps_kj = eps_kcal * kcal_to_kj
+        if is_polar_h:
+            # Condensed-phase 12-6 LJ polar H-bond donor core (GAFF hn/ho scale) allows physical ~1.8 A
+            # O-H...O and N-H...O hydrogen bonding while preventing unconstrained Steepest-Descent 1/r fusion.
+            sigma_nm = 0.0800
+            eps_kj = 0.0656888
+        else:
+            sigma_nm = (r_star_a / two_sixth) * 0.1
+            eps_kj = eps_kcal * kcal_to_kj
         atomtypes[atype] = (z_num, mass, sigma_nm, eps_kj)
         atom_label = f"{sym}{i + 1}"[:5]
         atom_rows.append((i + 1, atype, 1, res_name, atom_label, i + 1, float(charges[i]), mass))
@@ -1663,12 +1672,47 @@ def simulate_cocktail_md_box(
         water_wt_pct=wat_pct,
     )
 
-    # Target periodic box mass in Daltons at nominal ~1050 kg/m^3 (= 632.3 Da / nm^3)
-    target_box_mass_da = 632.3 * (box_nm**3)
+    # Harmonic partial-specific-volume liquid density estimate (kg/m^3) for stoichiometric box sizing
+    solute_rho_ref: dict[str, float] = {
+        "CS(C)=O": 1100.0,
+        "OCCO": 1113.0,
+        "CC(O)CO": 1036.0,
+        "OCCCO": 1053.0,
+        "OCC(O)CO": 1261.0,
+        "NC=O": 1133.0,
+        "CNC=O": 1000.0,
+        "CN(C)C=O": 948.0,
+        "CC(N)=O": 1159.0,
+        "NC(N)=O": 1320.0,
+    }
+
+    def _est_solute_rho(sp_item: Mapping[str, Any]) -> float:
+        smi_k = str(sp_item["smiles"])
+        if smi_k in solute_rho_ref:
+            return solute_rho_ref[smi_k]
+        mw_v = float(sp_item["mw"])
+        n_oxy = sum(1 for sym_c in sp_item["symbols"] if sym_c == "O")
+        if mw_v >= 175.0 and n_oxy >= 5:
+            return 1480.0
+        return min(max(980.0 + 20.0 * n_oxy + 0.30 * mw_v, 960.0), 1400.0)
+
+    inv_mix_rho = (wat_pct / 100.0) / 998.0 + sum(
+        (sp["wt_pct"] / 100.0) / _est_solute_rho(sp) for sp in active_specs
+    )
+    rho_est_kg_m3 = min(max(1.0 / max(inv_mix_rho, 1e-9), 995.0), 1190.0)
+    da_per_nm3 = rho_est_kg_m3 / 1.66053906660
+    target_box_mass_da = da_per_nm3 * (box_nm**3)
+    raw_counts = [(sp["wt_pct"] / 100.0) * target_box_mass_da / max(sp["mw"], 18.0) for sp in active_specs]
+    # Scale all solutes uniformly when high-concentration low-MW species exceed interactive molecule caps
+    cap_scale = min(1.0, 60.0 / max(max(raw_counts), 1e-6), 100.0 / max(sum(raw_counts), 1e-6))
+    min_cutoff_mass_da = da_per_nm3 * (min(box_nm, 2.05) ** 3)
+    target_box_mass_da = max(min_cutoff_mass_da, target_box_mass_da * cap_scale)
     for sp in active_specs:
         raw_n = (sp["wt_pct"] / 100.0) * target_box_mass_da / max(sp["mw"], 18.0)
-        sp["target_molecules"] = max(1, min(60, int(round(raw_n))))
-    target_waters = max(8, int(round((wat_pct / 100.0) * target_box_mass_da / 18.01528)))
+        sp["target_molecules"] = max(1, int(round(raw_n)))
+    est_solute_da = sum(sp["target_molecules"] * sp["mw"] for sp in active_specs)
+    target_waters = max(8, int(round(est_solute_da * (wat_pct / max(solute_sum, 1e-6)) / 18.01528)))
+    work_box_nm = round(max(2.00, ((est_solute_da + target_waters * 18.01528) / da_per_nm3) ** (1.0 / 3.0)), 3)
 
     gmx_bin = _find_gmx_binary()
     gmx_md_executed = False
@@ -1728,7 +1772,7 @@ def simulate_cocktail_md_box(
             packing_order = sorted(active_specs, key=lambda item: (item["mw"], len(item["symbols"])), reverse=True)
             for idx, sp in enumerate(packing_order, start=1):
                 sgro = tmp_path / f"{sp['res_tag']}.gro"
-                sgro.write_text(_format_solute_gro(sp["mol_3d"], sp["res_tag"], box_nm=box_nm), encoding="utf-8")
+                sgro.write_text(_format_solute_gro(sp["mol_3d"], sp["res_tag"], box_nm=work_box_nm), encoding="utf-8")
                 nxt_gro = tmp_path / f"pack_{idx}.gro"
                 base_flags = [
                     "-ci",
@@ -1736,9 +1780,9 @@ def simulate_cocktail_md_box(
                     "-nmol",
                     str(sp["target_molecules"]),
                     "-try",
-                    "300",
+                    "400",
                     "-scale",
-                    "0.52",
+                    "0.50",
                     "-o",
                     str(nxt_gro),
                 ]
@@ -1748,9 +1792,9 @@ def simulate_cocktail_md_box(
                         "insert-molecules",
                         *base_flags,
                         "-box",
-                        f"{box_nm:.3f}",
-                        f"{box_nm:.3f}",
-                        f"{box_nm:.3f}",
+                        f"{work_box_nm:.3f}",
+                        f"{work_box_nm:.3f}",
+                        f"{work_box_nm:.3f}",
                         "-seed",
                         "42",
                     ]
@@ -1781,7 +1825,7 @@ def simulate_cocktail_md_box(
             if not inserted_counts or cur_gro is None:
                 raise RuntimeError("GROMACS insert-molecules could not pack any solute molecules into the periodic box.")
 
-            # Scale water cap stoichiometrically to the actual packed solute mass so crowded boxes keep target wt%
+            # Scale water cap stoichiometrically to the actual packed solute mass so boxes match target wt%
             actual_solute_mass_da = sum(cnt * sp["mw"] for sp, cnt in inserted_counts)
             stoich_waters = max(
                 8,
@@ -1798,6 +1842,8 @@ def simulate_cocktail_md_box(
                     str(cur_gro),
                     "-cs",
                     "tip4p.gro",
+                    "-scale",
+                    "0.48",
                     "-maxsol",
                     str(stoich_waters),
                     "-o",
@@ -1819,6 +1865,8 @@ def simulate_cocktail_md_box(
                         str(cur_gro),
                         "-cs",
                         "spc216.gro",
+                        "-scale",
+                        "0.48",
                         "-maxsol",
                         str(stoich_waters),
                         "-o",
@@ -1830,7 +1878,8 @@ def simulate_cocktail_md_box(
                     timeout=25,
                     check=True,
                 )
-            log_chunks.append("=== gmx solvate (TIP4P/Ice box packing) ===\n" + "\n".join((solv_run.stderr or "").splitlines()[-12:]))
+            solv_combined = f"{(solv_run.stdout or '')}\n{(solv_run.stderr or '')}".strip()
+            log_chunks.append("=== gmx solvate (TIP4P/Ice box packing) ===\n" + solv_combined)
 
             raw_lines = solv_raw.read_text(encoding="utf-8").splitlines()
             s_lines = raw_lines[2 : 2 + total_solute_atoms]
@@ -1845,7 +1894,7 @@ def simulate_cocktail_md_box(
                     for l in blk[:3]
                 )
                 mw = ow + _TIP4P_ICE_VSITE_WEIGHT * ((hw1 - ow) + (hw2 - ow))
-                mc = np.vstack([ow, hw1, hw2, mw]) - np.floor(ow / box_nm) * box_nm
+                mc = np.vstack([ow, hw1, hw2, mw]) - np.floor(ow / work_box_nm) * work_box_nm
                 quads.append(mc)
 
             water_count = len(quads)
@@ -1903,16 +1952,18 @@ def simulate_cocktail_md_box(
             )
             (tmp_path / "cocktail.top").write_text(top_text, encoding="utf-8")
 
+            rcut_nm = min(0.95, round(0.45 * work_box_nm, 2))
             em_mdp = "\n".join(
                 [
                     "integrator      = steep",
-                    "emtol           = 450.0",
+                    "emtol           = 250.0",
                     "emstep          = 0.01",
-                    "nsteps          = 400",
+                    "nsteps          = 900",
                     "cutoff-scheme   = Verlet",
                     "coulombtype     = PME",
-                    "rcoulomb        = 0.95",
-                    "rvdw            = 0.95",
+                    f"rcoulomb        = {rcut_nm:.2f}",
+                    f"rvdw            = {rcut_nm:.2f}",
+                    "DispCorr        = EnerPres",
                     "pbc             = xyz",
                     "",
                 ]
@@ -1948,18 +1999,99 @@ def simulate_cocktail_md_box(
                     log_chunks.append("=== gmx mdrun -deffnm em (Steepest-Descent relaxation) ===\n" + "\n".join(em_log_s.splitlines()[-18:]))
 
                     if npt_steps > 0:
-                        npt_mdp = (
-                            _build_equilibration_mdp("Concentrated Cocktail", ref_temp_k=temp_k)
-                            .replace("nsteps                  = 50000", f"nsteps                  = {npt_steps}")
-                            .replace("nstenergy               = 500", "nstenergy               = 25")
-                            .replace("rcoulomb                = 1.0", "rcoulomb                = 0.95")
-                            .replace("rvdw                    = 1.0", "rvdw                    = 0.95")
-                            .replace("tau_t                   = 0.5", "tau_t                   = 0.05")
-                            .replace("tau_p                   = 2.0", "tau_p                   = 0.8")
+                        # Stage A: constant-volume NVT V-rescale pre-thermalization absorbs H-bond rearrangement heat
+                        # before isotropic C-rescale NPT equilibration.
+                        nvt_steps = max(120, npt_steps)
+                        nvt_mdp = "\n".join(
+                            [
+                                f"; VCW constant-volume NVT pre-thermalization ({temp_k:.2f} K)",
+                                "integrator              = md",
+                                "dt                      = 0.002",
+                                f"nsteps                  = {nvt_steps}",
+                                "nstenergy               = 20",
+                                "continuation            = no",
+                                "constraint_algorithm    = lincs",
+                                "constraints             = h-bonds",
+                                "cutoff-scheme           = Verlet",
+                                "nstlist                 = 20",
+                                f"rcoulomb                = {rcut_nm:.2f}",
+                                f"rvdw                    = {rcut_nm:.2f}",
+                                "DispCorr                = EnerPres",
+                                "coulombtype             = PME",
+                                "tcoupl                  = V-rescale",
+                                "tc-grps                 = System",
+                                "tau_t                   = 0.02",
+                                f"ref_t                   = {temp_k:.2f}",
+                                "pcoupl                  = no",
+                                "pbc                     = xyz",
+                                "gen_vel                 = yes",
+                                f"gen_temp                = {temp_k:.2f}",
+                                "gen_seed                = 42",
+                                "",
+                            ]
                         )
+                        (tmp_path / "nvt.mdp").write_text(nvt_mdp, encoding="utf-8")
+                        npt_start_gro = "em.gro"
+                        npt_cpt_args: list[str] = []
+                        g_nvt = subprocess.run(
+                            [gmx_bin, "grompp", "-f", "nvt.mdp", "-c", "em.gro", "-p", "cocktail.top", "-o", "nvt.tpr", "-maxwarn", "1"],
+                            cwd=tmp_path,
+                            capture_output=True,
+                            text=True,
+                            timeout=30,
+                            check=False,
+                        )
+                        if g_nvt.returncode == 0 and (tmp_path / "nvt.tpr").is_file():
+                            m_nvt = subprocess.run(
+                                [gmx_bin, "mdrun", "-deffnm", "nvt", "-nt", "4"],
+                                cwd=tmp_path,
+                                capture_output=True,
+                                text=True,
+                                timeout=45,
+                                check=False,
+                            )
+                            if m_nvt.returncode == 0 and (tmp_path / "nvt.gro").is_file():
+                                npt_start_gro = "nvt.gro"
+                                final_gro_text = (tmp_path / "nvt.gro").read_text(encoding="utf-8")
+                                if (tmp_path / "nvt.cpt").is_file():
+                                    npt_cpt_args = ["-t", "nvt.cpt"]
+                                nvt_half_ps = round((nvt_steps * 0.002) * 0.5, 3)
+                                en_nvt = subprocess.run(
+                                    [gmx_bin, "energy", "-f", "nvt.edr", "-b", str(nvt_half_ps), "-o", "nvt_e.xvg"],
+                                    input="Potential\nTemperature\nPressure\n\n",
+                                    cwd=tmp_path,
+                                    capture_output=True,
+                                    text=True,
+                                    timeout=20,
+                                    check=False,
+                                )
+                                nvt_keep = [
+                                    l
+                                    for l in (en_nvt.stdout or "").splitlines()
+                                    if any(k in l for k in ("Energy", "---", "Potential", "Temperature", "Pressure"))
+                                ]
+                                log_chunks.append(
+                                    f"=== gmx mdrun -deffnm nvt ({nvt_steps} steps = {nvt_steps * 0.002:.2f} ps constant-volume V-rescale pre-thermalization at {temp_k:.2f} K) ===\n"
+                                    + "\n".join(nvt_keep)
+                                )
+
+                        npt_base = _build_equilibration_mdp("Concentrated Cocktail", ref_temp_k=temp_k)
+                        npt_mdp = (
+                            npt_base.replace("nsteps                  = 50000", f"nsteps                  = {npt_steps}")
+                            .replace("nstenergy               = 500", "nstenergy               = 20")
+                            .replace("rcoulomb                = 1.0", f"rcoulomb                = {rcut_nm:.2f}")
+                            .replace("rvdw                    = 1.0", f"rvdw                    = {rcut_nm:.2f}")
+                            .replace("tau_t                   = 0.5", "tau_t                   = 0.02")
+                            .replace("tau_p                   = 2.0", "tau_p                   = 1.2")
+                        )
+                        if npt_cpt_args:
+                            npt_mdp = (
+                                npt_mdp.replace("continuation            = no", "continuation            = yes")
+                                .replace("gen_vel                 = yes", "gen_vel                 = no")
+                            )
                         (tmp_path / "npt.mdp").write_text(npt_mdp, encoding="utf-8")
                         g_npt = subprocess.run(
-                            [gmx_bin, "grompp", "-f", "npt.mdp", "-c", "em.gro", "-p", "cocktail.top", "-o", "npt.tpr", "-maxwarn", "1"],
+                            [gmx_bin, "grompp", "-f", "npt.mdp", "-c", npt_start_gro, *npt_cpt_args, "-p", "cocktail.top", "-o", "npt.tpr", "-maxwarn", "1"],
                             cwd=tmp_path,
                             capture_output=True,
                             text=True,
@@ -2082,19 +2214,39 @@ def simulate_cocktail_md_box(
     viewer_atoms: list[list[Any]] = []
     viewer_bonds: list[list[int]] = []
     sol_cursor = 0
+    species_mols: list[list[tuple[dict[str, Any], int, np.ndarray]]] = []
     for sp, cnt in inserted_counts:
         n_per = len(sp["symbols"])
+        sp_list: list[tuple[dict[str, Any], int, np.ndarray]] = []
         for copy_i in range(cnt):
             if sol_cursor + n_per > len(atom_lines):
                 break
-            base_idx = len(viewer_atoms)
             mol_blk = atom_lines[sol_cursor : sol_cursor + n_per]
             sol_cursor += n_per
-            # Keep at most 28 solute molecules in the canvas draw list for smooth 60 fps rotation
-            if len(viewer_atoms) >= 520:
-                continue
             pts_nm = np.array([[float(l[20:28]), float(l[28:36]), float(l[36:44])] for l in mol_blk], dtype=float)
+            if len(pts_nm) > 1 and eff_box_nm > 0.5:
+                rel_nm = pts_nm - pts_nm[0]
+                pts_nm = pts_nm[0] + (rel_nm - np.round(rel_nm / eff_box_nm) * eff_box_nm)
+                centroid_shift = np.floor(pts_nm.mean(axis=0) / eff_box_nm) * eff_box_nm
+                pts_nm = pts_nm - centroid_shift
             pts_a = (pts_nm - half_b) * 10.0
+            sp_list.append((sp, copy_i, pts_a))
+        if sp_list:
+            species_mols.append(sp_list)
+
+    # Sample round-robin across all active solute species so every component (CPA, amide, sugar) is visible in 3D
+    max_viewer_solute_atoms = 560
+    round_idx = 0
+    while species_mols:
+        added_in_round = False
+        for sp_list in species_mols:
+            if round_idx >= len(sp_list):
+                continue
+            sp, copy_i, pts_a = sp_list[round_idx]
+            n_per = len(sp["symbols"])
+            if round_idx > 0 and len(viewer_atoms) + n_per > max_viewer_solute_atoms:
+                continue
+            base_idx = len(viewer_atoms)
             for a_i, sym in enumerate(sp["symbols"]):
                 viewer_atoms.append(
                     [
@@ -2108,6 +2260,10 @@ def simulate_cocktail_md_box(
                 )
             for b0, b1, bord in sp["bonds"]:
                 viewer_bonds.append([base_idx + b0, base_idx + b1, bord])
+            added_in_round = True
+        if not added_in_round:
+            break
+        round_idx += 1
 
     viewer_waters: list[list[Any]] = []
     wat_rem = atom_lines[sol_cursor:]
@@ -2116,10 +2272,16 @@ def simulate_cocktail_md_box(
     while w_idx + 3 < len(wat_rem):
         wblk = wat_rem[w_idx : w_idx + 4]
         w_idx += 4
-        ow_a, hw1_a, hw2_a = (
-            (np.array([float(l[20:28]), float(l[28:36]), float(l[36:44])], dtype=float) - half_b) * 10.0
+        ow_nm, hw1_nm, hw2_nm = (
+            np.array([float(l[20:28]), float(l[28:36]), float(l[36:44])], dtype=float)
             for l in wblk[:3]
         )
+        if eff_box_nm > 0.5:
+            hw1_nm = ow_nm + (hw1_nm - ow_nm - np.round((hw1_nm - ow_nm) / eff_box_nm) * eff_box_nm)
+            hw2_nm = ow_nm + (hw2_nm - ow_nm - np.round((hw2_nm - ow_nm) / eff_box_nm) * eff_box_nm)
+        ow_a = (ow_nm - half_b) * 10.0
+        hw1_a = (hw1_nm - half_b) * 10.0
+        hw2_a = (hw2_nm - half_b) * 10.0
         d_min = float(np.min(np.linalg.norm(sol_xyz - ow_a, axis=1)))
         if d_min <= 6.5:
             viewer_waters.append(
@@ -2139,6 +2301,16 @@ def simulate_cocktail_md_box(
         else (0, 0)
     )
 
+    itp_export = "\n".join(
+        [
+            "; Virtual Cryoprotectant Workspace - Multi-solute Cocktail Force-Field Parameters",
+            "[ atomtypes ]",
+            *atomtype_lines.values(),
+            "",
+            *moltype_blocks,
+            "",
+        ]
+    )
     mdp_export = _build_equilibration_mdp("Concentrated Cryoprotectant Cocktail", ref_temp_k=temp_k)
     prov = "gromacs_solvate" if gmx_md_executed else "display_placement_not_md"
 
@@ -2195,6 +2367,8 @@ def simulate_cocktail_md_box(
         "gmx_terminal_log": gmx_log,
         "gro_filename": "vcw_cocktail_253k.gro",
         "gro_content": final_gro_text,
+        "itp_filename": "vcw_cocktail_solutes.itp",
+        "itp_content": itp_export,
         "top_filename": "vcw_cocktail_topol.top",
         "top_content": top_text,
         "mdp_filename": "vcw_cocktail_npt_253k.mdp",

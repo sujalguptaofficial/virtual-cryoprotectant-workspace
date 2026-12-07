@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from typing import Any, Sequence
 
+import rdkit
 from rdkit import Chem, RDLogger
 from rdkit.Chem import AllChem, Descriptors, FilterCatalog, rdDepictor, rdMolDescriptors
 from rdkit.Chem.Draw import rdMolDraw2D
@@ -108,6 +109,16 @@ def curate_catalog_csv(
     penetrating_count = 0
     extracellular_count = 0
     total_rows = 0
+    rdkit_ver = getattr(rdkit, "__version__", "installed")
+    console_lines: list[str] = [
+        f"=== Stage 1: RDKit catalog curation (RDKit {rdkit_ver}) ===",
+        f"Input catalog SHA-256: {input_sha256}",
+        (
+            f"Bounds: penetrating MW < {max_penetrating_mw:.1f} g/mol, LogP < {max_penetrating_logp:.2f}, "
+            f"HBD+HBA >= {min_h_bonds} | extracellular MW <= {max_extracellular_mw:.1f} g/mol, "
+            "LogP <= -1.00, TPSA >= 90.0 A^2"
+        ),
+    ]
 
     def record_quarantine(
         row_num: int,
@@ -132,6 +143,9 @@ def curate_catalog_csv(
         quarantined.append(item.model_dump(mode="json"))
         quarantined_by_id.setdefault(cat_id, code)
         reason_counts[code] = reason_counts.get(code, 0) + 1
+        console_lines.append(
+            f"[QUARANTINED] row {row_num:03d} | {cat_id} ({chem_name}) -> {code} [{rule}] | {detail}"
+        )
 
     for idx, row in enumerate(reader, start=1):
         if not any(v is not None and str(v).strip() for v in row.values()):
@@ -404,6 +418,11 @@ def curate_catalog_csv(
             data_origin=DataOrigin.computed_rdkit,
         )
         candidates.append(candidate.model_dump(mode="json"))
+        console_lines.append(
+            f"[RETAINED]    row {idx:03d} | {cat_id} ({chem_name}) -> {role} | "
+            f"SMILES={canonical_smiles} | InChIKey={inchikey} | "
+            f"MW={mw:.2f} LogP={logp:.3f} HBD/HBA={hbd}/{hba} TPSA={tpsa:.1f}"
+        )
 
     clean_buf = io.StringIO()
     clean_fields = [
@@ -444,6 +463,12 @@ def curate_catalog_csv(
     for qrow in quarantined:
         quar_writer.writerow({k: qrow.get(k, "") for k in quar_fields})
 
+    console_lines.append(
+        f"=== Summary: {len(candidates)}/{total_rows} retained "
+        f"({penetrating_count} penetrating, {extracellular_count} extracellular), "
+        f"{len(quarantined)} quarantined ==="
+    )
+
     return {
         "input_sha256": input_sha256,
         "total_rows": total_rows,
@@ -451,6 +476,7 @@ def curate_catalog_csv(
         "quarantined": quarantined,
         "clean_csv": clean_buf.getvalue(),
         "quarantined_csv": quar_buf.getvalue(),
+        "console_log": "\n".join(console_lines),
         "summary": {
             "total_rows": total_rows,
             "retained_count": len(candidates),

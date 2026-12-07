@@ -1847,6 +1847,66 @@ def run_active_learning_plate(
         else None
     )
 
+    def _fmt_cwr(raw_cwr: Any) -> str:
+        if raw_cwr is None:
+            return "n/a"
+        c_val = float(raw_cwr)
+        return f"{c_val:.2e} C/min" if c_val >= 1.0e5 else f"{c_val:.1f} C/min"
+
+    def _fmt_well_line(w: Mapping[str, Any]) -> str:
+        cwr_txt = _fmt_cwr(w.get("est_cwr_c_min"))
+        tg_val = w.get("est_tg_c")
+        tg_txt = f"{float(tg_val):.1f} C" if tg_val is not None else "n/a"
+        v298 = w.get("est_viscosity_298k_mpas")
+        v253 = w.get("est_viscosity_253k_mpas")
+        visc_txt = (
+            f"{float(v298):.2f}/{float(v253):.1f} mPa.s"
+            if (v298 is not None and v253 is not None)
+            else "n/a"
+        )
+        return (
+            f"  [{w['well_id']:<6}] ({w['well_role']}) "
+            f"{w['penetrating_cpa_name']} {w['penetrating_cpa_pct']}% + "
+            f"{w['amide_modulator_name']} {w['amide_modulator_pct']}% + "
+            f"{w['extracellular_sugar_name']} {w['extracellular_sugar_pct']}% + "
+            f"H2O {w['water_pct']}% | "
+            f"P(glass)={w['pred_glass_prob']:.3f}+/-{w['model_uncertainty']:.3f} | "
+            f"eta(25/-20C)={visc_txt} | Tg={tg_txt} | "
+            f"Osm={w['osmolality_osm_kg']} ({w['loading_protocol']}; "
+            f"Vmin={w['cell_vmin_protocol_ratio']}, Vmax={w['cell_vmax_washout_ratio']}) | "
+            f"CWR={cwr_txt}"
+        )
+
+    role_counts: dict[str, int] = {}
+    for w in wells:
+        r_key = str(w.get("well_role", "unknown"))
+        role_counts[r_key] = role_counts.get(r_key, 0) + 1
+    role_summary = ", ".join(f"{k}={v}" for k, v in role_counts.items())
+    n_cv_folds = cv_metrics.get("folds") or 5
+    if cv_metrics.get("oof_roc_auc") is not None:
+        viab_rho = cv_metrics.get("oof_spearman_rho")
+        rho_txt = f"{float(viab_rho):.4f}" if viab_rho is not None else "n/a (no measured viability column)"
+        cv_summary = (
+            f"folds={n_cv_folds}, oof_roc_auc={float(cv_metrics['oof_roc_auc']):.4f}, "
+            f"oof_brier={float(cv_metrics['oof_brier']):.4f}, oof_spearman_rho={rho_txt}"
+        )
+    else:
+        cv_summary = str(cv_metrics.get("reason") or "not computed")
+    console_lines: list[str] = [
+        f"[Stage 4] LightGBM {lgb.__version__} 5-seed bootstrap ensemble & biophysics engine",
+        f"[Stage 4] Calibration source: {data_source} (n_train={n_train}, empty_wells_masked={empty_wells_masked}, beta={float(exploration_beta):.2f})",
+        f"[Stage 4] Prediction cooling rate: {prediction_cooling_rate_c_min if prediction_cooling_rate_c_min is not None else 'not_modeled'} C/min | Stage 2 solvation solutes linked: {len(lngamma_map)}",
+        f"[Stage 4] Out-of-fold {n_cv_folds}-fold CV: {cv_summary}",
+        f"[Stage 4] Viability head: {viability_model_status} (n_viability_rows={n_viab}, floor={float(viability_floor_pct):.1f}% if active)",
+        f"[Stage 4] Domain check: {domain_summary}",
+        f"[Stage 4] 96-well plate layout: {len(wells)} wells ({role_summary})",
+        "[Stage 4] Representative ranked primary, boundary, and control wells:",
+    ]
+    sample_ids = {"A1", "A2", "A3", "A4", "A5", "A6", "G1", "G2", "H1", "H5", "H9"}
+    for w in wells:
+        if w["well_id"] in sample_ids:
+            console_lines.append(_fmt_well_line(w))
+
     return {
         "training_rows_used": n_train,
         "n_training_rows": n_train,
@@ -1871,6 +1931,7 @@ def run_active_learning_plate(
         "plate_csv": csv_buf.getvalue(),
         "training_records": training_rows,
         "literature_records": literature_table,
+        "console_log": "\n".join(console_lines),
     }
 
 
@@ -2127,10 +2188,32 @@ def score_custom_formulation(
         in_training_domain=in_dom,
         domain_note=dom_note,
     )
+    well_dump = well_rec.model_dump(mode="json")
+    raw_custom_cwr = well_dump.get("est_cwr_c_min")
+    custom_cwr_txt = (
+        "n/a"
+        if raw_custom_cwr is None
+        else (f"{float(raw_custom_cwr):.2e} C/min" if float(raw_custom_cwr) >= 1.0e5 else f"{float(raw_custom_cwr):.1f} C/min")
+    )
+    custom_console_log = "\n".join(
+        [
+            f"[Stage 4 Custom Mix] {pen_name} {pen_pct}% + {am_name} {am_pct}% + {sug_name} {sug_pct}% + H2O {wat_pct}% = 100.0 wt%",
+            (
+                f"  P(glass)={well_dump['pred_glass_prob']:.3f}+/-{well_dump['model_uncertainty']:.3f} ({well_dump['predicted_state']}) | "
+                f"eta(25/-20C)={well_dump['est_viscosity_298k_mpas']}/{well_dump['est_viscosity_253k_mpas']} mPa.s ({well_dump['viscosity_tier']}) | "
+                f"Tg={well_dump['est_tg_c']} C | "
+                f"Osm={well_dump['osmolality_osm_kg']} Osm/kg ({well_dump['loading_protocol']}; "
+                f"Vmin={well_dump['cell_vmin_protocol_ratio']}, Vmax={well_dump['cell_vmax_washout_ratio']}, {well_dump['osmotic_safety_verdict']}) | "
+                f"CWR={custom_cwr_txt} ({well_dump['devitrification_risk']})"
+            ),
+            f"  Domain: {'in_training_domain' if in_dom else 'extrapolated'} ({dom_note})",
+        ]
+    )
     return {
-        "well": well_rec.model_dump(mode="json"),
+        "well": well_dump,
         "data_source": data_source,
         "viability_model_status": "trained" if viability_enabled else "no_viability_data",
+        "console_log": custom_console_log,
     }
 
 
