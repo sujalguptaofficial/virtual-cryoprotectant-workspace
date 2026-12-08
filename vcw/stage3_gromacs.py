@@ -503,6 +503,15 @@ def _find_gmx_binary() -> str | None:
     return None
 
 
+def _gmx_mdrun_thread_flags(gmx_bin: str, max_threads: int) -> list[str]:
+    """Build mdrun thread flags capped to logical CPU cores and compatible with gmx and gmx_mpi."""
+    n_cores = os.cpu_count() or 1
+    n_threads = max(1, min(int(max_threads), int(n_cores)))
+    if Path(gmx_bin).stem.lower().startswith("gmx_mpi"):
+        return ["-ntomp", str(n_threads)]
+    return ["-nt", str(n_threads)]
+
+
 def _clean_residue_tag(residue_tag: str) -> str:
     res_name = re.sub(r"[^A-Za-z0-9]", "", residue_tag.upper())[:5] or "CPA"
     if res_name in {"SOL", "WAT", "HOH", "ICE"}:
@@ -1179,7 +1188,7 @@ def _run_gmx_em_and_interaction(
             return {"gmx_em_executed": False, "gmx_terminal_log": err_log}
 
         mdrun = subprocess.run(
-            [gmx_bin, "mdrun", "-deffnm", "em", "-nt", "2"],
+            [gmx_bin, "mdrun", "-deffnm", "em", *_gmx_mdrun_thread_flags(gmx_bin, 2)],
             cwd=tmp_path,
             capture_output=True,
             text=True,
@@ -2021,7 +2030,7 @@ def simulate_cocktail_md_box(
             )
             if g_em.returncode == 0 and (tmp_path / "em.tpr").is_file():
                 m_em = subprocess.run(
-                    [gmx_bin, "mdrun", "-deffnm", "em", "-nt", "4"],
+                    [gmx_bin, "mdrun", "-deffnm", "em", *_gmx_mdrun_thread_flags(gmx_bin, 4)],
                     cwd=tmp_path,
                     capture_output=True,
                     text=True,
@@ -2085,7 +2094,7 @@ def simulate_cocktail_md_box(
                         )
                         if g_nvt.returncode == 0 and (tmp_path / "nvt.tpr").is_file():
                             m_nvt = subprocess.run(
-                                [gmx_bin, "mdrun", "-deffnm", "nvt", "-nt", "4"],
+                                [gmx_bin, "mdrun", "-deffnm", "nvt", *_gmx_mdrun_thread_flags(gmx_bin, 4)],
                                 cwd=tmp_path,
                                 capture_output=True,
                                 text=True,
@@ -2142,7 +2151,7 @@ def simulate_cocktail_md_box(
                         )
                         if g_npt.returncode == 0 and (tmp_path / "npt.tpr").is_file():
                             m_npt = subprocess.run(
-                                [gmx_bin, "mdrun", "-deffnm", "npt", "-nt", "4"],
+                                [gmx_bin, "mdrun", "-deffnm", "npt", *_gmx_mdrun_thread_flags(gmx_bin, 4)],
                                 cwd=tmp_path,
                                 capture_output=True,
                                 text=True,

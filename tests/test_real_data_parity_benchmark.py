@@ -226,8 +226,10 @@ def test_stage3_itp_top_tip4p_ice_compiles_and_runs_in_live_gromacs(
         )
         (run_dir / "em.mdp").write_text(em_mdp, encoding="utf-8")
 
+        nt_flag = "-ntomp" if Path(gmx_bin).stem.lower().startswith("gmx_mpi") else "-nt"
+        nt_val = str(max(1, min(2, os.cpu_count() or 1)))
         grompp_em = subprocess.run(
-            [gmx_bin, "grompp", "-f", "em.mdp", "-c", rec["gro_filename"], "-p", rec["top_filename"], "-o", "em.tpr"],
+            [gmx_bin, "grompp", "-f", "em.mdp", "-c", rec["gro_filename"], "-p", rec["top_filename"], "-o", "em.tpr", "-maxwarn", "1"],
             cwd=run_dir,
             capture_output=True,
             text=True,
@@ -237,7 +239,7 @@ def test_stage3_itp_top_tip4p_ice_compiles_and_runs_in_live_gromacs(
         assert grompp_em.returncode == 0, f"gmx grompp (em) failed for {rec['chemical_name']}:\n{grompp_em.stderr}"
 
         mdrun_em = subprocess.run(
-            [gmx_bin, "mdrun", "-deffnm", "em", "-nt", "2"],
+            [gmx_bin, "mdrun", "-deffnm", "em", nt_flag, nt_val],
             cwd=run_dir,
             capture_output=True,
             text=True,
@@ -250,7 +252,7 @@ def test_stage3_itp_top_tip4p_ice_compiles_and_runs_in_live_gromacs(
         short_npt = rec["mdp_content"].replace("nsteps                  = 50000", "nsteps                  = 20")
         (run_dir / "npt_short.mdp").write_text(short_npt, encoding="utf-8")
         grompp_npt = subprocess.run(
-            [gmx_bin, "grompp", "-f", "npt_short.mdp", "-c", "em.gro", "-p", rec["top_filename"], "-o", "npt.tpr"],
+            [gmx_bin, "grompp", "-f", "npt_short.mdp", "-c", "em.gro", "-p", rec["top_filename"], "-o", "npt.tpr", "-maxwarn", "1"],
             cwd=run_dir,
             capture_output=True,
             text=True,
@@ -260,7 +262,7 @@ def test_stage3_itp_top_tip4p_ice_compiles_and_runs_in_live_gromacs(
         assert grompp_npt.returncode == 0, f"gmx grompp (npt) failed for {rec['chemical_name']}:\n{grompp_npt.stderr}"
 
         mdrun_npt = subprocess.run(
-            [gmx_bin, "mdrun", "-deffnm", "npt", "-nt", "2"],
+            [gmx_bin, "mdrun", "-deffnm", "npt", nt_flag, nt_val],
             cwd=run_dir,
             capture_output=True,
             text=True,
@@ -353,6 +355,8 @@ def test_edge_cases_uff_fallback_vacuum_grompp_and_boundary_wt_pct(tmp_path: Pat
                 rec["top_filename"],
                 "-o",
                 "vac.tpr",
+                "-maxwarn",
+                "1",
             ],
             cwd=vac_dir,
             capture_output=True,

@@ -732,6 +732,16 @@ with tempfile.TemporaryDirectory() as td:
     assert "GROMACS.GROMACS" not in st_local["engines"]["gromacs"]["install_windows"]
     assert "wsl" in st_local["engines"]["gromacs"]["install_windows"].lower()
     assert "inside ubuntu" in st_local["engines"]["gromacs"]["install_windows"].lower()
+    assert "apt-get update" in st_local["engines"]["gromacs"]["install_windows"].lower()
+
+    with monkeypatch.context() as mp_cpu:
+        mp_cpu.setattr(stage3_gromacs.os, "cpu_count", lambda: 2)
+        assert stage3_gromacs._gmx_mdrun_thread_flags("/usr/bin/gmx", 4) == ["-nt", "2"]
+        assert stage3_gromacs._gmx_mdrun_thread_flags("/usr/bin/gmx_mpi", 4) == ["-ntomp", "2"]
+
+    idx_html = (REPO_ROOT / "vcw" / "static" / "index.html").read_text(encoding="utf-8")
+    assert idx_html.index('/static/styles.css') < idx_html.index('id="vcw-webfonts"')
+    assert 'media="print"' in idx_html
 
     for route_path, bad_json in (
         ("/api/pipeline/stage2", '{"solute_mole_fraction": Infinity}'),

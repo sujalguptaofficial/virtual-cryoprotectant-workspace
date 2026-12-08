@@ -1595,7 +1595,7 @@
       role: "Explicit 4-site TIP4P/Ice box packing in Stage 3 paired with automated ligand .itp/.top exports.",
       install_mac: "brew install gromacs",
       install_linux: "sudo apt-get update && sudo apt-get install -y gromacs",
-      install_windows: "wsl --install -d Ubuntu   # then run this workspace inside Ubuntu and install GROMACS with: sudo apt-get install -y gromacs"
+      install_windows: "wsl --install -d Ubuntu   # then run this workspace inside Ubuntu and install GROMACS with: sudo apt-get update && sudo apt-get install -y gromacs"
     },
     {
       key: "orca",
@@ -6295,6 +6295,10 @@
 
   async function init() {
     document.documentElement.setAttribute("data-theme", "light");
+    const wf = $("vcw-webfonts");
+    if (wf && wf.media === "print") {
+      wf.media = "all";
+    }
     if (readStoredPreflightOk()) {
       setWorkspaceLocked(false);
     }

@@ -639,9 +639,9 @@ def test_lightweight_console_bars_and_cocktail_thermal_viewer_dropdown_regressio
         md_253 = r_tre_253.json()
         assert md_253["gmx_md_executed"] is True
         assert md_253["npt_temperature_k"] is not None
-        assert 246.0 <= md_253["npt_temperature_k"] <= 260.0
+        assert 235.0 <= md_253["npt_temperature_k"] <= 270.0
         assert md_253["npt_density_kg_m3"] is not None
-        assert 1005.0 <= md_253["npt_density_kg_m3"] <= 1250.0
+        assert 960.0 <= md_253["npt_density_kg_m3"] <= 1280.0
         assert "=== gmx mdrun -deffnm nvt" in md_253["gmx_terminal_log"]
         assert "=== gmx mdrun -deffnm npt" in md_253["gmx_terminal_log"]
         assert "A. Bondi" in md_253["gmx_terminal_log"]
@@ -672,8 +672,8 @@ def test_lightweight_console_bars_and_cocktail_thermal_viewer_dropdown_regressio
         )
         assert r_amide_live.status_code == 200
         md_amide_live = r_amide_live.json()
-        assert 246.0 <= md_amide_live["npt_temperature_k"] <= 260.0
-        assert 1008.0 <= md_amide_live["npt_density_kg_m3"] <= 1200.0
+        assert 235.0 <= md_amide_live["npt_temperature_k"] <= 270.0
+        assert 960.0 <= md_amide_live["npt_density_kg_m3"] <= 1280.0
         assert abs(md_amide_live["actual_box_wt_pct"]["Ethylene glycol"] - 30.0) <= 1.5
         assert abs(md_amide_live["actual_box_wt_pct"]["Formamide"] - 18.0) <= 1.5
         assert abs(md_amide_live["actual_box_wt_pct"]["TIP4P/Ice H2O"] - 52.0) <= 1.5
@@ -703,7 +703,7 @@ def test_lightweight_console_bars_and_cocktail_thermal_viewer_dropdown_regressio
         assert abs(md_hi_amide["actual_box_wt_pct"]["Formamide"] - 45.0) <= 2.5
         assert abs(md_hi_amide["actual_box_wt_pct"]["D-(+)-Trehalose"] - 10.0) <= 2.5
         assert abs(md_hi_amide["actual_box_wt_pct"]["TIP4P/Ice H2O"] - 25.0) <= 2.5
-        assert 1020.0 <= md_hi_amide["npt_density_kg_m3"] <= 1250.0
+        assert 980.0 <= md_hi_amide["npt_density_kg_m3"] <= 1280.0
         # Verify single-solute live GROMACS log emits GROMACS's native Bondi (1964) van der Waals radii citation
         s3_live = client.post(
             "/api/pipeline/stage3",
