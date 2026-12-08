@@ -731,6 +731,7 @@ with tempfile.TemporaryDirectory() as td:
     st_local = local_client.get("/api/system/status").json()
     assert "GROMACS.GROMACS" not in st_local["engines"]["gromacs"]["install_windows"]
     assert "wsl" in st_local["engines"]["gromacs"]["install_windows"].lower()
+    assert "inside ubuntu" in st_local["engines"]["gromacs"]["install_windows"].lower()
 
     for route_path, bad_json in (
         ("/api/pipeline/stage2", '{"solute_mole_fraction": Infinity}'),

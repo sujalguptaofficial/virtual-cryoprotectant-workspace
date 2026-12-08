@@ -28,7 +28,7 @@ Running the command above automatically sets up and verifies every requirement b
 1. Clones the repository, provisions a local Python `3.11+` virtual environment (`.venv`), and installs `RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`, `FastAPI`, and `openCOSMO-RS` (`opencosmorspy`).
 2. Displays the welcome banner (`Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta`) and verifies the OpenMP runtime (`libomp` on macOS, `libgomp1` on Linux).
 3. Checks `COSMO-SAC` (`NIST VT-2005` + `UD-2017`) sigma profiles and `TU Hamburg ORCA` `.orcacosmo` reference profiles under `~/.vcw_local/`, downloading any missing profile sets automatically.
-4. Checks `GROMACS` (`gmx`) on `PATH` (`brew` on macOS, `apt-get` on Linux or WSL2), prints the `--layer` readiness summary listing every component that was downloaded, and opens `http://127.0.0.1:8765` in your browser.
+4. Checks `GROMACS` (`gmx`) on `PATH` (installed automatically with `brew` on macOS or `apt-get` on Linux; on Windows, live MD runs inside WSL2 Ubuntu), prints the `--layer` readiness summary listing every component that was downloaded, and opens `http://127.0.0.1:8765` in your browser.
 
 ### Step 3: work in the browser (`http://127.0.0.1:8765`)
 

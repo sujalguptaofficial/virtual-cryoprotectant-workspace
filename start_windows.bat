@@ -219,7 +219,7 @@ if "!ORCA_PRESENT!"=="1" (
 echo [6/6] Checking GROMACS ^(gmx^) molecular dynamics engine...
 ".venv\Scripts\python.exe" -c "from vcw.app import _find_gmx_executable; raise SystemExit(0 if _find_gmx_executable() else 1)" >nul 2>nul
 if !ERRORLEVEL! NEQ 0 (
-    echo       [NOTE] GROMACS binary not on Windows PATH; Stage 3 3D conformers and rheology remain ready ^(for live MD on Windows, use WSL2 Ubuntu via System check^).
+    echo       [NOTE] GROMACS has no native Windows binary; Stage 3 3D conformers, rheology, and .gro/.itp/.top/.mdp export remain ready ^(for live MD, run this workspace inside WSL2 Ubuntu^).
 ) else (
     echo       [OK] GROMACS ^(gmx^) molecular dynamics engine verified.
 )
