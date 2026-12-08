@@ -6310,6 +6310,9 @@
     refreshSmilesDatalist();
     bindEvents();
     syncFixedHeaderOffset();
+    if (typeof document.fonts !== "undefined" && document.fonts && document.fonts.ready) {
+      Promise.resolve(document.fonts.ready).then(syncFixedHeaderOffset, function () {});
+    }
     if (typeof ResizeObserver === "function" && $("top-header")) {
       try {
         new ResizeObserver(syncFixedHeaderOffset).observe($("top-header"));

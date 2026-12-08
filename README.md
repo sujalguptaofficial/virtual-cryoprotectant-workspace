@@ -48,7 +48,7 @@ Running the command above automatically sets up and verifies every requirement b
 
 `evaluate_solvation_stage` computes screening-charge histograms `P(sigma)`, binary aqueous activity coefficients `ln(gamma)` at `x = 0.20` (`298.15 K` and `253.15 K`), and `50 wt%` ternary `CPA + amide + water` complexation (`Delta ln(gamma_CPA)`, water activity `a_w`, excess Gibbs energy `G^E / RT` at `253.15 K`):
 
-1. `COSMO-SAC` (`vcw/cosmo_sac.py`): pure-Python Lin and Sandler (2002) solver resolving NIST `VT-2005` (`1,432` CAS entries, Mullins et al. 2006) and sibling University of Delaware `UD-2017` (`2,260` `.sigma` profiles across `2,261` `InChIKey` entries, Fingerhut et al. 2017) DMol3 `.cosmo`/`.sigma` profiles from `~/.vcw_local/COSMOSAC` or `VCW_VT2005_DIR`.
+1. `COSMO-SAC` (`vcw/cosmo_sac.py`): pure-Python Lin and Sandler (2002) solver resolving NIST `VT-2005` (`1,432` CAS entries, Mullins et al. 2006) and sibling University of Delaware `UD-2017` (`2,260` `InChIKey` `.sigma` files, Fingerhut et al. 2017) DMol3 quantum surface profiles from `~/.vcw_local/COSMOSAC` or `VCW_VT2005_DIR`.
 2. `openCOSMO-RS` (optional): computes `openCOSMORS24a` `ln(gamma)` when `opencosmorspy` and real `ORCA` `.orcacosmo` profiles (`~/.vcw_local/openCOSMO-RS_py/tests/COSMO_ORCA`, `VCW_ORCACOSMO_DIR`, or browser upload including water mapped to `O`) are present.
 3. Uncached structures (`pending_external_qc`): molecules without a cached quantum surface profile (such as non-volatile disaccharides absent from gas-phase databases) leave `ln(gamma)` blank without synthetic estimates, and export an `ORCA 6` `BP86 def2-TZVPD CPCM` `.inp` calculation deck.
 
