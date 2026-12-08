@@ -28,7 +28,7 @@ Running the command above automatically sets up and verifies every requirement b
 1. Clones the repository, provisions a local Python `3.11+` virtual environment (`.venv`), and installs `RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`, `FastAPI`, and `openCOSMO-RS` (`opencosmorspy`).
 2. Displays the welcome banner (`Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta`) and verifies the OpenMP runtime (`libomp` on macOS, `libgomp1` on Linux).
 3. Checks `COSMO-SAC` (`NIST VT-2005` + `UD-2017`) sigma profiles and `TU Hamburg ORCA` `.orcacosmo` reference profiles under `~/.vcw_local/`, downloading any missing profile sets automatically.
-4. Checks `GROMACS` (`gmx`) on `PATH` (`brew` on macOS, `apt-get` on Linux, `winget` on Windows), prints the `--layer` readiness summary listing every component that was downloaded, and opens `http://127.0.0.1:8765` in your browser.
+4. Checks `GROMACS` (`gmx`) on `PATH` (`brew` on macOS, `apt-get` on Linux or WSL2), prints the `--layer` readiness summary listing every component that was downloaded, and opens `http://127.0.0.1:8765` in your browser.
 
 ### Step 3: work in the browser (`http://127.0.0.1:8765`)
 
@@ -72,7 +72,7 @@ All application code is licensed under `AGPL-3.0-only`, while third-party quantu
 | `RDKit`, `LightGBM`, `FastAPI`, `SciPy` | Installed via `uv sync` | `BSD-3-Clause` / `MIT` | Cheminformatics, tree ensembles, and HTTP API |
 | `VT-2005` & `UD-2017` `.cosmo` / `.sigma` | External (`~/.vcw_local/COSMOSAC` or `VCW_VT2005_DIR`) | Upstream academic non-commercial (NIST) | Stage 2 & Stage 4 `COSMO-SAC` sigma profiles |
 | `opencosmorspy` + `ORCA` `.orcacosmo` | Optional (`--extra cosmors`, `VCW_ORCACOSMO_DIR`) | `LGPL-3.0` / `ORCA` EULA | Stage 2 `openCOSMORS24a` activity coefficients |
-| `GROMACS` (`gmx`) | Optional host binary (`brew` / `apt` / `winget`) | `LGPL-2.1` | Stage 3 `TIP4P/Ice` solvation, PME EM, and `253 K` NPT |
+| `GROMACS` (`gmx`) | Optional host binary (`brew` / `apt` / `WSL2`) | `LGPL-2.1` | Stage 3 `TIP4P/Ice` solvation, PME EM, and `253 K` NPT |
 
 ```text
 virtual-cryoprotectant-workspace/

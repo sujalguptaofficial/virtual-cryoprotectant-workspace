@@ -35,5 +35,5 @@ C9,Ethylene glycol,OCCO,35.0,None,0.0,None,,0.0,65.0,% w/w,ice,1062.0,3600.0,,10
 C10,Glycerol,OCC(O)CO,40.0,None,0.0,None,,0.0,60.0,% w/w,ice,138.0,2148.0,,10.1016/j.cryobiol.2012.05.010,"Hopkins JB, Badeau R, Warkentin M, Thorne RE. Cryobiology 2012;65(3):169-178",PMC3500404 Table 1: Glycerol 40% w/w requires CCR=35.8 K/s so ice forms at 2.3 K/s.
 C11,Glycerol,OCC(O)CO,42.0,None,0.0,None,,0.0,58.0,% w/w,ice,138.0,1242.0,,10.1016/j.cryobiol.2012.05.010,"Hopkins JB, Badeau R, Warkentin M, Thorne RE. Cryobiology 2012;65(3):169-178",PMC3500404 Table 1: Glycerol 42% w/w requires CCR=20.7 K/s so ice forms at 2.3 K/s.
 C12,Glycerol,OCC(O)CO,44.0,None,0.0,None,,0.0,56.0,% w/w,ice,138.0,450.0,,10.1016/j.cryobiol.2012.05.010,"Hopkins JB, Badeau R, Warkentin M, Thorne RE. Cryobiology 2012;65(3):169-178",PMC3500404 Table 1: Glycerol 44% w/w requires CCR=7.5 K/s so ice forms at 2.3 K/s.
-D1,None,,0.0,None,0.0,None,,0.0,0.0,% w/w,empty,,,,,Blank control well.
-D2,None,,0.0,None,0.0,None,,0.0,0.0,% w/w,empty,,,,,Blank control well.
+D1,None,,0.0,None,0.0,None,,0.0,0.0,% w/w,empty,,,,,,Blank control well.
+D2,None,,0.0,None,0.0,None,,0.0,0.0,% w/w,empty,,,,,,Blank control well.

@@ -405,7 +405,7 @@ def build_engine_install_commands(workspace_root: Path = WORKSPACE_ROOT, localho
         "gromacs": {
             "install_mac": "brew install gromacs",
             "install_linux": "sudo apt-get update && sudo apt-get install -y gromacs",
-            "install_windows": "winget install --id GROMACS.GROMACS -e",
+            "install_windows": 'wsl -- sh -c "sudo apt-get update && sudo apt-get install -y gromacs"',
         },
         "orca": {
             "install_mac": "Optional: Stage 2 exports ready-to-run ORCA 6 .inp decks built in (or add local orca binary from https://orcaforum.kofo.mpg.de to PATH)",

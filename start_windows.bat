@@ -219,20 +219,7 @@ if "!ORCA_PRESENT!"=="1" (
 echo [6/6] Checking GROMACS ^(gmx^) molecular dynamics engine...
 ".venv\Scripts\python.exe" -c "from vcw.app import _find_gmx_executable; raise SystemExit(0 if _find_gmx_executable() else 1)" >nul 2>nul
 if !ERRORLEVEL! NEQ 0 (
-    if not "%VCW_SKIP_SYSTEM_BINARY_INSTALL%"=="1" (
-        where winget >nul 2>nul
-        if !ERRORLEVEL! EQU 0 (
-            echo       GROMACS ^(gmx^) is missing; attempting automatic installation via winget...
-            winget install --id GROMACS.GROMACS -e --accept-package-agreements --accept-source-agreements >nul 2>nul
-        )
-    )
-    ".venv\Scripts\python.exe" -c "from vcw.app import _find_gmx_executable; raise SystemExit(0 if _find_gmx_executable() else 1)" >nul 2>nul
-    if !ERRORLEVEL! EQU 0 (
-        call :record_dl "GROMACS molecular dynamics binary (gmx)"
-        echo       [OK] GROMACS ^(gmx^) installed.
-    ) else (
-        echo       [NOTE] GROMACS binary not on PATH; Stage 3 3D conformers and rheology remain ready ^(install GROMACS anytime via System check^).
-    )
+    echo       [NOTE] GROMACS binary not on Windows PATH; Stage 3 3D conformers and rheology remain ready ^(for live MD on Windows, use WSL2 Ubuntu via System check^).
 ) else (
     echo       [OK] GROMACS ^(gmx^) molecular dynamics engine verified.
 )

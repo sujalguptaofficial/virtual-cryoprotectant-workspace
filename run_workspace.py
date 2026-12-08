@@ -560,22 +560,6 @@ def auto_fulfill_missing_requirements(
                         check=False,
                         timeout=600,
                     )
-        elif sys_name == "windows" and shutil.which("winget"):
-            print("Checking GROMACS (gmx): missing, attempting automatic installation via winget...")
-            subprocess.run(
-                [
-                    "winget",
-                    "install",
-                    "--id",
-                    "GROMACS.GROMACS",
-                    "-e",
-                    "--accept-package-agreements",
-                    "--accept-source-agreements",
-                ],
-                capture_output=True,
-                check=False,
-                timeout=600,
-            )
         if _gmx_present():
             downloaded.append("GROMACS molecular dynamics binary (gmx)")
 

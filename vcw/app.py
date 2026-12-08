@@ -12,6 +12,7 @@ import importlib.metadata
 import importlib.util
 import inspect
 import json
+import math
 import os
 import platform
 import shlex
@@ -22,6 +23,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import Body, FastAPI, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -836,6 +839,20 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
     @app.exception_handler(VCWAPIError)
     async def _handle_vcw_error(_request: Request, exc: VCWAPIError) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content=exc.payload, headers=exc.headers or None)
+
+    def _scrub_nonfinite_floats(value: Any) -> Any:
+        if isinstance(value, float):
+            return value if math.isfinite(value) else str(value)
+        if isinstance(value, dict):
+            return {k: _scrub_nonfinite_floats(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [_scrub_nonfinite_floats(v) for v in value]
+        return value
+
+    @app.exception_handler(RequestValidationError)
+    async def _handle_request_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        safe_detail = _scrub_nonfinite_floats(jsonable_encoder(exc.errors()))
+        return JSONResponse(status_code=422, content={"detail": safe_detail})
 
     def _collect_live_engine_probes() -> dict[str, Any]:
         rdkit_ok, rdkit_ver = _pkg_info("rdkit")

@@ -711,3 +711,37 @@ with tempfile.TemporaryDirectory() as td:
         )
         == "win_cmd"
     )
+
+    # 5. Every repository CSV in data/ must have strict rectangular column counts for GitHub's table viewer
+    import csv as _csv
+    import io as _io
+
+    for csv_path in sorted((REPO_ROOT / "data").glob("*.csv")):
+        raw_lines = csv_path.read_text(encoding="utf-8").splitlines()
+        assert raw_lines and not any(not ln.strip() for ln in raw_lines), f"Blank line in {csv_path.name}"
+        parsed_rows = list(_csv.reader(_io.StringIO("\n".join(raw_lines))))
+        expected_cols = len(parsed_rows[0])
+        for row_idx, row_vals in enumerate(parsed_rows[1:], start=2):
+            assert len(row_vals) == expected_cols, (
+                f"{csv_path.name} line {row_idx} has {len(row_vals)} columns, expected {expected_cols}"
+            )
+
+    # 6. Non-finite JSON floats (NaN, Infinity, -Infinity) return clean HTTP 422 (never 500), and Windows GROMACS uses WSL2
+    local_client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+    st_local = local_client.get("/api/system/status").json()
+    assert "GROMACS.GROMACS" not in st_local["engines"]["gromacs"]["install_windows"]
+    assert "wsl" in st_local["engines"]["gromacs"]["install_windows"].lower()
+
+    for route_path, bad_json in (
+        ("/api/pipeline/stage2", '{"solute_mole_fraction": Infinity}'),
+        ("/api/pipeline/stage3", '{"box_nm": -Infinity}'),
+        ("/api/pipeline/stage3/cocktail-md", '{"temp_k": NaN}'),
+        ("/api/pipeline/stage4", '{"exploration_beta": NaN}'),
+        ("/api/pipeline/stage4/score-mix", '{"penetrating_cpa_pct": NaN}'),
+    ):
+        r_nan = local_client.post(
+            route_path,
+            content=bad_json,
+            headers={"Content-Type": "application/json", "Origin": "http://127.0.0.1:8765"},
+        )
+        assert r_nan.status_code == 422, f"Expected 422 on {route_path} for {bad_json}, got {r_nan.status_code}"
