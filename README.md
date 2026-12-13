@@ -2,7 +2,7 @@
 
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-0f766e.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-1f2937.svg)](pyproject.toml)
-[![Runtime: Local-First 127.0.0.1](https://img.shields.io/badge/Runtime-Local--First%20127.0.0.1-b45309.svg)](run_workspace.py)
+[![Runtime: Local-First 127.0.0.1](https://img.shields.io/badge/Runtime-Local--First%20127.0.0.1-b45309.svg)](vcw/cli.py)
 [![Engines: RDKit | COSMO-SAC | GROMACS | LightGBM](https://img.shields.io/badge/Engines-RDKit%20%7C%20COSMO--SAC%20%7C%20GROMACS%20%7C%20LightGBM-374151.svg)](NOTICE)
 
 Author: [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`) | GitHub: [sujalguptaofficial](https://github.com/sujalguptaofficial)  
@@ -12,23 +12,25 @@ Virtual Cryoprotectant Workspace (`VCW`) is a local-first computational cryobiol
 
 ## Quick start
 
-Copy and paste the command below into your Terminal (macOS, Linux, or WSL2) or Command Prompt (Windows). Requires [Git](https://git-scm.com/) and [uv](https://docs.astral.sh/uv/).
+Copy and paste the commands below into Terminal (macOS, Linux, or WSL2) or Command Prompt / PowerShell (Windows). Requires [Git](https://git-scm.com/) and [uv](https://docs.astral.sh/uv/) (if you downloaded the repository as a GitHub ZIP archive instead of `git clone`, `cd` into `virtual-cryoprotectant-workspace-main`).
 
-### Step 1: clone and launch
+### Step 1: install and switch on
 
 ```bash
 git clone https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace.git
-cd virtual-cryoprotectant-workspace && uv sync --extra cosmors && uv run vcw
+cd virtual-cryoprotectant-workspace
+uv sync --extra cosmors
+uv run vcw on
 ```
 
 ### Step 2: automatic system check and setup
 
-Running the command above automatically sets up and verifies every requirement before starting the local server:
+Running the commands above sets up and verifies every requirement before starting the local server:
 
-1. Clones the repository, provisions a local Python `3.11+` virtual environment (`.venv`), and installs `RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`, `FastAPI`, and `openCOSMO-RS` (`opencosmorspy`).
+1. Clones the repository, creates a local Python `3.11+` virtual environment (`.venv`), and installs `RDKit`, `LightGBM`, `scikit-learn`, `SciPy`, `NumPy`, `pandas`, `FastAPI`, and `openCOSMO-RS` (`opencosmorspy`).
 2. Displays the welcome banner (`Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta`) and verifies the OpenMP runtime (`libomp` on macOS, `libgomp1` on Linux).
 3. Checks `COSMO-SAC` (`NIST VT-2005` + `UD-2017`) sigma profiles and `TU Hamburg ORCA` `.orcacosmo` reference profiles under `~/.vcw_local/`, downloading any missing profile sets automatically.
-4. Checks `GROMACS` (`gmx`) on `PATH` (installed automatically with `brew` on macOS or `apt-get` on Linux; on Windows, live MD runs inside WSL2 Ubuntu), prints the `--layer` readiness summary listing every component that was downloaded, and opens `http://127.0.0.1:8765` in your browser.
+4. Checks `GROMACS` (`gmx`) on `PATH` (installed automatically with `brew` on macOS or `apt-get` on Linux; on Windows, live MD runs inside WSL2 Ubuntu), prints the `--layer` readiness summary listing every component that was downloaded, starts the local background server, and opens `http://127.0.0.1:8765` in your browser.
 
 ### Step 3: work in the browser (`http://127.0.0.1:8765`)
 
@@ -38,18 +40,26 @@ Running the command above automatically sets up and verifies every requirement b
 - Opening a new browser window or restarting the server opens fresh on Stage 1 with nothing pre-run, while refreshing an active tab (`Cmd+R` / `Ctrl+R`) keeps your current work. Once all four stages have been executed, click **Start new run** in Stage 4 or Stage 1 to clear the session.
 - Click **System check** in the fixed top header at any time to inspect live runtime engine status and copy-paste recovery commands.
 
-## Daily use: reopening after a restart and turning the server off
+## Switch on and switch off (daily use)
 
-Because Virtual Cryoprotectant Workspace runs privately on your own computer (`127.0.0.1:8765`) with zero cloud uploads, pasting `http://127.0.0.1:8765` into Chrome after restarting your computer or closing the server will show "site cannot be reached" until you turn the local server back on:
+Because Virtual Cryoprotectant Workspace runs privately on your own computer (`127.0.0.1:8765`) with zero cloud uploads, use the two commands below in Terminal (macOS / Linux) or Command Prompt / PowerShell (Windows) whenever you restart your computer or finish working:
 
-| System | Reopen anytime (1 click or 1 command) | Keep running after closing Terminal | Turn off cleanly |
-| :--- | :--- | :--- | :--- |
-| **macOS** | Double-click `start_mac.command` in Finder, or run `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Double-click `stop_mac.command`, press `Ctrl+C`, or run `uv run vcw --stop` |
-| **Windows** | Double-click `start_windows.bat` in File Explorer, or run `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Double-click `stop_windows.bat`, press `Ctrl+C`, or run `uv run vcw --stop` |
-| **Linux / WSL2** | Run `./start_linux.sh` or `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Run `./stop_linux.sh`, press `Ctrl+C`, or run `uv run vcw --stop` |
+**Switch on** (starts `http://127.0.0.1:8765` in the background and opens your browser; stays on even if you close Terminal):
 
-- Check whether the local server is online at any time from Terminal or Command Prompt with `uv run vcw --status`.
-- Re-running `start_mac.command`, `start_windows.bat`, or `uv run vcw` while the server is already online simply opens `http://127.0.0.1:8765` in your browser without starting a duplicate copy.
+```bash
+cd virtual-cryoprotectant-workspace
+uv run vcw on
+```
+
+**Switch off** (turns the local server off cleanly):
+
+```bash
+cd virtual-cryoprotectant-workspace
+uv run vcw off
+```
+
+- Check whether the local server is online at any time with `uv run vcw status` (or run `uv run vcw` without `on` to keep the server attached to an open terminal window until `Ctrl+C`).
+- Running `uv run vcw on` while the server is already online simply opens `http://127.0.0.1:8765` in your browser without starting a duplicate copy.
 
 ## Four-stage computational workflow
 
@@ -89,13 +99,9 @@ All application code is licensed under `AGPL-3.0-only`, while third-party quantu
 
 ```text
 virtual-cryoprotectant-workspace/
-|-- vcw/                  # FastAPI app, schemas, stage1..3 modules, cosmo_sac, pipeline_al, static UI
-|-- data/                 # Cited literature vitrification seed, Hopkins 2012 CWR, PubChem & demo catalogs
-|-- tests/                # Full pytest + Node VM verification suite (science honesty, parity, security)
-|-- .github/              # CI workflow, CONTRIBUTING.md, and SECURITY.md
-|-- start_mac.command     # 1-click start & stop launchers (start/stop_mac.command, _linux.sh, _windows.bat)
-|-- run_workspace.py      # Local 127.0.0.1 launcher (--background, --status, --stop, --share)
-`-- CITATION.cff          # Machine-readable citation metadata (alongside LICENSE and NOTICE)
+|-- vcw/                  # FastAPI app, CLI (uv run vcw on/off), stage1..3 modules, cosmo_sac, pipeline_al, static UI
+|-- data/                 # Cited literature vitrification seed, Hopkins 2012 CWR, PubChem & demo CSV catalogs
+`-- tests/                # Full pytest + Node VM verification suite (science honesty, parity, security)
 ```
 
 ## Tunnel sharing (`--share`)

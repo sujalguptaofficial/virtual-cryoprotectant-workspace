@@ -128,15 +128,6 @@ def test_repository_isolation_zero_external_paths_or_undeclared_imports(
         "NOTICE",
         "CITATION.cff",
         "pyproject.toml",
-        "run_workspace.py",
-        "install.sh",
-        "install.ps1",
-        "start_mac.command",
-        "start_linux.sh",
-        "start_windows.bat",
-        "stop_mac.command",
-        "stop_linux.sh",
-        "stop_windows.bat",
     ):
         shipping_files.append(REPO_ROOT / root_name)
 
@@ -166,7 +157,7 @@ def test_repository_isolation_zero_external_paths_or_undeclared_imports(
         "lightgbm",
     }
     allowed_roots = set(sys.stdlib_module_names) | allowed_third_party
-    py_sources = sorted((REPO_ROOT / "vcw").glob("*.py")) + [REPO_ROOT / "run_workspace.py"]
+    py_sources = sorted((REPO_ROOT / "vcw").glob("*.py"))
     undeclared_imports: list[str] = []
     for py_file in py_sources:
         rel = py_file.relative_to(REPO_ROOT).as_posix()
@@ -254,15 +245,6 @@ def test_ascii_dash_hygiene_and_static_ui_serving(
         "NOTICE",
         "CITATION.cff",
         "pyproject.toml",
-        "run_workspace.py",
-        "install.sh",
-        "install.ps1",
-        "start_mac.command",
-        "start_linux.sh",
-        "start_windows.bat",
-        "stop_mac.command",
-        "stop_linux.sh",
-        "stop_windows.bat",
     ):
         root_file = REPO_ROOT / root_name
         assert root_file.is_file(), f"Expected root file {root_name} to exist"
@@ -890,12 +872,7 @@ def test_dynamic_live_stage_scripts_and_manual_tab_carryover_execution(
         "README.md",
         "CITATION.cff",
         "pyproject.toml",
-        "run_workspace.py",
-        "install.sh",
-        "install.ps1",
-        "start_mac.command",
-        "start_linux.sh",
-        "start_windows.bat",
+        "vcw/cli.py",
         "vcw/app.py",
         "vcw/static/index.html",
         "vcw/static/app.js",
@@ -980,7 +957,7 @@ def test_local_server_lifecycle_background_status_stop_and_recycled_pid_safety(
     }
 
     st_before = subprocess.run(
-        [sys.executable, "-B", "run_workspace.py", "--status", "--port", str(free_port)],
+        [sys.executable, "-B", "-m", "vcw.cli", "status", "--port", str(free_port)],
         cwd=str(REPO_ROOT),
         env=cli_env,
         capture_output=True,
@@ -995,8 +972,9 @@ def test_local_server_lifecycle_background_status_stop_and_recycled_pid_safety(
         [
             sys.executable,
             "-B",
-            "run_workspace.py",
-            "--background",
+            "-m",
+            "vcw.cli",
+            "on",
             "--no-browser",
             "--no-auto-setup",
             "--port",
@@ -1010,9 +988,9 @@ def test_local_server_lifecycle_background_status_stop_and_recycled_pid_safety(
         check=False,
     )
     try:
-        assert bg_start.returncode == 0, f"--background failed:\n{bg_start.stderr}\n{bg_start.stdout}"
+        assert bg_start.returncode == 0, f"vcw on failed:\n{bg_start.stderr}\n{bg_start.stdout}"
         st_online = subprocess.run(
-            [sys.executable, "-B", "run_workspace.py", "--status", "--port", str(free_port)],
+            [sys.executable, "-B", "-m", "vcw.cli", "status", "--port", str(free_port)],
             cwd=str(REPO_ROOT),
             env=cli_env,
             capture_output=True,
@@ -1024,7 +1002,7 @@ def test_local_server_lifecycle_background_status_stop_and_recycled_pid_safety(
         assert "ONLINE" in st_online.stdout
     finally:
         stop_proc = subprocess.run(
-            [sys.executable, "-B", "run_workspace.py", "--stop", "--port", str(free_port)],
+            [sys.executable, "-B", "-m", "vcw.cli", "off", "--port", str(free_port)],
             cwd=str(REPO_ROOT),
             env=cli_env,
             capture_output=True,
@@ -1035,7 +1013,7 @@ def test_local_server_lifecycle_background_status_stop_and_recycled_pid_safety(
         assert stop_proc.returncode == 0
 
     st_after = subprocess.run(
-        [sys.executable, "-B", "run_workspace.py", "--status", "--port", str(free_port)],
+        [sys.executable, "-B", "-m", "vcw.cli", "--status", "--port", str(free_port)],
         cwd=str(REPO_ROOT),
         env=cli_env,
         capture_output=True,
@@ -1062,7 +1040,7 @@ def test_local_server_lifecycle_background_status_stop_and_recycled_pid_safety(
             encoding="utf-8",
         )
         stale_stop = subprocess.run(
-            [sys.executable, "-B", "run_workspace.py", "--stop", "--port", str(free_port)],
+            [sys.executable, "-B", "-m", "vcw.cli", "--stop", "--port", str(free_port)],
             cwd=str(REPO_ROOT),
             env=cli_env,
             capture_output=True,

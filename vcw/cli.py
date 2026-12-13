@@ -156,9 +156,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "action",
         nargs="?",
-        choices=("start", "background", "status", "stop"),
+        choices=("on", "off", "start", "background", "status", "stop"),
         default=None,
-        help="Optional lifecycle command: start (default), background, status, or stop.",
+        help="Optional lifecycle command: on (background start), off (stop), start (foreground), status.",
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1, this computer only).")
     parser.add_argument("--port", type=int, default=8765, help="TCP port (default: 8765).")
@@ -376,7 +376,9 @@ def _spawn_background_server(
     log_path = rt_dir / SERVER_LOG_FILENAME
     cmd = [
         sys.executable,
-        str(Path(__file__).resolve()),
+        "-B",
+        "-m",
+        "vcw.cli",
         "--host",
         host,
         "--port",
@@ -391,6 +393,14 @@ def _spawn_background_server(
     env = os.environ.copy()
     env["VCW_RUNTIME_DIR"] = str(rt_dir)
     env["VCW_WELCOME_SHOWN"] = "1"
+    package_parent = str(Path(__file__).resolve().parent.parent)
+    existing_pypath = env.get("PYTHONPATH", "").strip()
+    if existing_pypath:
+        pypath_parts = existing_pypath.split(os.pathsep)
+        if package_parent not in pypath_parts:
+            env["PYTHONPATH"] = os.pathsep.join([package_parent, existing_pypath])
+    else:
+        env["PYTHONPATH"] = package_parent
     popen_kwargs: dict[str, object] = {
         "cwd": str(WORKSPACE_ROOT),
         "env": env,
@@ -672,7 +682,7 @@ def auto_fulfill_missing_requirements(
     if missing_core and uv_bin and (workspace_root / "pyproject.toml").is_file():
         print(f"Checking core Python packages: installing missing {', '.join(missing_core)}...")
         proc = subprocess.run(
-            [uv_bin, "sync", "--inexact"],
+            [uv_bin, "sync", "--inexact", "--no-install-project"],
             cwd=str(workspace_root),
             capture_output=True,
             text=True,
@@ -736,7 +746,7 @@ def auto_fulfill_missing_requirements(
     if importlib.util.find_spec("opencosmorspy") is None and uv_bin and (workspace_root / "pyproject.toml").is_file():
         print("Checking openCOSMO-RS solver: missing, downloading opencosmorspy automatically...")
         proc = subprocess.run(
-            [uv_bin, "sync", "--extra", "cosmors", "--inexact"],
+            [uv_bin, "sync", "--extra", "cosmors", "--inexact", "--no-install-project"],
             cwd=str(workspace_root),
             capture_output=True,
             text=True,
@@ -914,11 +924,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     want_status = bool(args.status or args.action == "status")
-    want_stop = bool(args.stop or args.action == "stop")
-    want_background = bool(args.background or args.action == "background")
+    want_stop = bool(args.stop or args.action in {"stop", "off"})
+    want_background = bool(args.background or args.action in {"background", "on"})
 
     if sum((want_status, want_stop, want_background)) > 1:
-        parser.error("Choose only one of --status, --stop, or --background.")
+        parser.error("Choose only one of status, off/--stop, or on/--background.")
 
     rt_dir = _effective_runtime_dir()
 
@@ -927,10 +937,10 @@ def main(argv: list[str] | None = None) -> int:
         if info["online"]:
             pid_note = f" (PID {info['pid']}, {info['mode']})" if info.get("pid") else ""
             print(f"Virtual Cryoprotectant Workspace is ONLINE at {info['url']}{pid_note}")
-            print("Open that address in your browser, or run 'uv run vcw --stop' to turn it off.")
+            print("Open that address in your browser, or run 'uv run vcw off' to turn it off.")
             return 0
         print(f"Virtual Cryoprotectant Workspace is OFFLINE on {args.host}:{args.port}.")
-        print("Start it with 'uv run vcw' (or 'uv run vcw --background' to keep it running after closing Terminal).")
+        print("Switch it on with 'uv run vcw on' (or 'uv run vcw' to keep it attached to this terminal).")
         return 1
 
     if want_stop:
@@ -1020,14 +1030,14 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"Virtual Cryoprotectant Workspace is running in the background at {browser_url} (PID {bg_pid}).")
         print("You can close this terminal window and keep working in your browser.")
-        print("Check status anytime with 'uv run vcw --status' or turn it off with 'uv run vcw --stop'.")
+        print("Check status anytime with 'uv run vcw status' or turn it off with 'uv run vcw off'.")
         if not args.no_browser:
             webbrowser.open(browser_url)
         return 0
 
     if not args.daemon_child:
         print(f"Virtual Cryoprotectant Workspace starting at {browser_url}")
-        print("Keep this terminal open while working (or use 'uv run vcw --background'), and press Ctrl+C to turn it off.")
+        print("Keep this terminal open while working (or use 'uv run vcw on'), and press Ctrl+C to turn it off.")
 
     if not args.no_browser and not args.daemon_child:
         threading.Thread(target=_wait_and_open_browser, args=(args.host, args.port), daemon=True).start()

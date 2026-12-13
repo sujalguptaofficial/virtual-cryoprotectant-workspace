@@ -141,7 +141,8 @@ ALLOWED_CODE_MODULES: dict[str, Path] = {
     "pipeline_al": WORKSPACE_ROOT / "vcw" / "pipeline_al.py",
     "cosmo_sac": WORKSPACE_ROOT / "vcw" / "cosmo_sac.py",
     "schemas": WORKSPACE_ROOT / "vcw" / "schemas.py",
-    "run_workspace": WORKSPACE_ROOT / "run_workspace.py",
+    "cli": WORKSPACE_ROOT / "vcw" / "cli.py",
+    "run_workspace": WORKSPACE_ROOT / "vcw" / "cli.py",
 }
 
 DEMO_DATA_FILENAMES: tuple[str, ...] = (

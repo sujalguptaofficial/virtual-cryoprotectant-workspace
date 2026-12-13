@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-import run_workspace
+from vcw import cli as run_workspace
 from tests.conftest import ORCA_TEST_PROFILES_DIR, REPO_ROOT, VT2005_SIBLING_DIR, make_isolated_app
 import vcw.app as vcw_app_mod
 from vcw import cosmo_sac, stage2_solvation
@@ -49,7 +49,9 @@ def _build_starlette_request(
 def test_package_module_whitelist_and_external_runtime_state() -> None:
     expected_vcw_modules = {
         "__init__.py",
+        "__main__.py",
         "app.py",
+        "cli.py",
         "cosmo_sac.py",
         "pipeline_al.py",
         "pipeline_chem.py",
@@ -187,14 +189,12 @@ def test_same_origin_guard_blocks_cross_origin_cross_port_and_html_form_csrf(
 def test_one_time_preflight_state_retention_and_deleted_file_runtime_diagnostics(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Verify CLI --share parser and preflight startup banner
+    # Verify CLI --share and on/off power-switch parser + preflight startup banner
     args = run_workspace.build_arg_parser().parse_args(["--share", "--no-browser"])
     assert args.share is True
     assert args.host == "127.0.0.1"
-
-    linux_launcher = REPO_ROOT / "start_linux.sh"
-    assert linux_launcher.is_file()
-    assert linux_launcher.stat().st_mode & 0o111
+    assert run_workspace.build_arg_parser().parse_args(["on"]).action == "on"
+    assert run_workspace.build_arg_parser().parse_args(["off"]).action == "off"
 
     # Build an isolated miniature workspace root in tmp_path so we can safely delete and restore real files
     fake_root = tmp_path / "workspace_copy"
@@ -435,7 +435,7 @@ class BlockSci:
         if fullname in blocked or fullname.split(".")[0] in blocked:
             raise ModuleNotFoundError(f"No module named {fullname}", name=fullname)
 sys.meta_path.insert(0, BlockSci())
-import run_workspace
+from vcw import cli as run_workspace
 from vcw.app import create_app
 from fastapi.testclient import TestClient
 with tempfile.TemporaryDirectory() as td:
@@ -557,7 +557,7 @@ with tempfile.TemporaryDirectory() as td:
 def test_openmp_oserror_503_remote_gmx_solvate_block_windows_log_scrub_and_water_orcacosmo_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import run_workspace
+    from vcw import cli as run_workspace
     from vcw import stage3_gromacs
 
     # 1. Missing native OpenMP shared library (OSError on import lightgbm) must yield HTTP 503 (never 500)
@@ -572,7 +572,7 @@ def broken_omp_import(name, package=None):
 importlib.import_module = broken_omp_import
 sys.modules.pop("lightgbm", None)
 sys.modules.pop("vcw.pipeline_al", None)
-import run_workspace
+from vcw import cli as run_workspace
 from vcw.app import create_app
 from fastapi.testclient import TestClient
 with tempfile.TemporaryDirectory() as td:

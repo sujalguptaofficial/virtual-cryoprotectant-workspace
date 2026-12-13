@@ -9,6 +9,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -1555,7 +1556,7 @@ def test_fixed_header_system_check_consolidation_enlarged_stages_and_4s_notifica
 def test_welcome_banner_auto_setup_layer_summary_and_stepwise_readme(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import run_workspace
+    from vcw import cli as run_workspace
 
     # 1. Welcome banner and --layer completion banners (both with missing downloads and all-present)
     welcome = run_workspace.format_welcome_banner()
@@ -1604,90 +1605,53 @@ def test_welcome_banner_auto_setup_layer_summary_and_stepwise_readme(
     assert (mini_repo / "data" / "demo_vendor_catalog.csv").is_file()
     assert any("Required workspace modules and reference datasets" in x for x in dl_items)
 
-    # 3. Launcher script smoke run (--help exits 0 after printing welcome banner and running 6 system checks)
-    launcher = REPO_ROOT / ("start_mac.command" if shutil.which("sw_vers") else "start_linux.sh")
-    env_copy = dict(
-        PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-        HOME=str(Path.home()),
-        VCW_SKIP_SYSTEM_BINARY_INSTALL="1",
-        VCW_DISABLE_VT2005_AUTODETECT="1",
-        VCW_DISABLE_ORCA_AUTODETECT="1",
-    )
-    proc = subprocess.run(
-        ["/bin/bash", str(launcher), "--help"],
-        cwd=str(REPO_ROOT),
-        env=env_copy,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert proc.returncode == 0, f"Launcher --help failed:\n{proc.stdout}\n{proc.stderr}"
-    assert "Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta" in proc.stdout
-    for step_idx in range(1, 7):
-        assert f"[{step_idx}/6]" in proc.stdout
+    # 3. CLI module smoke run (python -m vcw.cli --help and python -m vcw --help exit 0 cleanly)
+    for mod_target in ("vcw.cli", "vcw"):
+        proc = subprocess.run(
+            [sys.executable, "-B", "-m", mod_target, "--help"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert proc.returncode == 0, f"python -m {mod_target} --help failed:\n{proc.stdout}\n{proc.stderr}"
+        assert "{on,off,start,background,status,stop}" in proc.stdout
 
-    # 4. Concise professional README single standard clone + uv launch flow
+    # 4. Concise professional README single cross-platform clone + uv switch ON / OFF flow (zero OS wrapper scripts)
     readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "<repository-url>" not in readme_text
     assert "git clone https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace.git" in readme_text
-    assert "cd virtual-cryoprotectant-workspace && uv sync --extra cosmors && uv run vcw" in readme_text
+    assert "uv sync --extra cosmors" in readme_text
+    assert "uv run vcw on" in readme_text
+    assert "uv run vcw off" in readme_text
     assert "Option A:" not in readme_text and "Option B:" not in readme_text
-    assert "printf '\\n====" not in readme_text
-    assert 'cmd /v:on /c "echo.' not in readme_text
     assert "### Step 1:" in readme_text
     assert "### Step 2:" in readme_text
     assert "### Step 3:" in readme_text
-    assert "start_windows.bat" in readme_text
     assert "--layer" in readme_text
+    for deleted_script in (
+        "start_mac.command",
+        "start_linux.sh",
+        "start_windows.bat",
+        "stop_mac.command",
+        "stop_linux.sh",
+        "stop_windows.bat",
+        "install.sh",
+        "install.ps1",
+        "run_workspace.py",
+    ):
+        assert not (REPO_ROOT / deleted_script).exists(), f"Removed root script still exists: {deleted_script}"
+        assert deleted_script not in readme_text, f"README still mentions removed root script: {deleted_script}"
 
-    install_sh = REPO_ROOT / "install.sh"
-    install_ps1 = REPO_ROOT / "install.ps1"
-    assert install_sh.is_file() and (install_sh.stat().st_mode & 0o111)
-    assert install_ps1.is_file()
-    for script_path in (install_sh, install_ps1):
-        script_body = script_path.read_text(encoding="utf-8")
-        assert "##### #   #   ###   #   # #   #   #   #  ###  #   #" in script_body
-        assert "Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta" in script_body
-        assert "VCW_REPO_CLONED" in script_body
-        assert chr(8212) not in script_body and chr(8211) not in script_body
-
-    pipe_proc = subprocess.run(
-        ["/bin/bash", "-s", "--", "--help"],
-        input=install_sh.read_text(encoding="utf-8"),
-        cwd=str(REPO_ROOT),
-        env={**env_copy, "VCW_NO_TTY": "1"},
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert pipe_proc.returncode == 0, f"Piped install.sh --help failed:\n{pipe_proc.stdout}\n{pipe_proc.stderr}"
-    assert "Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta" in pipe_proc.stdout
-    for step_idx in range(1, 7):
-        assert f"[{step_idx}/6]" in pipe_proc.stdout
-
-    # 5. Honest profile verification notes when profiles are absent & non-git recovery archive restore
+    # 5. Honest engine verification when optional quantum profiles are absent
     empty_home = tmp_path / "clean_home"
     empty_home.mkdir()
-    honest_proc = subprocess.run(
-        ["/bin/bash", str(launcher), "--help"],
-        cwd=str(REPO_ROOT),
-        env={
-            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-            "HOME": str(empty_home),
-            "VCW_SKIP_SYSTEM_BINARY_INSTALL": "1",
-            "VCW_VT2005_DIR": str(tmp_path / "missing_vt"),
-            "VCW_ORCACOSMO_DIR": str(tmp_path / "missing_orca"),
-        },
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert honest_proc.returncode == 0
-    assert "[OK] COSMO-SAC sigma profiles verified." not in honest_proc.stdout
-    assert "[OK] ORCA .orcacosmo solvation profiles verified." not in honest_proc.stdout
+    monkeypatch.setenv("VCW_VT2005_DIR", str(tmp_path / "missing_vt"))
+    monkeypatch.setenv("VCW_ORCACOSMO_DIR", str(tmp_path / "missing_orca"))
+    detected = run_workspace.detect_verified_engines(workspace_root=REPO_ROOT, vault_dir=empty_home)
+    assert "COSMO-SAC" not in detected
+    assert "openCOSMO-RS" not in detected
 
     # 6. Non-git recovery archive self-healing & port-collision helpers
     zip_repo = tmp_path / "zip_vcw"
@@ -1765,132 +1729,16 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
     assert verify_btn_rule is not None
     assert "backdrop-filter" not in verify_btn_rule.group(1)
 
-    # 3. Verify install.sh end-to-end clone in an empty folder (both via git clone and via .tar.gz fallback without git)
-    stub_src = tmp_path / "stub_upstream"
-    (stub_src / "vcw").mkdir(parents=True)
-    (stub_src / "run_workspace.py").write_text("# stub\n", encoding="utf-8")
-    (stub_src / "vcw" / "app.py").write_text("# stub\n", encoding="utf-8")
-    stub_launcher_body = (
-        '#!/usr/bin/env bash\n'
-        'echo "STUB_LAUNCHER cloned=${VCW_REPO_CLONED:-0} welcome=${VCW_WELCOME_SHOWN:-0} args=$*"\n'
+    # 3. Verify consolidated root layout (3 visible folders + 6 standard metadata files, zero OS scripts)
+    visible_dirs = sorted(p.name for p in REPO_ROOT.iterdir() if p.is_dir() and not p.name.startswith("."))
+    visible_files = sorted(p.name for p in REPO_ROOT.iterdir() if p.is_file() and not p.name.startswith("."))
+    assert visible_dirs == ["data", "tests", "vcw"], f"Unexpected root folders: {visible_dirs}"
+    assert visible_files == ["CITATION.cff", "LICENSE", "NOTICE", "README.md", "pyproject.toml", "uv.lock"], (
+        f"Unexpected root files: {visible_files}"
     )
-    (stub_src / "start_mac.command").write_text(stub_launcher_body, encoding="utf-8")
-    (stub_src / "start_linux.sh").write_text(stub_launcher_body, encoding="utf-8")
 
-    git_env = {
-        "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
-        "GIT_AUTHOR_NAME": "Test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "Test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-    }
-    subprocess.run(["git", "init", "-q"], cwd=str(stub_src), env=git_env, check=True)
-    subprocess.run(["git", "add", "."], cwd=str(stub_src), env=git_env, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(stub_src), env=git_env, check=True)
-
-    install_sh_body = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
-    fresh_git_laptop = tmp_path / "fresh_git_laptop"
-    fresh_git_laptop.mkdir()
-    clone_proc = subprocess.run(
-        ["/bin/bash", "-s", "--", "--help"],
-        input=install_sh_body,
-        cwd=str(fresh_git_laptop),
-        env={
-            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-            "HOME": str(tmp_path),
-            "VCW_NO_TTY": "1",
-            "VCW_REPO_GIT_URL": str(stub_src),
-        },
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
-    assert clone_proc.returncode == 0, f"install.sh git clone failed:\n{clone_proc.stdout}\n{clone_proc.stderr}"
-    assert "Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta" in clone_proc.stdout
-    assert "STUB_LAUNCHER cloned=1 welcome=1 args=--help" in clone_proc.stdout
-    assert (fresh_git_laptop / "virtual-cryoprotectant-workspace" / "run_workspace.py").is_file()
-
-    # Re-running install.sh in the same directory reuses the existing folder (cloned=0) without failing
-    rerun_proc = subprocess.run(
-        ["/bin/bash", "-s", "--", "--help"],
-        input=install_sh_body,
-        cwd=str(fresh_git_laptop),
-        env={
-            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-            "HOME": str(tmp_path),
-            "VCW_NO_TTY": "1",
-            "VCW_REPO_GIT_URL": str(stub_src),
-        },
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
-    assert rerun_proc.returncode == 0
-    assert "STUB_LAUNCHER cloned=0 welcome=1 args=--help" in rerun_proc.stdout
-
-    # Also test .tar.gz fallback when git is absent from PATH
-    tar_path = tmp_path / "vcw_main.tar.gz"
-    with _tarfile.open(tar_path, "w:gz") as tf:
-        for rel_item in ("run_workspace.py", "vcw/app.py", "start_mac.command", "start_linux.sh"):
-            tf.add(stub_src / rel_item, arcname=f"virtual-cryoprotectant-workspace-main/{rel_item}")
-
-    nogit_bin = tmp_path / "nogit_bin"
-    nogit_bin.mkdir()
-    for tool_name in ("bash", "sh", "uname", "curl", "tar", "find", "head", "mkdir", "rm", "mv", "dirname", "chmod", "cat", "mktemp", "pwd"):
-        src_tool = shutil.which(tool_name)
-        if src_tool:
-            (nogit_bin / tool_name).symlink_to(src_tool)
-
-    fresh_nogit_laptop = tmp_path / "fresh_nogit_laptop"
-    fresh_nogit_laptop.mkdir()
-    tar_proc = subprocess.run(
-        [str(nogit_bin / "bash"), "-s", "--", "--help"],
-        input=install_sh_body,
-        cwd=str(fresh_nogit_laptop),
-        env={
-            "PATH": str(nogit_bin),
-            "HOME": str(tmp_path),
-            "VCW_NO_TTY": "1",
-            "VCW_REPO_TAR_URL": f"file://{tar_path}",
-        },
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
-    assert tar_proc.returncode == 0, f"install.sh tar fallback failed:\n{tar_proc.stdout}\n{tar_proc.stderr}"
-    assert "STUB_LAUNCHER cloned=1 welcome=1 args=--help" in tar_proc.stdout
-    assert (fresh_nogit_laptop / "virtual-cryoprotectant-workspace" / "run_workspace.py").is_file()
-
-    # Interrupted partial directory + failed git clone self-heals and falls back to .tar.gz archive
-    partial_laptop = tmp_path / "partial_laptop"
-    (partial_laptop / "virtual-cryoprotectant-workspace").mkdir(parents=True)
-    (partial_laptop / "virtual-cryoprotectant-workspace" / "broken_partial.tmp").write_text("interrupted", encoding="utf-8")
-    partial_proc = subprocess.run(
-        ["/bin/bash", "-s", "--", "--help"],
-        input=install_sh_body,
-        cwd=str(partial_laptop),
-        env={
-            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-            "HOME": str(tmp_path),
-            "VCW_NO_TTY": "1",
-            "VCW_REPO_GIT_URL": str(tmp_path / "nonexistent_git_remote"),
-            "VCW_REPO_TAR_URL": f"file://{tar_path}",
-        },
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
-    assert partial_proc.returncode == 0, f"install.sh partial dir recovery failed:\n{partial_proc.stdout}\n{partial_proc.stderr}"
-    assert "STUB_LAUNCHER cloned=1 welcome=1 args=--help" in partial_proc.stdout
-    assert not (partial_laptop / "virtual-cryoprotectant-workspace" / "broken_partial.tmp").exists()
-    assert (partial_laptop / "virtual-cryoprotectant-workspace" / "run_workspace.py").is_file()
-
-    # Non-git profile archive fallback in run_workspace.auto_fulfill_missing_requirements
-    import run_workspace as _rw
+    # Non-git profile archive fallback in vcw.cli.auto_fulfill_missing_requirements
+    from vcw import cli as _rw
 
     vt_tar = tmp_path / "cosmosac_master.tar.gz"
     vt_stage = tmp_path / "vt_stage"
@@ -2365,14 +2213,13 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
 
 
 def test_pep517_wheel_layout_and_git_plus_https_cli_packaging(tmp_path: Path) -> None:
-    import sys
     import tomllib
     import zipfile
 
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["scripts"]["vcw"] == "run_workspace:main"
+    assert pyproject["project"]["scripts"]["vcw"] == "vcw.cli:main"
     force_inc = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
-    assert force_inc["run_workspace.py"] == "run_workspace.py"
+    assert "run_workspace.py" not in force_inc
     assert force_inc["data"] == "vcw/_bundled_data"
     assert not (REPO_ROOT / "vcw" / "_bundled_data").exists()
 
@@ -2394,7 +2241,9 @@ def test_pep517_wheel_layout_and_git_plus_https_cli_packaging(tmp_path: Path) ->
             assert len(wheels) == 1
             with zipfile.ZipFile(wheels[0], "r") as zf:
                 names = set(zf.namelist())
-                assert "run_workspace.py" in names
+                assert "run_workspace.py" not in names
+                assert "vcw/cli.py" in names
+                assert "vcw/__main__.py" in names
                 assert "vcw/app.py" in names
                 assert "vcw/static/index.html" in names
                 assert "vcw/_bundled_data/demo_vendor_catalog.csv" in names
@@ -2409,14 +2258,15 @@ def test_pep517_wheel_layout_and_git_plus_https_cli_packaging(tmp_path: Path) ->
     if not built_from_uv:
         shutil.copytree(REPO_ROOT / "vcw", site_pkgs / "vcw")
         shutil.copytree(REPO_ROOT / "data", site_pkgs / "vcw" / "_bundled_data")
-        shutil.copyfile(REPO_ROOT / "run_workspace.py", site_pkgs / "run_workspace.py")
 
     assert not (site_pkgs / "data").exists()
     assert not (site_pkgs / "pyproject.toml").exists()
 
     readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "git clone https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace.git" in readme_text
-    assert "cd virtual-cryoprotectant-workspace && uv sync --extra cosmors && uv run vcw" in readme_text
+    assert "uv sync --extra cosmors" in readme_text
+    assert "uv run vcw on" in readme_text
+    assert "uv run vcw off" in readme_text
 
     probe_code = """
 import os, shutil, subprocess, sys
@@ -2430,7 +2280,7 @@ os.environ["VCW_DISABLE_ORCA_AUTODETECT"] = "1"
 os.environ.pop("VCW_SKIP_SYSTEM_BINARY_INSTALL", None)
 os.environ.pop("VCW_ALLOW_SYSTEM_BINARY_INSTALL", None)
 
-import run_workspace
+from vcw import cli as run_workspace
 import vcw.app as app_mod
 from fastapi.testclient import TestClient
 
@@ -2467,6 +2317,7 @@ assert "pip install" in st["engines"]["opencosmors"]["install_mac"]
 assert "uv sync" not in st["engines"]["rdkit"]["install_mac"]
 assert str(site_dir) not in st["engines"]["rdkit"]["install_mac"]
 assert client.get("/api/demo-data").status_code == 200
+assert client.get("/api/code/cli").status_code == 200
 assert client.get("/api/code/run_workspace").status_code == 200
 
 s1 = client.post("/api/pipeline/stage1", json={})

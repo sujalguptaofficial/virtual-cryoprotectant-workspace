@@ -146,7 +146,7 @@ def utc_now_iso() -> str:
 
 
 def is_share_mode() -> bool:
-    """Sharing mode is set by run_workspace.py --share through VCW_SHARE_MODE=1."""
+    """Sharing mode is set by vcw --share through VCW_SHARE_MODE=1."""
     return os.environ.get("VCW_SHARE_MODE", "").strip() == "1"
 
 

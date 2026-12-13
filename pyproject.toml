@@ -39,13 +39,12 @@ dev = [
 ]
 
 [project.scripts]
-vcw = "run_workspace:main"
+vcw = "vcw.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["vcw"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"run_workspace.py" = "run_workspace.py"
 "data" = "vcw/_bundled_data"
 
 [tool.pytest.ini_options]

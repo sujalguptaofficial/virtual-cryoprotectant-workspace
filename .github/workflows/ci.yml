@@ -56,10 +56,8 @@ jobs:
           uv lock --check
           uv sync --extra dev --extra cosmors
 
-      - name: Check launcher shell and frontend JavaScript syntax
-        run: |
-          bash -n install.sh start_mac.command start_linux.sh stop_mac.command stop_linux.sh
-          node --check vcw/static/app.js
+      - name: Check frontend JavaScript syntax
+        run: node --check vcw/static/app.js
 
       - name: Run full verification suite
         run: PYTHONDONTWRITEBYTECODE=1 .venv/bin/pytest -v

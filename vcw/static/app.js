@@ -1906,7 +1906,7 @@
       return data;
     } catch (err) {
       if (err.status === undefined) {
-        showBanner("Cannot reach the local workspace API. Check that run_workspace.py is running.", "error");
+        showBanner("Cannot reach the local workspace API. Run 'uv run vcw on' in virtual-cryoprotectant-workspace to start the local server.", "error");
       }
       return null;
     }
