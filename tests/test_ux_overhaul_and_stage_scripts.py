@@ -359,7 +359,7 @@ def test_empty_stage1_candidates_and_remote_path_scrubbing(
 
     r_s3 = tunnel_client.post("/api/pipeline/stage3", json={"run_gmx_solvate": False}, headers=tunnel_hdrs)
     assert r_s3.status_code == 200
-    assert r_s3.json()["gmx_binary"] is None
+    assert "gmx_binary" not in r_s3.json()
     assert "/Users/" not in r_s3.text
 
 

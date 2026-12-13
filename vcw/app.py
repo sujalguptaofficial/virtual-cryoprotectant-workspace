@@ -1341,8 +1341,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
         ]
         if deleted_gmx:
             out["deleted_engine_alert"] = deleted_gmx
-        if not localhost:
-            out["gmx_binary"] = None
+        out.pop("gmx_binary", None)
         return out
 
     @app.post("/api/pipeline/stage3/cocktail-md")
@@ -1393,8 +1392,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             simulate_cocktail_md_box,
             md_kwargs,
         )
-        if not localhost:
-            out["gmx_binary"] = None
+        out.pop("gmx_binary", None)
         return out
 
     @app.post("/api/pipeline/stage4")

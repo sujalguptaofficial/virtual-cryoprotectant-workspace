@@ -333,6 +333,7 @@ class Stage3ConformerRecord(BaseModel):
     gmx_solute_water_coul_kj_mol: float | None = None
     gmx_solute_water_lj_kj_mol: float | None = None
     gmx_solute_water_interaction_kj_mol: float | None = None
+    gmx_em_snapshot_solute_water_sr_kj_mol: float | None = None
     gmx_box_density_g_l: float | None = None
     gmx_terminal_log: str = ""
     hbond_contacts_2p9a: int = Field(default=0, ge=0)
@@ -355,6 +356,7 @@ class Stage3ConformerRecord(BaseModel):
     top_content: str = ""
     water_model: str = "TIP4P/Ice (Abascal 2005)"
     ligand_charge_method: str = "MMFF94"
+    force_field_note: str = ""
     viewer_3d: dict[str, Any]
     data_origin: DataOrigin = DataOrigin.computed_rdkit
 

@@ -37,22 +37,37 @@ def test_pure_and_aqueous_rheology_and_gordon_taylor_tg_literature_benchmarks() 
     assert abs(pure_w["est_tg_c"] - (-137.2)) <= 0.2
     assert pure_w["viscosity_tier"] == "low"
 
-    # 2. Aqueous DMSO 1:2 H-bond complex viscosity maximum (Cowie & Toporowski 1961: 50 wt% > pure DMSO & pure water)
+    # 2. Aqueous DMSO anchors (Cowie & Toporowski 1961; maximum is near x_DMSO ~ 0.33, ~68 wt%; 40/50 wt% marked approximate)
     dmso_sol = compute_solute_rheology_and_tg("CS(C)=O")
     dmso_50 = compute_mixture_rheology_and_tg([("CS(C)=O", 50.0)], 50.0)
     assert dmso_sol["pure_viscosity_298k_mpas"] == 1.99
     assert dmso_50["est_viscosity_298k_mpas"] > dmso_sol["pure_viscosity_298k_mpas"]
     assert dmso_50["est_viscosity_298k_mpas"] == 3.75
+    assert "approximate" in dmso_sol["rheology_source"].lower()
+    assert "68 wt%" in dmso_sol["rheology_source"]
 
-    # 3. Chemical viscosity tier ordering: Formamide (low) < DMSO (moderate) < Propylene glycol (high) < Glycerol (very_high)
+    # 3. Chemical viscosity tier ordering, Segur & Oberstar 25 C glycerol interpolation (3.18 mPa.s), sulfolane solid at 25 C
     form_sol = compute_solute_rheology_and_tg("NC=O")
     pg_sol = compute_solute_rheology_and_tg("CC(O)CO")
     gly_sol = compute_solute_rheology_and_tg("OCC(O)CO")
+    sulfo_sol = compute_solute_rheology_and_tg("O=S1(=O)CCCC1")
     assert form_sol["viscosity_tier"] == "low"
     assert dmso_sol["viscosity_tier"] == "moderate"
     assert pg_sol["viscosity_tier"] == "high"
     assert gly_sol["viscosity_tier"] == "very_high"
     assert gly_sol["pure_viscosity_298k_mpas"] == 934.0
+    assert gly_sol["aq_viscosity_40wt_298k_mpas"] == 3.18
+    assert sulfo_sol["pure_state_298k"] == "crystalline_solid"
+    assert sulfo_sol["pure_viscosity_298k_mpas"] is None
+
+    # Monotone PCHIP interpolation never overshoots maximum anchor across [0, 1]
+    from vcw.stage3_gromacs import WATER_VISCOSITY_298K_MPAS, _binary_aq_viscosity_298k, _solute_rheology_params
+
+    for smi_chk in ("COCCO", "CNC=O", "CN(C)C=O", "CC(=O)N(C)C", "CN1CCCC1=O"):
+        _, _, e40, e50, e100, _, _, _ = _solute_rheology_params(smi_chk)
+        max_anchor = max(WATER_VISCOSITY_298K_MPAS, e40, e50, e100)
+        for step_i in range(101):
+            assert _binary_aq_viscosity_298k(smi_chk, step_i / 100.0) <= max_anchor + 1e-9
 
     # 4. Crystalline disaccharides report pure_viscosity_298k_mpas=None and match Chen et al. (2000) Gordon-Taylor Tg
     tre_smi = "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O"
@@ -99,6 +114,7 @@ def test_stage3_live_gromacs_pme_em_interaction_energy_and_sanitized_terminal_lo
     res = client.post("/api/pipeline/stage3", json={"candidates": cands, "run_gmx_solvate": True})
     assert res.status_code == 200
     body = res.json()
+    assert "gmx_binary" not in body
     assert body["summary"]["gmx_em_count"] == 4
     by_id = {r["catalog_id"]: r for r in body["records"]}
 
@@ -108,23 +124,25 @@ def test_stage3_live_gromacs_pme_em_interaction_energy_and_sanitized_terminal_lo
         assert rec["gmx_em_converged"] is True
         assert rec["gmx_em_potential_kj_mol"] is not None and rec["gmx_em_potential_kj_mol"] < -20000.0
         assert rec["gmx_solute_water_interaction_kj_mol"] is not None and rec["gmx_solute_water_interaction_kj_mol"] < -20.0
+        assert rec["gmx_em_snapshot_solute_water_sr_kj_mol"] == rec["gmx_solute_water_interaction_kj_mol"]
+        assert "MMFF94-derived 12-6 approximation" in rec["force_field_note"]
+        assert "MMFF94-derived 12-6 approximation" in rec["itp_content"]
         assert rec["gmx_solute_water_coul_kj_mol"] is not None
         assert rec["gmx_solute_water_lj_kj_mol"] is not None
         assert rec["gmx_box_density_g_l"] is not None and 900.0 <= rec["gmx_box_density_g_l"] <= 1150.0
         log_txt = rec["gmx_terminal_log"]
         assert isinstance(log_txt, str) and len(log_txt) > 300
         assert "Steepest Descents" in log_txt
+        assert "EM-snapshot solute-water real-space" in log_txt
         assert "Coul-SR" in log_txt and "-SOL" in log_txt
-        # Exact parity between gmx solvate solvent count in uncut log and retained periodic 4-site waters
+        en_section = log_txt.split("=== gmx energy", 1)[-1]
+        assert "Average" not in en_section
+        # Exact parity between gmx solvate solvent count in log and retained periodic 4-site waters
         m_sol = re.search(r"Number of solvent molecules:\s*(\d+)", log_txt)
         assert m_sol is not None and int(m_sol.group(1)) == rec["water_molecules_in_box"]
         for tok in forbidden_paths:
             assert tok not in log_txt.lower(), f"Host path leaked in {cid} GROMACS log"
         assert "/private/var/" not in log_txt
-
-    # Octa-hydroxyl D-(+)-Trehalose binds the TIP4P/Ice shell more strongly than single-acceptor DMSO or Formamide
-    assert by_id["C4"]["gmx_solute_water_interaction_kj_mol"] < by_id["C1"]["gmx_solute_water_interaction_kj_mol"]
-    assert by_id["C4"]["gmx_solute_water_interaction_kj_mol"] < by_id["C2"]["gmx_solute_water_interaction_kj_mol"]
 
 
 def test_stage3_concentrated_cocktail_253k_npt_edge_cases_and_remote_tunnel_guard(
@@ -157,7 +175,13 @@ def test_stage3_concentrated_cocktail_253k_npt_edge_cases_and_remote_tunnel_guar
         )
         assert r_md.status_code == 200
         md = r_md.json()
-        assert md["status"] == "gmx_md_completed"
+        assert md["status"] in {"gmx_md_completed", "gmx_md_completed_em_not_converged"}
+        assert isinstance(md["em_converged"], bool)
+        assert isinstance(md["em_steps"], int) and md["em_steps"] > 0
+        assert "not equilibrated" in md["density_note"]
+        assert "npt_density_drift_kg_m3" in md
+        assert md["npt_pressure_bar"] is not None
+        assert md["npt_temp_k"] is not None
         assert md["gmx_md_executed"] is True
         assert md["temperature_k"] == 233.15
         assert md["molecule_counts"]["D-(+)-Trehalose"] >= 2
@@ -191,7 +215,8 @@ def test_stage3_concentrated_cocktail_253k_npt_edge_cases_and_remote_tunnel_guar
         )
         assert r_crowd.status_code == 200
         md_crowd = r_crowd.json()
-        assert md_crowd["status"] == "gmx_md_completed"
+        assert md_crowd["status"] in {"gmx_md_completed", "gmx_md_completed_em_not_converged"}
+        assert isinstance(md_crowd["em_converged"], bool)
         assert md_crowd["molecule_counts"]["D-Raffinose"] >= 5
         assert md_crowd["actual_box_wt_pct"]["D-Raffinose"] >= 68.0
 

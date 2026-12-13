@@ -408,7 +408,7 @@
             <div>
               <div class="eyebrow-pill"><span>03: 3D conformer, rheology &amp; Tg, and live GROMACS TIP4P/Ice</span></div>
               <h2 class="panel-title">Stage 3: 3D conformer, viscosity &amp; Tg, and live GROMACS TIP4P/Ice solvation</h2>
-              <p class="panel-subtitle">Embed 3D conformers with <code>ETKDGv3</code>, build <code>MMFF94</code>/<code>UFF</code> ligand <code>.itp</code> + <code>.top</code> topologies in 4-site <code>TIP4P/Ice</code> cryogenic water (<code>Abascal et al. 2005, Tm = 272.2 K</code>), run live GROMACS Steepest-Descent PME energy minimization + solute-water (<code>Coul-SR + LJ-SR</code>) interaction analysis, compare pure and aqueous viscosity + Gordon-Taylor <code>Tg</code> across every candidate, and simulate concentrated <code>100.0 wt%</code> multi-solute recipes at <code>253.15 K</code> (<code>-20 C</code>).</p>
+              <p class="panel-subtitle">Embed 3D conformers with <code>ETKDGv3</code>, build <code>MMFF94</code>/<code>UFF</code>-derived ligand <code>.itp</code> + <code>.top</code> topologies in 4-site <code>TIP4P/Ice</code> cryogenic water (<code>Abascal et al. 2005, Tm = 272.2 K</code>), run live GROMACS Steepest-Descent PME energy minimization + single-frame EM-snapshot solute-water real-space energy (<code>Coul-SR + LJ-SR</code>; PME reciprocal part excluded; not a hydration energy), compare pure and aqueous viscosity + Gordon-Taylor <code>Tg</code> estimates across every candidate, and run short <code>253.15 K</code> (<code>-20 C</code>) NVT/NPT relaxation of concentrated <code>100.0 wt%</code> multi-solute recipes.</p>
             </div>
             <div class="panel-header-actions">
               <button type="button" class="btn btn-outline btn-code-preview" data-code-module="stage3">
@@ -480,7 +480,7 @@
               <div class="card-header-split">
                 <div>
                   <h3 class="card-section-title">Selected chemical rheology, GROMACS energies, and exports</h3>
-                  <p class="helper-note" id="s3-selected-meta">Select any compound row below to inspect its viscosity, Gordon-Taylor Tg, GROMACS CPA-water interaction energy, and full terminal log.</p>
+                  <p class="helper-note" id="s3-selected-meta">Select any compound row below to inspect its viscosity, Gordon-Taylor Tg estimate, EM-snapshot solute-water real-space energy, and full terminal log.</p>
                 </div>
                 <div class="inline-actions">
                   <button type="button" id="btn-download-gro" class="btn btn-outline btn-sm" disabled>Download .gro</button>
@@ -492,19 +492,19 @@
 
               <div class="mini-metrics-grid" id="s3-mini-metrics">
                 <div class="mini-metric">
-                  <span class="mini-label">40 wt% viscosity (25 / -20 C)</span>
+                  <span class="mini-label">40 wt% viscosity (25 / -20 C est.)</span>
                   <span class="mini-val mono" id="s3-m-visc">-</span>
                 </div>
                 <div class="mini-metric">
-                  <span class="mini-label">Pure visc (25 C) &amp; Tg</span>
+                  <span class="mini-label">Pure visc (25 C) &amp; Tg (est.)</span>
                   <span class="mini-val mono" id="s3-m-tg">-</span>
                 </div>
                 <div class="mini-metric">
-                  <span class="mini-label">CPA-H2O E_int (PME)</span>
+                  <span class="mini-label">EM snapshot E_SR (solute-water)</span>
                   <span class="mini-val mono" id="s3-m-eint">-</span>
                 </div>
                 <div class="mini-metric">
-                  <span class="mini-label">Box H2O &amp; density</span>
+                  <span class="mini-label">Initial packing density (gmx solvate)</span>
                   <span class="mini-val mono" id="s3-m-density">-</span>
                 </div>
                 <div class="mini-metric">
@@ -525,7 +525,7 @@
                 </div>
               </div>
 
-              <h4 class="subtable-heading">Chemical viscosity, Gordon-Taylor <code>Tg</code>, and live GROMACS hydration comparison (click any row to inspect)</h4>
+              <h4 class="subtable-heading">Chemical viscosity, Gordon-Taylor <code>Tg</code> estimate, and live GROMACS EM-snapshot comparison (click any row to inspect)</h4>
               <div class="table-scroll">
                 <table class="data-table data-table-compact">
                   <thead>
@@ -533,9 +533,9 @@
                       <th>Compound</th>
                       <th>Viscosity tier</th>
                       <th>Pure (25 C)</th>
-                      <th>40 wt% (25 / -20 C)</th>
-                      <th>Tg (pure / 40%)</th>
-                      <th>CPA-H2O E_int</th>
+                      <th>40 wt% (25 / -20 C est.)</th>
+                      <th>Tg est. (pure / 40%)</th>
+                      <th>EM snapshot E_SR</th>
                       <th>MMFF Delta E</th>
                       <th>Box H2O</th>
                       <th>Engine</th>
@@ -543,7 +543,7 @@
                   </thead>
                   <tbody id="stage3-table-body">
                     <tr>
-                      <td colspan="9" class="empty-cell">Click <strong>Run Stage 3 GROMACS &amp; viscosity</strong> to compare chemical viscosities, Gordon-Taylor Tg, and live GROMACS hydration energies.</td>
+                      <td colspan="9" class="empty-cell">Click <strong>Run Stage 3 GROMACS &amp; viscosity</strong> to compare chemical viscosities, Gordon-Taylor Tg estimates, and live GROMACS EM-snapshot energies.</td>
                     </tr>
                   </tbody>
                 </table>
@@ -555,7 +555,7 @@
             <div class="card-header-split">
               <div>
                 <h3 class="card-section-title">Concentrated multi-solute recipe simulator (<code>CPA + amide + sugar + water = 100.0 wt%</code>, <code>253.15 K</code> GROMACS NPT)</h3>
-                <p class="helper-note" id="s3-cocktail-caption">Single-molecule solvation shows dilute hydration, whereas real vitrification happens in <code>40 to 58 wt%</code> multi-solute aqueous mixtures. Pick a preset or enter any mass-balanced <code>100.0 wt%</code> recipe below to compute recipe viscosity (<code>25 C</code> and <code>-20 C</code>), multi-component Gordon-Taylor <code>Tg</code>, and pack a stoichiometric multi-molecule <code>TIP4P/Ice</code> box for live <code>253.15 K</code> GROMACS Steepest-Descent + NVT/NPT equilibration.</p>
+                <p class="helper-note" id="s3-cocktail-caption">Single-molecule solvation shows dilute hydration, whereas real vitrification happens in <code>40 to 58 wt%</code> multi-solute aqueous mixtures. Pick a preset or enter any mass-balanced <code>100.0 wt%</code> recipe below to compute recipe viscosity (<code>25 C</code> and <code>-20 C</code> estimate), multi-component Gordon-Taylor <code>Tg</code> estimate, and pack a stoichiometric multi-molecule <code>TIP4P/Ice</code> box for live <code>253.15 K</code> GROMACS Steepest-Descent + short NVT/NPT relaxation (not equilibrated).</p>
               </div>
               <div class="inline-actions">
                 <button type="button" id="btn-run-cocktail-md" class="btn btn-primary btn-sm">Simulate recipe in GROMACS (253 K)</button>
@@ -612,7 +612,7 @@
                 <span class="mini-val mono" id="s3-ck-tg">-</span>
               </div>
               <div class="mini-metric">
-                <span class="mini-label">253.15 K NPT density</span>
+                <span class="mini-label">Short-NPT box density (not equilibrated)</span>
                 <span class="mini-val mono" id="s3-ck-density">-</span>
               </div>
               <div class="mini-metric">
@@ -646,7 +646,7 @@
                 <button type="button" id="btn-copy-s3-log" class="btn btn-outline btn-xs">Copy active view</button>
               </div>
             </div>
-            <pre id="s3-gmx-log-pre" class="code-pre s3-terminal-pre">Run Stage 3 above to inspect the complete GROMACS solvation (gmx solvate), compilation (gmx grompp), Steepest-Descent PME energy minimization (gmx mdrun), and solute-water energy decomposition (gmx energy) console output.</pre>
+            <pre id="s3-gmx-log-pre" class="code-pre s3-terminal-pre">Run Stage 3 above to inspect the complete GROMACS solvation (gmx solvate), compilation (gmx grompp), Steepest-Descent PME energy minimization (gmx mdrun), and EM-snapshot solute-water real-space energy (gmx energy) console output.</pre>
           </details>
         </section>
 
@@ -1226,6 +1226,6 @@
     <button type="button" id="btn-demo-toast-close" class="status-banner-close demo-toast-close" aria-label="Dismiss demo sample notification">&times;</button>
   </div>
 
-  <script src="/static/app.js?v=1.9.16" defer></script>
+  <script src="/static/app.js?v=1.9.17" defer></script>
 </body>
 </html>

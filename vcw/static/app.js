@@ -2356,7 +2356,7 @@
     if ($("s3-show-hbonds")) $("s3-show-hbonds").checked = true;
     if ($("s3-selected-meta")) {
       $("s3-selected-meta").textContent =
-        "Select any compound row below to inspect its viscosity, Gordon-Taylor Tg, GROMACS CPA-water interaction energy, and full terminal log.";
+        "Select any compound row below to inspect its viscosity, Gordon-Taylor Tg estimate, EM-snapshot solute-water real-space energy, and full terminal log.";
     }
     ["btn-download-gro", "btn-download-itp", "btn-download-top", "btn-download-mdp"].forEach(function (id) {
       if ($(id)) $(id).disabled = true;
@@ -3449,27 +3449,30 @@
         : '<span class="muted-meta" title="Crystalline solid at 25 C; compare 40 wt% aqueous viscosity.">Solid (25 C)</span>';
       const aq40_25 = r.aq_viscosity_40wt_298k_mpas;
       const aq40_m20 = r.aq_viscosity_40wt_253k_mpas;
+      const aqTip = (r.rheology_source ? r.rheology_source + " | " : "") + "-20 C VFT viscosity is an estimate (model_prediction).";
       const aqCell = isNum(aq40_25)
-        ? '<span title="' + esc(r.rheology_source || "") + '">' +
+        ? '<span title="' + esc(aqTip) + '">' +
           esc(Number(aq40_25).toFixed(2) + " / " + (isNum(aq40_m20) ? Number(aq40_m20).toFixed(1) : "-") + " mPa.s") + "</span>"
         : missingHtml("Aqueous viscosity not computed.");
       const tgPure = r.tg_pure_c;
       const tg40 = r.tg_40wt_c;
+      const tgTip = "Gordon-Taylor Tg estimate (model_prediction)." + (r.rheology_source ? (" " + r.rheology_source) : "");
       const tgCell = isNum(tgPure)
-        ? esc((Number(tgPure) > 0 ? "+" : "") + Number(tgPure).toFixed(0) + " / " + (isNum(tg40) ? Number(tg40).toFixed(0) : "-") + " C")
+        ? '<span title="' + esc(tgTip) + '">' +
+          esc((Number(tgPure) > 0 ? "+" : "") + Number(tgPure).toFixed(0) + " / " + (isNum(tg40) ? Number(tg40).toFixed(0) : "-") + " C") + "</span>"
         : missingHtml("Tg not computed.");
-      const eint = r.gmx_solute_water_interaction_kj_mol;
+      const eint = pick(r, ["gmx_em_snapshot_solute_water_sr_kj_mol", "gmx_solute_water_interaction_kj_mol"]);
       const coulVal = pick(r, ["gmx_solute_water_coul_kj_mol", "gmx_coul_sr_cpa_sol_kj_mol"]);
       const ljVal = pick(r, ["gmx_solute_water_lj_kj_mol", "gmx_lj_sr_cpa_sol_kj_mol"]);
       const eintTip = isNum(eint)
-        ? "GROMACS PME CPA-SOL Coul-SR = " + fmtNum(coulVal, 1) +
+        ? "EM-snapshot solute-water real-space energy (single minimized frame; PME reciprocal part excluded; not a hydration energy). Coul-SR = " + fmtNum(coulVal, 1) +
           " kJ/mol, LJ-SR = " + fmtNum(ljVal, 1) +
           " kJ/mol, EM E_pot = " + fmtNum(r.gmx_em_potential_kj_mol, 0) + " kJ/mol"
         : "";
       const eintCell = isNum(eint)
-        ? '<span class="' + (Number(eint) < -80 ? "accent-teal" : "") + '" title="' + esc(eintTip) + '">' +
+        ? '<span title="' + esc(eintTip) + '">' +
           esc(Number(eint).toFixed(1) + " kJ/mol") + "</span>"
-        : missingHtml("Install GROMACS locally to run PME energy minimization and CPA-water energy decomposition.");
+        : missingHtml("Install GROMACS locally to run PME energy minimization and EM-snapshot solute-water real-space energy.");
       const mmffTip = isNum(eInit) && isNum(eMin)
         ? (r.force_field || "MMFF94") + " " + Number(eInit).toFixed(2) + " -> " + Number(eMin).toFixed(2) +
           " kcal/mol | Rg = " + fmtNum(r.radius_of_gyration_a, 2) + " A"
@@ -3478,7 +3481,7 @@
         ? '<span title="' + esc(mmffTip) + '">' + esc(Number(dE).toFixed(2)) + "</span>"
         : missingHtml("Force field setup failed for this molecule.");
       const boxWatersCell = r.gmx_solvated && isNum(shellCount)
-        ? '<span title="Box density: ' + esc(fmtNum(r.gmx_box_density_g_l, 1)) + ' g/L | H-bonds < 2.9 A: ' + esc(r.hbond_contacts_2p9a ?? "-") + '">' +
+        ? '<span title="Initial packing density (gmx solvate, TIP4P template): ' + esc(fmtNum(r.gmx_box_density_g_l, 1)) + ' g/L | H-bonds < 2.9 A: ' + esc(r.hbond_contacts_2p9a ?? "-") + '">' +
           esc(shellCount) + "</span>"
         : missingHtml("Solute-only .gro box (install GROMACS locally to auto-pack explicit 4-site TIP4P/Ice waters).");
       const sp = shellProvenance(r);
@@ -3526,7 +3529,7 @@
     if (!subj) {
       if (titleEl) titleEl.textContent = "GROMACS console output";
       pre.textContent =
-        "Run Stage 3 above to inspect the complete GROMACS solvation (gmx solvate), compilation (gmx grompp), Steepest-Descent PME energy minimization (gmx mdrun), and solute-water energy decomposition (gmx energy) console output.";
+        "Run Stage 3 above to inspect the complete GROMACS solvation (gmx solvate), compilation (gmx grompp), Steepest-Descent PME energy minimization (gmx mdrun), and EM-snapshot solute-water real-space energy (gmx energy) console output.";
       if (badge) badge.textContent = "Waiting for Stage 3 run";
       return;
     }
@@ -3594,10 +3597,13 @@
         capEl.textContent =
           "Multi-solute periodic box: slate carbons = penetrating CPA, gold-amber carbons = amide modulator, violet carbons = extracellular sugar, teal = TIP4P/Ice waters.";
       }
+      const emWarnHtml = ck.em_converged === false
+        ? ' <span class="badge badge-warn" title="Steepest-descent energy minimization did not reach Fmax tolerance before NPT.">EM not converged (Fmax ' + esc(fmtNum(ck.em_fmax_kj_mol_nm, 0)) + ")</span>"
+        : "";
       provRow.innerHTML =
         '<span class="muted-meta">Cocktail:</span>' + provBadge(ck.gmx_md_executed ? "gromacs_solvate" : "display_placement_not_md",
-          ck.gmx_md_executed ? "GROMACS 253.15 K NPT" : "Pre-MD lattice",
-          parts.join(" + "));
+          ck.gmx_md_executed ? "GROMACS 253.15 K short NPT" : "Pre-MD lattice",
+          parts.join(" + ")) + emWarnHtml;
       if (!options.preserveShellRadius && $("s3-shell-radius") && parseFloat($("s3-shell-radius").value) < 6.5) {
         state.viewer3d.shellRadius = 6.5;
         $("s3-shell-radius").value = "6.5";
@@ -3641,16 +3647,25 @@
     $("s3-m-visc").textContent = isNum(rec.aq_viscosity_40wt_298k_mpas)
       ? (fmtNum(rec.aq_viscosity_40wt_298k_mpas, 2) + " / " + fmtNum(rec.aq_viscosity_40wt_253k_mpas, 1) + " mPa.s")
       : "-";
+    $("s3-m-visc").title = "-20 C VFT viscosity is an estimate (model_prediction). " + (rec.rheology_source || "");
     const pureTxt = isNum(rec.pure_viscosity_298k_mpas) ? (fmtNum(rec.pure_viscosity_298k_mpas, 2) + " mPa.s") : "Solid";
     const tgTxt = isNum(rec.tg_pure_c) ? ((Number(rec.tg_pure_c) > 0 ? "+" : "") + fmtNum(rec.tg_pure_c, 0) + " C") : "-";
     $("s3-m-tg").textContent = pureTxt + " | " + tgTxt;
-    $("s3-m-eint").textContent = isNum(rec.gmx_solute_water_interaction_kj_mol)
-      ? (fmtNum(rec.gmx_solute_water_interaction_kj_mol, 1) + " kJ/mol")
+    $("s3-m-tg").title = "Gordon-Taylor Tg is an estimate (model_prediction). " + (rec.rheology_source || "");
+    const recEsr = pick(rec, ["gmx_em_snapshot_solute_water_sr_kj_mol", "gmx_solute_water_interaction_kj_mol"]);
+    $("s3-m-eint").textContent = isNum(recEsr)
+      ? (fmtNum(recEsr, 1) + " kJ/mol")
       : (rec.gmx_solvated ? "Solvated" : "Pre-MD");
+    $("s3-m-eint").title = isNum(recEsr)
+      ? "EM-snapshot solute-water real-space energy (single minimized frame; PME reciprocal part excluded; not a hydration energy). Coul-SR = " +
+        fmtNum(rec.gmx_solute_water_coul_kj_mol, 1) + " kJ/mol, LJ-SR = " + fmtNum(rec.gmx_solute_water_lj_kj_mol, 1) + " kJ/mol"
+      : "EM-snapshot solute-water real-space energy requires local GROMACS.";
     $("s3-m-density").textContent = isNum(rec.water_molecules_in_box)
       ? (rec.water_molecules_in_box + " H2O" + (isNum(rec.gmx_box_density_g_l) ? (" (" + fmtNum(rec.gmx_box_density_g_l, 0) + " g/L)") : ""))
       : "Solute only";
+    $("s3-m-density").title = "Initial packing density (gmx solvate, TIP4P template)";
     $("s3-m-ff").textContent = (rec.force_field || "-") + " (.itp/.top)";
+    $("s3-m-ff").title = rec.force_field_note || "MMFF94-derived 12-6 approximation (LB mixing, AMBER 1-4 scaling; stretch-bend and out-of-plane terms omitted)";
     $("s3-m-rg").textContent = isNum(rec.radius_of_gyration_a) ? fmtNum(rec.radius_of_gyration_a, 2) + " A" : "-";
     $("s3-m-box").textContent = boxNm + " x " + boxNm + " x " + boxNm + " nm";
     $("s3-m-src").textContent = rec.gmx_em_converged
@@ -3828,15 +3843,39 @@
     $("s3-ck-tier").innerHTML = viscosityTierBadgeHtml(ck.viscosity_tier);
     $("s3-ck-visc").textContent =
       fmtNum(ck.est_viscosity_298k_mpas, 2) + " / " + fmtNum(ck.est_viscosity_253k_mpas, 1) + " mPa.s";
-    $("s3-ck-visc").title = ck.pipetting_note || "";
+    $("s3-ck-visc").title = (ck.pipetting_note ? ck.pipetting_note + " " : "") + "-20 C VFT viscosity is an estimate (model_prediction).";
     $("s3-ck-tg").textContent = fmtNum(ck.est_tg_c, 1) + " C";
-    $("s3-ck-density").textContent = isNum(ck.npt_density_kg_m3)
-      ? (fmtNum(ck.npt_density_kg_m3, 1) + " kg/m^3")
-      : "Pre-MD lattice";
+    $("s3-ck-tg").title = "Multi-component Gordon-Taylor Tg estimate (model_prediction).";
+    if (isNum(ck.npt_density_kg_m3)) {
+      const driftTxt = isNum(ck.npt_density_drift_kg_m3)
+        ? (", drift " + (Number(ck.npt_density_drift_kg_m3) >= 0 ? "+" : "") + fmtNum(ck.npt_density_drift_kg_m3, 1))
+        : "";
+      $("s3-ck-density").textContent = fmtNum(ck.npt_density_kg_m3, 1) + " kg/m^3 (short NPT" + driftTxt + ")";
+    } else {
+      $("s3-ck-density").textContent = "Pre-MD lattice";
+    }
+    $("s3-ck-density").title = ck.density_note || "Box density after short NPT (<= 5 ps, not equilibrated; not a material property).";
     const countsObj = ck.molecule_counts || {};
     const actualWt = ck.actual_box_wt_pct || {};
+    const compTarget = ck.composition_wt_pct || {};
+    const targetByName = {};
+    if (Number(compTarget.penetrating_cpa_pct) > 0 && compTarget.penetrating_cpa_name) {
+      targetByName[compTarget.penetrating_cpa_name] = Number(compTarget.penetrating_cpa_pct);
+    }
+    if (Number(compTarget.amide_modulator_pct) > 0 && compTarget.amide_modulator_name) {
+      targetByName[compTarget.amide_modulator_name] = Number(compTarget.amide_modulator_pct);
+    }
+    if (Number(compTarget.extracellular_sugar_pct) > 0 && compTarget.extracellular_sugar_name) {
+      targetByName[compTarget.extracellular_sugar_name] = Number(compTarget.extracellular_sugar_pct);
+    }
+    if (isNum(compTarget.water_pct)) {
+      targetByName["TIP4P/Ice H2O"] = Number(compTarget.water_pct);
+    }
     const countBits = Object.keys(countsObj).map(function (k) {
-      return countsObj[k] + " " + k;
+      const act = actualWt[k];
+      const tgt = targetByName[k];
+      const wtInfo = isNum(act) && isNum(tgt) ? (" (" + fmtNum(act, 1) + "% vs " + fmtNum(tgt, 1) + "%)") : "";
+      return countsObj[k] + " " + k + wtInfo;
     });
     const actualWtBits = Object.keys(actualWt).map(function (k) {
       return k + " " + fmtNum(actualWt[k], 1) + "%";
@@ -3844,9 +3883,18 @@
     $("s3-ck-counts").textContent = countBits.join(" + ") || "-";
     $("s3-ck-counts").title = countBits.join(" + ") +
       (actualWtBits.length > 0 ? (" | Packed box wt%: " + actualWtBits.join(" + ")) : "");
-    $("s3-ck-epot").textContent = isNum(ck.npt_potential_kj_mol)
-      ? (fmtNum(ck.npt_potential_kj_mol, 0) + " kJ/mol (" + fmtNum(ck.npt_temperature_k, 1) + " K)")
+    const epotBase = isNum(ck.npt_potential_kj_mol)
+      ? (fmtNum(ck.npt_potential_kj_mol, 0) + " kJ/mol (" + fmtNum(ck.npt_temp_k ?? ck.npt_temperature_k, 1) + " K)")
       : (isNum(ck.em_potential_kj_mol) ? (fmtNum(ck.em_potential_kj_mol, 0) + " kJ/mol (EM)") : "Pre-MD");
+    if (ck.em_converged === false) {
+      $("s3-ck-epot").innerHTML =
+        esc(epotBase) + ' <span class="badge badge-warn">EM not converged (Fmax ' + esc(fmtNum(ck.em_fmax_kj_mol_nm, 0)) + ")</span>";
+    } else {
+      $("s3-ck-epot").textContent = epotBase;
+    }
+    const pTxt = isNum(ck.npt_pressure_bar) ? ("Mean P = " + fmtNum(ck.npt_pressure_bar, 1) + " bar") : "";
+    const durTxt = isNum(ck.npt_duration_ps) && Number(ck.npt_duration_ps) > 0 ? (fmtNum(ck.npt_duration_ps, 2) + " ps short NPT") : "";
+    $("s3-ck-epot").title = [durTxt, pTxt, ck.force_field_note || ""].filter(Boolean).join(" | ");
 
     $("btn-view-cocktail-3d").disabled = false;
     $("btn-dl-cocktail-gro").disabled = !ck.gro_content;
