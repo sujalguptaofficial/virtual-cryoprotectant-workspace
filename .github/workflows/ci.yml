@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-24.04, macos-latest]
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -25,7 +25,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgomp1 gromacs
+          dpkg -s libgomp1 >/dev/null 2>&1 || sudo apt-get install -y --no-install-recommends libgomp1
+          sudo apt-get install -y --no-install-recommends gromacs
 
       - name: Ensure OpenMP runtime for LightGBM (macOS)
         if: runner.os == 'macOS'
