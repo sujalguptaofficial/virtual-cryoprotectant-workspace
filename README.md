@@ -37,7 +37,8 @@ Running the commands above sets up and verifies every requirement before startin
 - If your browser does not open automatically, paste `http://127.0.0.1:8765` into your address bar.
 - Upload your own vendor `.csv` catalog or lab plate `.csv`, or click any **Stage 01** to **Stage 04** execution button right away to run the built-in demo datasets (`data/demo_vendor_catalog.csv`, `data/pubchem_cryo_benchmark.csv`, and `data/sample_96well_upload.csv`).
 - Changing any parameter in Stage 1 to Stage 4 updates that stage's **Preview Stage Python script** (`Live run script (.py)`) in real time and carries your Stage 1 curated molecules and bounds forward across Stages 2, 3, and 4.
-- Opening a new browser window or restarting the server opens fresh on Stage 1 with nothing pre-run, while refreshing an active tab (`Cmd+R` / `Ctrl+R`) keeps your current work. Once all four stages have been executed, click **Start new run** in Stage 4 or Stage 1 to clear the session.
+- Opening a new browser window or restarting the server opens fresh on Stage 1 with nothing pre-run, while refreshing an active tab (`Cmd+R` / `Ctrl+R`) keeps your current work.
+- Once a dataset moves into Stage 2, it stays locked as the active dataset so later stages never lose its results: Stage 1 will not load, edit, or run another catalog until you click **Start new run** (shown in Stage 1 below **Preview Stage 1 Python script** as soon as Stage 2 has results, and in Stage 4 after all four stages run).
 - Click **System check** in the fixed top header at any time to inspect live runtime engine status and copy-paste recovery commands.
 
 ## Switch on and switch off (daily use)
