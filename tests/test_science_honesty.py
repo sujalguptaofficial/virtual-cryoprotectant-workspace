@@ -473,7 +473,10 @@ def test_final_adversarial_audit_regressions(
     from vcw.stage1_curation import curate_catalog_csv
     from rdkit import Chem
     from vcw.stage2_solvation import (
+        _assemble_orcacosmo_from_orca_run,
         _build_orca6_cpcm_input,
+        _load_opencosmors_engine,
+        _opencosmors_ln_gamma,
         _orca_geometry_matches_key,
         _parse_orcacosmo_text,
         _smiles_from_orcacosmo_atoms,
@@ -492,6 +495,7 @@ def test_final_adversarial_audit_regressions(
 
     for label, smi in (("DMSO", "CS(C)=O"), ("MPD", "COCC(O)CO")):
         _, deck = _build_orca6_cpcm_input(label, label, smi)
+        assert "cut_area 0.035710648" in deck and "radius[1]  1.3" in deck
         atoms: list[tuple[str, float, float, float]] = []
         in_xyz = False
         for line in deck.splitlines():
@@ -507,6 +511,39 @@ def test_final_adversarial_audit_regressions(
         geom_smi = _smiles_from_orcacosmo_atoms(atoms)
         assert geom_smi is not None
         assert _orca_geometry_matches_key(geom_smi, Chem.MolFromSmiles(smi))
+
+    if (ORCA_TEST_PROFILES_DIR / "ethanol.orcacosmo").is_file() and (ORCA_TEST_PROFILES_DIR / "water.orcacosmo").is_file():
+        eth_raw = (ORCA_TEST_PROFILES_DIR / "ethanol.orcacosmo").read_text(encoding="utf-8")
+        eth_parts = eth_raw.split("#" * 50)
+        energy_sec = next(p for p in eth_parts if "#ENERGY" in p)
+        dipole_sec = next(p for p in eth_parts if "#DIPOLE" in p)
+        xyz_sec = next(p for p in eth_parts if "#XYZ_FILE" in p).strip().splitlines()
+        cosmo_sec = next(p for p in eth_parts if p.strip().startswith("#COSMO\n")).strip().split("\n", 1)[1]
+        corr_list = [p for p in eth_parts if p.strip().startswith("#COSMO_corrected") or p.strip().startswith("#CPCM_corrected")]
+        energy_hdr = decode_hex_str(FAKE_ORCA_ENERGY_HEADER_HEX)
+        energy_line = next(ln for ln in energy_sec.splitlines() if energy_hdr in ln)
+        dip_vals = dipole_sec.strip().splitlines()[-1].strip()
+        inp_deck = "! DFT BP86 def2-TZVPD CPCM TightSCF\n* xyz 0 1\n" + "\n".join(xyz_sec[3:]) + "\n*\n"
+        orca_stdout = f"{energy_line}\nx,y,z [Debye]: {dip_vals}\n****ORCA TERMINATED NORMALLY****\n"
+        cpcm_p = tmp_path / "eth.cpcm"
+        cpcm_p.write_text(cosmo_sec + "\n", encoding="utf-8")
+        corr_p = None
+        if corr_list:
+            corr_p = tmp_path / "eth.cpcm_corr"
+            corr_p.write_text(corr_list[0].strip().split("\n", 1)[1] + "\n", encoding="utf-8")
+        assembled_orca = _assemble_orcacosmo_from_orca_run("eth", inp_deck, orca_stdout, cpcm_p, corr_p)
+        assert assembled_orca is not None and "#ADJACENCY_MATRIX" in assembled_orca
+        rebuilt_p = tmp_path / "eth.orcacosmo"
+        rebuilt_p.write_text(assembled_orca, encoding="utf-8")
+        eng = _load_opencosmors_engine()
+        if eng is not None:
+            ref_lng = _opencosmors_ln_gamma(
+                eng, ORCA_TEST_PROFILES_DIR / "ethanol.orcacosmo", ORCA_TEST_PROFILES_DIR / "water.orcacosmo", [298.15, 253.15], 0.20
+            )
+            reb_lng = _opencosmors_ln_gamma(
+                eng, rebuilt_p, ORCA_TEST_PROFILES_DIR / "water.orcacosmo", [298.15, 253.15], 0.20
+            )
+            assert ref_lng == reb_lng
 
     # 2. UD-2017 header volume parser, CAS checksum, and protonation/diastereomer-safe InChIKey resolution
     assert is_valid_cas_number("67-68-5")

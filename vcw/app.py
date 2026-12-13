@@ -691,6 +691,14 @@ def _find_gmx_executable() -> str | None:
 
 
 def _find_orca_executable() -> str | None:
+    env_orca = os.environ.get("VCW_ORCA_BIN", "").strip()
+    if env_orca:
+        env_p = Path(env_orca).expanduser()
+        if env_p.is_file():
+            return str(env_p)
+        for sub in (env_p / "orca", env_p / "bin" / "orca", env_p / "orca.exe", env_p / "bin" / "orca.exe"):
+            if sub.is_file():
+                return str(sub)
     found = shutil.which("orca")
     if found:
         return found
@@ -710,10 +718,11 @@ def _find_orca_executable() -> str | None:
             home_dir / "miniconda3" / "bin" / "orca",
         ]
     )
-    apps_dir = Path("/Applications")
-    if apps_dir.is_dir():
-        for app_orca in sorted(apps_dir.glob("ORCA*"), reverse=True):
-            candidates.extend([app_orca / "orca", app_orca / "bin" / "orca"])
+    for search_root in (Path("/Applications"), Path("/opt"), home_dir, home_dir / "Downloads"):
+        if search_root.is_dir():
+            for app_orca in sorted(search_root.glob("ORCA*"), reverse=True) + sorted(search_root.glob("orca*"), reverse=True):
+                if app_orca.is_dir():
+                    candidates.extend([app_orca / "orca", app_orca / "bin" / "orca"])
     for win_root in _windows_install_roots(home_dir):
         for win_orca in sorted(win_root.glob("ORCA*"), reverse=True) + sorted(win_root.glob("orca*"), reverse=True):
             candidates.extend([win_orca / "orca.exe", win_orca / "bin" / "orca.exe"])

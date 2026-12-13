@@ -39,7 +39,15 @@ _SIGMA_EDGES = np.linspace(-0.0255, 0.0255, 52)
 
 
 def _find_orca_binary() -> str | None:
-    """Locate an ORCA executable across PATH, Conda environments, and workstation directories."""
+    """Locate an ORCA executable across VCW_ORCA_BIN, PATH, Conda environments, and workstation directories."""
+    env_orca = os.environ.get("VCW_ORCA_BIN", "").strip()
+    if env_orca:
+        env_p = Path(env_orca).expanduser()
+        if env_p.is_file():
+            return str(env_p)
+        for sub in (env_p / "orca", env_p / "bin" / "orca", env_p / "orca.exe", env_p / "bin" / "orca.exe"):
+            if sub.is_file():
+                return str(sub)
     found = shutil.which("orca")
     if found:
         return found
@@ -59,10 +67,11 @@ def _find_orca_binary() -> str | None:
             home / "miniconda3" / "bin" / "orca",
         ]
     )
-    apps_dir = Path("/Applications")
-    if apps_dir.is_dir():
-        for app_orca in sorted(apps_dir.glob("ORCA*"), reverse=True):
-            candidates.extend([app_orca / "orca", app_orca / "bin" / "orca"])
+    for search_root in (Path("/Applications"), Path("/opt"), home, home / "Downloads"):
+        if search_root.is_dir():
+            for orca_dir in sorted(search_root.glob("ORCA*"), reverse=True) + sorted(search_root.glob("orca*"), reverse=True):
+                if orca_dir.is_dir():
+                    candidates.extend([orca_dir / "orca", orca_dir / "bin" / "orca"])
     win_roots: list[Path] = []
     for env_key in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
         env_val = os.environ.get(env_key, "").strip()
@@ -752,13 +761,142 @@ def _evaluate_ternary_cocktails(
     return results, total_possible, truncated
 
 
+# Standard openCOSMO-RS (openCOSMORS24a / TUHH ConformerGenerator cpcm_radii.inp) atomic CPCM radii in Angstrom
+_OPENCOSMORS_CPCM_RADII_A: dict[int, float] = {
+    1: 1.30,
+    5: 2.048,
+    6: 2.00,
+    7: 1.83,
+    8: 1.72,
+    9: 1.72,
+    14: 2.20,
+    15: 2.106,
+    16: 2.16,
+    17: 2.05,
+    35: 2.16,
+    53: 2.32,
+}
+# 0.01 A^2 segment cutoff area converted to Bohr^2 (matches TUHH water.orcacosmo reference)
+_OPENCOSMORS_CUT_AREA_BOHR2 = 0.035710648
+
+
 def build_orca_command(orca_binary: str, input_filename: str) -> list[str]:
     """Argument list for an ORCA run (no shell; the input file sits in the working directory)."""
     return [str(orca_binary), str(input_filename)]
 
 
+def _assemble_orcacosmo_from_orca_run(
+    stem: str,
+    inp_text: str,
+    log_text: str,
+    cpcm_path: Path,
+    cpcm_corr_path: Path | None = None,
+) -> str | None:
+    """Assemble a TUHH openCOSMO-RS .orcacosmo file from native ORCA 6 stdout + .cpcm output."""
+    from rdkit.Chem import rdDetermineBonds
+
+    if "****ORCA TERMINATED NORMALLY****" not in log_text:
+        return None
+    energy_line = ""
+    dipole_xyz: str | None = None
+    au_dipole: tuple[float, float, float] | None = None
+    for line in log_text.splitlines():
+        if re.search(r"FINAL\s+SINGLE\s+POINT\s+ENERGY\s+[-+]?\d", line):
+            energy_line = line.strip()
+        stripped = line.strip()
+        if stripped.startswith("x,y,z [Debye]:"):
+            toks = stripped.split()
+            if len(toks) >= 3:
+                dipole_xyz = " ".join(toks[-3:])
+        elif stripped.startswith("Total Dipole Moment") and ":" in stripped:
+            toks = stripped.split(":", 1)[1].split()
+            if len(toks) >= 3:
+                try:
+                    au_dipole = (float(toks[0]), float(toks[1]), float(toks[2]))
+                except ValueError:
+                    pass
+    if not energy_line:
+        return None
+    if dipole_xyz is None and au_dipole is not None:
+        debye_per_au = 2.541746473
+        dipole_xyz = f"{au_dipole[0] * debye_per_au:.6f} {au_dipole[1] * debye_per_au:.6f} {au_dipole[2] * debye_per_au:.6f}"
+
+    xyz_atoms: list[tuple[str, float, float, float]] = []
+    net_charge = 0
+    in_xyz = False
+    for raw_line in inp_text.splitlines():
+        s = raw_line.strip()
+        if s.startswith("* xyz "):
+            hdr = s.split()
+            if len(hdr) >= 3:
+                try:
+                    net_charge = int(hdr[2])
+                except ValueError:
+                    net_charge = 0
+            in_xyz = True
+            continue
+        if in_xyz:
+            if s == "*":
+                break
+            parts = s.split()
+            if len(parts) >= 4:
+                xyz_atoms.append((parts[0], float(parts[1]), float(parts[2]), float(parts[3])))
+    if not xyz_atoms or not cpcm_path.is_file():
+        return None
+
+    cpcm_text = cpcm_path.read_text(encoding="utf-8", errors="replace").strip()
+    if "SURFACE POINTS" not in cpcm_text:
+        return None
+
+    sep = "#" * 50
+    blocks: list[str] = [
+        f"{stem} : DFT_CPCM_BP86_def2-TZVP+def2-TZVPD_SP",
+        "",
+        sep,
+        "#ENERGY",
+        energy_line,
+    ]
+    if dipole_xyz is not None:
+        blocks.extend(["", sep, "#DIPOLE MOMENT (Debye)", dipole_xyz])
+
+    blocks.extend(["", sep, "#XYZ_FILE", str(len(xyz_atoms)), "energy: 0.0000000000000000"])
+    for sym, x_val, y_val, z_val in xyz_atoms:
+        blocks.append(f"{sym}  {x_val:.16f}  {y_val:.16f}  {z_val:.16f}")
+
+    blocks.extend(["", sep, "#COSMO", cpcm_text])
+    if cpcm_corr_path is not None and cpcm_corr_path.is_file():
+        corr_text = cpcm_corr_path.read_text(encoding="utf-8", errors="replace").strip()
+        if corr_text:
+            blocks.extend(["", sep, "#COSMO_corrected", corr_text])
+
+    xyz_block = f"{len(xyz_atoms)}\n\n" + "\n".join(
+        f"{el} {x_v:.8f} {y_v:.8f} {z_v:.8f}" for el, x_v, y_v, z_v in xyz_atoms
+    )
+    mol_3d = Chem.MolFromXYZBlock(xyz_block)
+    if mol_3d is not None:
+        try:
+            rdDetermineBonds.DetermineBonds(mol_3d, charge=net_charge)
+        except Exception:
+            pt = Chem.GetPeriodicTable()
+            dmat = Chem.Get3DDistanceMatrix(mol_3d)
+            rw = Chem.RWMol(mol_3d)
+            for i_at in range(rw.GetNumAtoms()):
+                rc_i = pt.GetRcovalent(rw.GetAtomWithIdx(i_at).GetAtomicNum()) * 1.3
+                for j_at in range(i_at + 1, rw.GetNumAtoms()):
+                    rc_j = pt.GetRcovalent(rw.GetAtomWithIdx(j_at).GetAtomicNum()) * 1.3
+                    if dmat[i_at, j_at] <= rc_i + rc_j and rw.GetBondBetweenAtoms(i_at, j_at) is None:
+                        rw.AddBond(i_at, j_at, Chem.BondType.SINGLE)
+            mol_3d = rw.GetMol()
+        adj = Chem.rdmolops.GetAdjacencyMatrix(mol_3d, useBO=True)
+        blocks.extend(["", sep, "#ADJACENCY_MATRIX"])
+        for row_idx in range(adj.shape[0]):
+            blocks.append("".join(f"{int(v):4d}" for v in adj[row_idx, :]))
+
+    return "\n".join(blocks) + "\n"
+
+
 def _run_orca_for_profile(orca_binary: str, inp_filename: str, inp_text: str, out_dir: Path, timeout_s: int = 3600) -> Path | None:
-    """Experimental: run ORCA on one input deck and return a produced .orcacosmo file, if any."""
+    """Run local ORCA 6 on an exported CPCM deck and assemble the resulting .orcacosmo file."""
     with tempfile.TemporaryDirectory(prefix="vcw_orca_") as tmp:
         tmp_path = Path(tmp)
         (tmp_path / inp_filename).write_text(inp_text, encoding="utf-8")
@@ -770,8 +908,27 @@ def _run_orca_for_profile(orca_binary: str, inp_filename: str, inp_text: str, ou
             timeout=timeout_s,
             shell=False,
         )
+        if completed.returncode != 0:
+            return None
         produced = sorted(tmp_path.glob("*.orcacosmo"))
-        if completed.returncode != 0 or not produced:
+        if not produced:
+            stem = Path(inp_filename).stem
+            cpcm_candidates = [tmp_path / f"{stem}.cpcm", *sorted(tmp_path.glob("*.cpcm"))]
+            cpcm_file = next((p for p in cpcm_candidates if p.is_file()), None)
+            if cpcm_file is not None:
+                corr_file = cpcm_file.with_suffix(".cpcm_corr")
+                assembled = _assemble_orcacosmo_from_orca_run(
+                    stem=stem,
+                    inp_text=inp_text,
+                    log_text=f"{completed.stdout}\n{completed.stderr}",
+                    cpcm_path=cpcm_file,
+                    cpcm_corr_path=corr_file if corr_file.is_file() else None,
+                )
+                if assembled is not None:
+                    out_orca = tmp_path / f"{stem}.orcacosmo"
+                    out_orca.write_text(assembled, encoding="utf-8")
+                    produced = [out_orca]
+        if not produced:
             return None
         target = out_dir / produced[0].name
         shutil.copyfile(produced[0], target)
@@ -785,12 +942,17 @@ def _build_orca6_cpcm_input(catalog_id: str, chemical_name: str, canonical_smile
 
     mol = Chem.MolFromSmiles(canonical_smiles)
     coord_lines: list[str] = []
+    radii_lines: list[str] = []
     net_charge = 0
     multiplicity = 1
     if mol is not None:
         net_charge = int(Chem.GetFormalCharge(mol))
         multiplicity = sum(int(a.GetNumRadicalElectrons()) for a in mol.GetAtoms()) + 1
         mol_3d = Chem.AddHs(mol)
+        present_z = sorted({int(a.GetAtomicNum()) for a in mol_3d.GetAtoms()})
+        for z_num in present_z:
+            if z_num in _OPENCOSMORS_CPCM_RADII_A:
+                radii_lines.append(f"  radius[{z_num}]  {_OPENCOSMORS_CPCM_RADII_A[z_num]}")
         params = AllChem.ETKDGv3()
         params.randomSeed = 42
         if AllChem.EmbedMolecule(mol_3d, params) != 0:
@@ -808,14 +970,15 @@ def _build_orca6_cpcm_input(catalog_id: str, chemical_name: str, canonical_smile
 
     deck = "\n".join(
         [
-            "# Virtual Cryoprotectant Workspace: ORCA 6 CPCM input (generated, not run here)",
+            "# Virtual Cryoprotectant Workspace: ORCA 6 CPCM input (openCOSMORS24a radii)",
             f"# Compound: {chemical_name} ({catalog_id}) | Canonical SMILES: {canonical_smiles}",
             "# Geometry: RDKit ETKDGv3 + MMFF94. Optimize first if you need a DFT geometry.",
-            "# The openCOSMO-RS project documents the exact ORCA steps that write .orcacosmo files.",
             "! DFT BP86 def2-TZVPD CPCM TightSCF",
             "%cpcm",
             "  epsilon infinity",
             "  smd false",
+            *radii_lines,
+            f"  cut_area {_OPENCOSMORS_CUT_AREA_BOHR2:.9f}",
             "end",
             f"* xyz {net_charge} {multiplicity}",
             *coord_lines,
@@ -1167,6 +1330,14 @@ def evaluate_solvation_stage(
                     produced = None
                     warnings_out.append(f"ORCA run for {cat_id} failed: {exc}")
                 if produced is not None:
+                    if env_dir is not None and env_dir.is_dir():
+                        try:
+                            gen_cache_dir = env_dir / "vcw_generated"
+                            gen_cache_dir.mkdir(parents=True, exist_ok=True)
+                            shutil.copyfile(produced, gen_cache_dir / produced.name)
+                            _ORCACOSMO_DIR_CACHE.pop(str(env_dir.resolve()), None)
+                        except OSError:
+                            pass
                     try:
                         p_prod = _parse_orcacosmo_text(produced.read_text(encoding="utf-8", errors="replace"))
                         prod_qc = _extract_qc_level(p_prod.get("method", ""))
