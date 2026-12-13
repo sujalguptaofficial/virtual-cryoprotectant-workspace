@@ -262,6 +262,33 @@ class Stage2OrcaSingleRequest(BaseModel):
     canonical_smiles: str = Field(..., min_length=1, max_length=500)
 
 
+class Stage2OrcaJobStartRequest(BaseModel):
+    """Parameters for starting a server-side background Stage 2 ORCA 6 job that survives browser reloads."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    candidates: list[dict[str, Any]] = Field(..., min_length=1, max_length=500)
+    queue: list[Stage2OrcaSingleRequest] | None = Field(default=None, max_length=500)
+    temps_k: list[float] = Field(default_factory=lambda: [298.15, 253.15], min_length=1, max_length=8)
+    uploaded_orcacosmo: dict[str, str] | None = None
+    stage1_run_id: int = Field(default=1, ge=0)
+    stage1_snapshot: dict[str, Any] | None = None
+
+    @field_validator("temps_k")
+    @classmethod
+    def _validate_job_temps(cls, value: list[float]) -> list[float]:
+        cleaned: list[float] = []
+        seen: set[float] = set()
+        for temp in value:
+            if not math.isfinite(temp) or temp < 150.0 or temp > 450.0:
+                raise ValueError(f"Temperature {temp} K is outside physical liquid range.")
+            rounded = round(float(temp), 2)
+            if rounded not in seen:
+                seen.add(rounded)
+                cleaned.append(rounded)
+        return cleaned
+
+
 class SolvationRecord(BaseModel):
     """Solvation and surface charge record for a single candidate."""
 

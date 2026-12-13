@@ -965,6 +965,19 @@ body[data-locked="true"] .workspace-gate-wrap {
   box-shadow: 0 3px 10px -3px rgba(20, 20, 20, 0.12);
 }
 
+.btn.is-active-preset {
+  background: #1c1e24;
+  color: #ffffff;
+  border-color: #14161a;
+  box-shadow: 0 4px 12px rgba(20, 20, 20, 0.16);
+}
+
+.btn.is-active-preset:hover:not(:disabled) {
+  background: #282b33;
+  color: #ffffff;
+  border-color: #14161a;
+}
+
 .btn-ghost {
   background: transparent;
   color: var(--ink-secondary);
@@ -1407,6 +1420,13 @@ details.audit-details[open] > .audit-summary > span:first-child::before {
 .recipe-table-scroll {
   max-height: 340px;
   overflow-y: auto;
+}
+
+.recipe-table-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f8f6ef;
 }
 
 .audit-log-scroll {
@@ -2869,6 +2889,22 @@ details.audit-details[open] > .audit-summary > span:first-child::before {
   background: rgba(255, 255, 255, 0.10);
   color: #ffe08a;
   margin-top: 1px;
+}
+
+.demo-sample-toast.is-alert {
+  border-color: rgba(248, 113, 113, 0.86);
+  box-shadow:
+    0 20px 44px -10px rgba(20, 20, 20, 0.46),
+    0 0 0 3px rgba(239, 68, 68, 0.22);
+}
+
+.demo-sample-toast.is-alert .demo-sample-toast-title {
+  color: #fca5a5;
+}
+
+.demo-sample-toast.is-alert .demo-toast-close {
+  border-color: rgba(248, 113, 113, 0.52);
+  color: #fca5a5;
 }
 
 .demo-toast-close:hover {

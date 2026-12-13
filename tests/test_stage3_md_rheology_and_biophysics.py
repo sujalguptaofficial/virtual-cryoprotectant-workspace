@@ -509,6 +509,9 @@ def test_frontend_stage3_cocktail_and_viscosity_vm_flow(
       await new Promise((r) => setImmediate(r));
       await elements["btn-run-stage1"].click();
       await elements["btn-run-stage3"].click();
+      if (!elements["status-banner"].textContent.includes("Please execute Stage 2 first")) process.exit(21);
+      await elements["btn-run-stage2"].click();
+      await elements["btn-run-stage3"].click();
       if (!elements["stage3-table-body"].innerHTML.includes("mPa.s")) process.exit(11);
       if (!elements["stage3-table-body"].innerHTML.includes("Coul-SR = -31.2 kJ/mol, LJ-SR = -16.2 kJ/mol")) process.exit(20);
       if (!elements["s3-m-visc"].textContent.includes("mPa.s")) process.exit(12);

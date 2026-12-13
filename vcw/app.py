@@ -37,6 +37,7 @@ from starlette.concurrency import run_in_threadpool
 try:
     from vcw.schemas import (
         Stage1FilterRequest,
+        Stage2OrcaJobStartRequest,
         Stage2OrcaSingleRequest,
         Stage2SolvationRequest,
         Stage3CocktailMDRequest,
@@ -83,6 +84,15 @@ except (ModuleNotFoundError, ImportError):
         catalog_id: str = Field(default="CAND_001", min_length=1, max_length=80)
         chemical_name: str = Field(default="Solute", min_length=1, max_length=160)
         canonical_smiles: str = Field(..., min_length=1, max_length=500)
+
+    class Stage2OrcaJobStartRequest(BaseModel):  # type: ignore[no-redef]
+        model_config = ConfigDict(extra="ignore")
+        candidates: list[dict[str, Any]] = Field(..., min_length=1, max_length=500)
+        queue: list[Stage2OrcaSingleRequest] | None = Field(default=None, max_length=500)
+        temps_k: list[float] = Field(default_factory=lambda: [298.15, 253.15], min_length=1, max_length=8)
+        uploaded_orcacosmo: dict[str, str] | None = None
+        stage1_run_id: int = Field(default=1, ge=0)
+        stage1_snapshot: dict[str, Any] | None = None
 
     class Stage3PrepRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
@@ -1097,6 +1107,30 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             headers={"Content-Security-Policy": FALLBACK_503_CSP},
         )
 
+    orca_job_lock = threading.Lock()
+    orca_job_state: dict[str, Any] = {
+        "job_id": 0,
+        "status": "idle",
+        "percent": 0,
+        "current_index": 0,
+        "total": 0,
+        "current_molecule": "",
+        "btn_label": "Run ORCA locally (slow)",
+        "headline": "",
+        "detail": "",
+        "completed_molecules": [],
+        "error": None,
+        "result": None,
+        "stage1_run_id": 0,
+        "stage1_snapshot": None,
+    }
+
+    def _snapshot_orca_job() -> dict[str, Any]:
+        with orca_job_lock:
+            snap = dict(orca_job_state)
+            snap["completed_molecules"] = list(orca_job_state.get("completed_molecules") or [])
+            return snap
+
     @app.get("/api/system/status")
     async def system_status(request: Request) -> dict[str, Any]:
         monitor = get_monitor()
@@ -1148,6 +1182,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             "gromacs_available": gmx_bin is not None,
             "orca_available": orca_bin is not None,
             "orca_mode": orca_mode,
+            "orca_job": _snapshot_orca_job() if localhost else None,
             "gromacs_path": gmx_bin if localhost else None,
             "engines": {
                 "rdkit": {
@@ -1407,6 +1442,199 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             raise VCWAPIError(422, "INVALID_SOLUTE", str(exc)) from exc
         except RuntimeError as exc:
             raise VCWAPIError(409, "ORCA_EXECUTION_FAILED", str(exc)) from exc
+
+    @app.post("/api/orca-job/start")
+    async def pipeline_stage2_orca_job_start(
+        request: Request,
+        payload: Stage2OrcaJobStartRequest,
+    ) -> dict[str, Any]:
+        validate_same_origin_request(request)
+        localhost = is_trusted_local_request(request)
+        if not localhost:
+            raise VCWAPIError(
+                403,
+                "ORCA_LOCAL_ONLY",
+                "Running ORCA is allowed only from a browser on the machine running the workspace.",
+            )
+        monitor = get_monitor()
+        uploaded = validate_uploaded_orcacosmo(payload.uploaded_orcacosmo, allow_cas_keys=False, localhost=localhost)
+        validate_single_orca_solute = _require_stage_callable(
+            "vcw.stage2_solvation",
+            "validate_single_orca_solute",
+            ("rdkit", "numpy"),
+            localhost=localhost,
+            monitor=monitor,
+        )
+        run_single_orca_profile = _require_stage_callable(
+            "vcw.stage2_solvation",
+            "run_single_orca_profile",
+            ("rdkit", "numpy"),
+            localhost=localhost,
+            monitor=monitor,
+        )
+        evaluate_solvation_stage = _require_stage_callable(
+            "vcw.stage2_solvation",
+            "evaluate_solvation_stage",
+            ("rdkit", "numpy"),
+            localhost=localhost,
+            monitor=monitor,
+        )
+        s2_mod = importlib.import_module("vcw.stage2_solvation")
+        find_orca_fn = getattr(s2_mod, "_find_orca_binary", _find_orca_executable)
+        if not find_orca_fn():
+            raise VCWAPIError(409, "ORCA_EXECUTION_FAILED", "Local ORCA 6 binary was not detected on this computer.")
+
+        raw_queue = (
+            [
+                (it.catalog_id, it.chemical_name, it.canonical_smiles)
+                for it in payload.queue
+            ]
+            if payload.queue
+            else [
+                (
+                    str(c.get("catalog_id") or f"CAND_{idx + 1:03d}"),
+                    str(c.get("chemical_name") or c.get("catalog_id") or f"Molecule {idx + 1}"),
+                    str(c.get("canonical_smiles") or c.get("smiles") or ""),
+                )
+                for idx, c in enumerate(payload.candidates)
+            ]
+        )
+        validated_items: list[tuple[str, str, str]] = []
+        try:
+            for cat_id, chem_name, smi in raw_queue:
+                validated_items.append(validate_single_orca_solute(cat_id, chem_name, smi))
+        except ValueError as exc:
+            raise VCWAPIError(422, "INVALID_SOLUTE", str(exc)) from exc
+
+        if not validated_items:
+            raise VCWAPIError(422, "EMPTY_CANDIDATES", "No valid solutes were queued for ORCA 6 execution.")
+
+        with orca_job_lock:
+            if orca_job_state["status"] == "running":
+                running_snap = dict(orca_job_state)
+                running_snap["completed_molecules"] = list(orca_job_state.get("completed_molecules") or [])
+                running_snap["already_running"] = True
+                return running_snap
+
+            job_id = int(orca_job_state["job_id"]) + 1
+            total = len(validated_items)
+            first_name = validated_items[0][1]
+            orca_job_state.update(
+                {
+                    "job_id": job_id,
+                    "status": "running",
+                    "percent": 0,
+                    "current_index": 1,
+                    "total": total,
+                    "current_molecule": first_name,
+                    "btn_label": f"Running ORCA... 0% (1/{total})",
+                    "headline": f"ORCA 6 DFT running in backend: solving {first_name} (1 of {total})",
+                    "detail": "Computing BP86/def2-TZVPD CPCM conductor surface segments...",
+                    "completed_molecules": [],
+                    "error": None,
+                    "result": None,
+                    "stage1_run_id": int(payload.stage1_run_id),
+                    "stage1_snapshot": payload.stage1_snapshot,
+                }
+            )
+
+        candidates_copy = [dict(c) for c in payload.candidates]
+        temps_copy = list(payload.temps_k)
+
+        def _orca_worker() -> None:
+            completed_names: list[str] = []
+            n_total = len(validated_items)
+            try:
+                for idx_item, (c_id, c_name, c_smi) in enumerate(validated_items):
+                    start_pct = round((idx_item / n_total) * 92)
+                    with orca_job_lock:
+                        orca_job_state.update(
+                            {
+                                "percent": start_pct,
+                                "current_index": idx_item + 1,
+                                "current_molecule": c_name,
+                                "btn_label": f"Running ORCA... {start_pct}% ({idx_item + 1}/{n_total})",
+                                "headline": f"ORCA 6 DFT running in backend: solving {c_name} ({idx_item + 1} of {n_total})",
+                                "detail": (
+                                    f"Completed so far ({len(completed_names)}/{n_total}): {', '.join(completed_names)}"
+                                    if completed_names
+                                    else "Computing BP86/def2-TZVPD CPCM conductor surface segments..."
+                                ),
+                            }
+                        )
+                    run_single_orca_profile(c_id, c_name, c_smi)
+                    completed_names.append(c_name)
+                    done_pct = round(((idx_item + 1) / n_total) * 92)
+                    with orca_job_lock:
+                        orca_job_state.update(
+                            {
+                                "percent": done_pct,
+                                "current_index": idx_item + 1,
+                                "current_molecule": c_name,
+                                "completed_molecules": list(completed_names),
+                                "btn_label": f"Running ORCA... {done_pct}% ({idx_item + 1}/{n_total})",
+                                "headline": f"ORCA 6 DFT finished {c_name} ({idx_item + 1} of {n_total})",
+                                "detail": f"Completed so far ({len(completed_names)}/{n_total}): {', '.join(completed_names)}",
+                            }
+                        )
+
+                with orca_job_lock:
+                    orca_job_state.update(
+                        {
+                            "percent": 96,
+                            "btn_label": "Running ORCA... 96%",
+                            "headline": "Evaluating openCOSMO-RS binary and 253.15 K ternary activity coefficients...",
+                            "detail": f"Completed ORCA 6 surfaces ({len(completed_names)}/{n_total}): {', '.join(completed_names)}",
+                        }
+                    )
+
+                eval_kwargs = _accepted_kwargs(
+                    evaluate_solvation_stage,
+                    {
+                        "candidates": candidates_copy,
+                        "temps_k": temps_copy,
+                        "uploaded_orcacosmo": uploaded,
+                        "run_orca": True,
+                    },
+                )
+                stage2_out = evaluate_solvation_stage(**eval_kwargs)
+                with orca_job_lock:
+                    orca_job_state.update(
+                        {
+                            "status": "completed",
+                            "percent": 100,
+                            "btn_label": f"ORCA 6 complete ({len(candidates_copy)}/{len(candidates_copy)})",
+                            "headline": "ORCA 6 + openCOSMO-RS complete (100%)",
+                            "detail": f"All {len(completed_names)} quantum surfaces solved.",
+                            "result": stage2_out,
+                            "error": None,
+                        }
+                    )
+            except Exception as exc:
+                with orca_job_lock:
+                    orca_job_state.update(
+                        {
+                            "status": "failed",
+                            "error": str(exc),
+                            "btn_label": "Run ORCA locally (slow)",
+                        }
+                    )
+
+        threading.Thread(target=_orca_worker, name=f"vcw-orca-job-{job_id}", daemon=True).start()
+        return _snapshot_orca_job()
+
+    @app.get("/api/orca-job/status")
+    async def pipeline_stage2_orca_job_status(request: Request) -> dict[str, Any]:
+        if not is_trusted_local_request(request):
+            return {
+                "job_id": 0,
+                "status": "idle",
+                "percent": 0,
+                "current_index": 0,
+                "total": 0,
+                "completed_molecules": [],
+            }
+        return _snapshot_orca_job()
 
     @app.post("/api/pipeline/stage3")
     async def pipeline_stage3(

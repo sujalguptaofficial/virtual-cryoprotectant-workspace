@@ -989,14 +989,12 @@ def _build_orca6_cpcm_input(catalog_id: str, chemical_name: str, canonical_smile
     return filename, deck
 
 
-def run_single_orca_profile(
+def validate_single_orca_solute(
     catalog_id: str,
     chemical_name: str,
     canonical_smiles: str,
-    timeout_s: int = 3600,
-) -> dict[str, Any]:
-    """Run or reuse one local ORCA 6 CPCM quantum surface profile for step-by-step UI progress."""
-    import time
+) -> tuple[str, str, str]:
+    """Validate and canonicalize a single neutral organic solute before queuing an ORCA 6 run."""
     from vcw.stage1_curation import _ALLOWED_ATOMIC_NUMS, normalize_dipolar_sulfoxides
 
     cat_id = re.sub(r"[\r\n]+", " ", str(catalog_id or "CAND_001")).strip() or "CAND_001"
@@ -1018,7 +1016,19 @@ def run_single_orca_profile(
     bad_el = sorted({a.GetSymbol() for a in mol.GetAtoms() if int(a.GetAtomicNum()) not in _ALLOWED_ATOMIC_NUMS})
     if bad_el:
         raise ValueError(f"Molecule {cat_id} contains unsupported element(s): {', '.join(bad_el)}.")
-    can_smi = Chem.MolToSmiles(mol, canonical=True)
+    return cat_id, chem_name, Chem.MolToSmiles(mol, canonical=True)
+
+
+def run_single_orca_profile(
+    catalog_id: str,
+    chemical_name: str,
+    canonical_smiles: str,
+    timeout_s: int = 3600,
+) -> dict[str, Any]:
+    """Run or reuse one local ORCA 6 CPCM quantum surface profile for step-by-step UI progress."""
+    import time
+
+    cat_id, chem_name, can_smi = validate_single_orca_solute(catalog_id, chemical_name, canonical_smiles)
 
     orca_bin = _find_orca_binary()
     if not orca_bin:
@@ -1341,45 +1351,46 @@ def evaluate_solvation_stage(
                 wat_prod = None
                 warnings_out.append(f"ORCA run for water solvent failed: {exc}")
             if wat_prod is not None:
-                if use_gen_orca_cache:
-                    try:
-                        DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(wat_prod, DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / wat_prod.name)
-                        _ORCACOSMO_DIR_CACHE.pop(str(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve()), None)
-                    except OSError:
-                        pass
                 try:
                     p_wat = _parse_orcacosmo_text(wat_prod.read_text(encoding="utf-8", errors="replace"))
+                except (ValueError, IndexError, OSError) as exc:
+                    p_wat = None
+                    warnings_out.append(f"ORCA water profile could not be parsed: {exc}")
+                if p_wat is not None:
+                    if use_gen_orca_cache:
+                        try:
+                            DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                            shutil.copyfile(wat_prod, DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / wat_prod.name)
+                            _ORCACOSMO_DIR_CACHE.pop(str(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve()), None)
+                        except OSError:
+                            pass
                     wat_qc = _extract_qc_level(p_wat.get("method", ""), p_wat.get("body_qc_level", ""))
                     wat_chg = p_wat.get("charge_set", "uncorrected")
-                except Exception:
-                    wat_qc, wat_chg = "CPCM", "uncorrected"
-                wat_entry = {
-                    "path": wat_prod,
-                    "label": wat_prod.name,
-                    "qc_level": wat_qc,
-                    "charge_set": wat_chg,
-                    "depth": 0,
-                    "uploaded": True,
-                }
-                water_bucket = orca_profiles.setdefault("O", [])
-                water_bucket.append(wat_entry)
-                water_bucket.sort(key=_orca_entry_sort_key)
-                water_orca_entries = water_bucket
-                water_orca = water_orca_entries[0] if water_orca_entries else None
-                if water_vt is None and water_orca is not None:
-                    w_parsed = _parse_orcacosmo_text(water_orca["path"].read_text(encoding="utf-8", errors="replace"))
-                    w_sig_avg = _averaged_sigma(w_parsed["seg_pos_a"], w_parsed["seg_area_a2"], w_parsed["seg_sigma_raw"])
-                    w_prof = _profile_on_vt2005_grid(w_sig_avg, w_parsed["seg_area_a2"])
-                    w_hbd, w_np, w_hba = _surface_area_split(w_sig_avg, w_parsed["seg_area_a2"])
-                    water_sigma_profile = [round(float(v), 6) for v in w_prof]
-                    water_sigma_source = water_orca["label"]
-                    water_areas_dict = {
-                        "total_area_a2": round(float(w_parsed["seg_area_a2"].sum()), 3),
-                        "hbd_area_a2": round(w_hbd, 3),
-                        "nonpolar_area_a2": round(w_np, 3),
-                        "hba_area_a2": round(w_hba, 3),
+                    wat_entry = {
+                        "path": wat_prod,
+                        "label": wat_prod.name,
+                        "qc_level": wat_qc,
+                        "charge_set": wat_chg,
+                        "depth": 0,
+                        "uploaded": True,
                     }
+                    water_bucket = orca_profiles.setdefault("O", [])
+                    water_bucket.append(wat_entry)
+                    water_bucket.sort(key=_orca_entry_sort_key)
+                    water_orca_entries = water_bucket
+                    water_orca = water_orca_entries[0] if water_orca_entries else None
+                    if water_vt is None and water_orca is not None:
+                        w_sig_avg = _averaged_sigma(p_wat["seg_pos_a"], p_wat["seg_area_a2"], p_wat["seg_sigma_raw"])
+                        w_prof = _profile_on_vt2005_grid(w_sig_avg, p_wat["seg_area_a2"])
+                        w_hbd, w_np, w_hba = _surface_area_split(w_sig_avg, p_wat["seg_area_a2"])
+                        water_sigma_profile = [round(float(v), 6) for v in w_prof]
+                        water_sigma_source = water_orca["label"]
+                        water_areas_dict = {
+                            "total_area_a2": round(float(p_wat["seg_area_a2"].sum()), 3),
+                            "hbd_area_a2": round(w_hbd, 3),
+                            "nonpolar_area_a2": round(w_np, 3),
+                            "hba_area_a2": round(w_hba, 3),
+                        }
 
         for idx, cand in enumerate(candidates):
             cat_id = str(cand.get("catalog_id") or f"CAND_{idx + 1:03d}")
@@ -1491,31 +1502,33 @@ def evaluate_solvation_stage(
                     produced = None
                     warnings_out.append(f"ORCA run for {cat_id} failed: {exc}")
                 if produced is not None:
-                    if use_gen_orca_cache:
-                        try:
-                            DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-                            cached_target = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / produced.name
-                            shutil.copyfile(produced, cached_target)
-                            _ORCACOSMO_DIR_CACHE.pop(str(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve()), None)
-                        except OSError:
-                            pass
                     try:
                         p_prod = _parse_orcacosmo_text(produced.read_text(encoding="utf-8", errors="replace"))
+                    except (ValueError, IndexError, OSError) as exc:
+                        p_prod = None
+                        warnings_out.append(f"ORCA profile for {cat_id} could not be parsed: {exc}")
+                    if p_prod is not None:
+                        if use_gen_orca_cache:
+                            try:
+                                DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                                cached_target = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / produced.name
+                                shutil.copyfile(produced, cached_target)
+                                _ORCACOSMO_DIR_CACHE.pop(str(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve()), None)
+                            except OSError:
+                                pass
                         prod_qc = _extract_qc_level(p_prod.get("method", ""), p_prod.get("body_qc_level", ""))
                         prod_chg = p_prod.get("charge_set", "uncorrected")
-                    except Exception:
-                        prod_qc, prod_chg = "CPCM", "uncorrected"
-                    new_orca_entry = {
-                        "path": produced,
-                        "label": produced.name,
-                        "qc_level": prod_qc,
-                        "charge_set": prod_chg,
-                        "depth": 0,
-                        "uploaded": True,
-                    }
-                    bucket = orca_profiles.setdefault(canonical_smiles, [])
-                    bucket.append(new_orca_entry)
-                    bucket.sort(key=_orca_entry_sort_key)
+                        new_orca_entry = {
+                            "path": produced,
+                            "label": produced.name,
+                            "qc_level": prod_qc,
+                            "charge_set": prod_chg,
+                            "depth": 0,
+                            "uploaded": True,
+                        }
+                        bucket = orca_profiles.setdefault(canonical_smiles, [])
+                        bucket.append(new_orca_entry)
+                        bucket.sort(key=_orca_entry_sort_key)
                 else:
                     warnings_out.append(f"ORCA run for {cat_id} produced no .orcacosmo file.")
 

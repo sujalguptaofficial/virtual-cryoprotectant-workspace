@@ -923,8 +923,10 @@ def test_cross_stage_flow_buttons_auto_execute_and_guard_empty_candidates(
       listeners["stage1-csv-input:input"]();
       const beforeDirectS2 = apiCalls.length;
       await elements["btn-run-stage2"].click();
-      if (apiCalls.length !== beforeDirectS2 + 2) process.exit(32);
-      if (!apiCalls[beforeDirectS2].url.includes("/api/pipeline/stage1")) process.exit(33);
+      if (apiCalls.length !== beforeDirectS2) process.exit(32);
+      if (!elements["status-banner"].textContent.includes("Please execute Stage 1 first")) process.exit(33);
+      await elements["btn-run-stage1"].click();
+      await elements["btn-run-stage2"].click();
       if (!apiCalls[beforeDirectS2 + 1].url.includes("/api/pipeline/stage2")) process.exit(34);
       if (elements["btn-next-stage2"].disabled !== false || elements["btn-next-stage3"].disabled !== false) process.exit(55);
 
@@ -957,8 +959,11 @@ def test_cross_stage_flow_buttons_auto_execute_and_guard_empty_candidates(
       });
       await new Promise((r) => setImmediate(r));
       if (elements["tab-stage2"].classList.contains("is-done") !== false) process.exit(47);
+      const beforeStaleS4 = apiCalls.length;
       await elements["btn-run-stage4"].click();
-      if (apiCalls[apiCalls.length - 1].body.solvation_records !== null) process.exit(48);
+      if (apiCalls.length !== beforeStaleS4 || !elements["status-banner"].textContent.includes("Please execute Stage 2")) process.exit(48);
+      elements["btn-s2-clear-orca"].click();
+      await elements["btn-run-stage4"].click();
 
       elements["btn-animate-plate"].click();
       if (activeIntervals.size !== 1) process.exit(58);
@@ -1456,16 +1461,19 @@ def test_fixed_header_system_check_consolidation_enlarged_stages_and_4s_notifica
       await elements["btn-verify-system"].click();
       elements["preflight-modal"].hidden = true;
 
-      // C. Clicking Stage 3 GROMACS randomly before running Stage 1 pops lower-left demo toast + status banner,
-      //    both stay visible at 3999 ms, and both auto-click their cross buttons at 4000 ms!
+      // C. Clicking Stage 3 before Stage 1 pops single clean status-banner error notification (no duplicate demo toast),
+      //    and running Stage 1 pops lower-left demo toast + status banner that both auto-dismiss at 4000 ms!
+      await elements["btn-run-stage3"].click();
+      if (elements["demo-sample-toast"].hidden !== true) process.exit(16);
+      if (elements["status-banner"].hidden !== false || !elements["status-banner"].textContent.includes("Please execute Stage 1 first")) process.exit(17);
+      advanceTime(4000);
+      if (elements["status-banner"].hidden !== true) process.exit(18);
+
       const prevStatusClicks = statusCloseClicks;
       const prevDemoClicks = demoCloseClicks;
-      await elements["btn-run-stage3"].click();
-      if (elements["demo-sample-toast"].hidden !== false) process.exit(16);
-      if (!elements["demo-sample-toast-text"].textContent.includes("data/demo_vendor_catalog.csv")) process.exit(17);
-      if (!elements["demo-sample-toast-text"].textContent.includes("for Stage 3.")) process.exit(18);
-      if (!elements["demo-sample-toast-text"].textContent.includes("your file browser")) process.exit(19);
-      if (elements["status-banner"].hidden !== false) process.exit(20);
+      await elements["btn-run-stage1"].click();
+      if (elements["demo-sample-toast"].hidden !== false) process.exit(19);
+      if (!elements["demo-sample-toast-text"].textContent.includes("data/demo_vendor_catalog.csv")) process.exit(20);
 
       advanceTime(3999);
       if (elements["demo-sample-toast"].hidden !== false || elements["status-banner"].hidden !== false) process.exit(21);
@@ -1505,7 +1513,10 @@ def test_fixed_header_system_check_consolidation_enlarged_stages_and_4s_notifica
       if (elements["demo-sample-toast"].hidden !== false) process.exit(33);
       advanceTime(4000);
 
-      // G. Stage 4 empty upload mode auto-loads sample_96well_upload.csv and notifies user instead of failing
+      // G. Stage 4 empty upload mode auto-loads sample_96well_upload.csv and notifies user once Stages 1-3 are ready
+      await elements["btn-run-stage2"].click();
+      await elements["btn-run-stage3"].click();
+      advanceTime(4000);
       modeUploadBtn.click();
       elements["s4-plate-csv-input"].value = "";
       await elements["btn-run-stage4"].click();
@@ -1522,11 +1533,12 @@ def test_fixed_header_system_check_consolidation_enlarged_stages_and_4s_notifica
         dataTransfer: { files: [{ name: "my_custom_catalog.csv", size: 128, _text: "catalog_id,chemical_name,smiles\\nU1,DMSO,CS(C)=O\\nU2,Formamide,NC=O\\n" }] }
       });
       advanceTime(4000);
+      await elements["btn-run-stage1"].click();
+      if (elements["demo-sample-toast"].hidden !== true) process.exit(37);
+      await elements["btn-run-stage2"].click();
       await elements["btn-run-cocktail-md"].click();
       if (elements["demo-sample-toast"].hidden !== true) process.exit(47);
       advanceTime(4000);
-      await elements["btn-run-stage1"].click();
-      if (elements["demo-sample-toast"].hidden !== true) process.exit(37);
       await elements["btn-run-stage3"].click();
       if (elements["demo-sample-toast"].hidden !== true) process.exit(38);
       advanceTime(4000);
@@ -2446,7 +2458,46 @@ def test_stage2_orca_progress_button_and_auto_clearing_live_strip(
     assert (empty_orca_dir / "h2o_solvent_orca6_cpcm.orcacosmo").is_file()
     assert (empty_orca_dir / "c_09_orca6_cpcm.orcacosmo").is_file()
 
-    # 5. Frontend VM verification of Stage-2-gated ORCA button, live % + status strip, and auto-removal on finish
+    # 5. Server-side background ORCA job controller (/api/orca-job/start + /api/orca-job/status)
+    r_job_remote = client.post(
+        "/api/orca-job/start",
+        json={"candidates": [{"catalog_id": "C_09", "chemical_name": "3-Methoxy-1,2-propanediol", "canonical_smiles": "COCC(O)CO"}]},
+        headers={"X-Forwarded-For": "203.0.113.42"},
+    )
+    assert r_job_remote.status_code == 403
+    assert r_job_remote.json()["detail"] == "ORCA_LOCAL_ONLY"
+
+    r_job_ion = client.post(
+        "/api/orca-job/start",
+        json={"candidates": [{"catalog_id": "BAD", "chemical_name": "Salt", "canonical_smiles": "[Na+].[Cl-]"}]},
+    )
+    assert r_job_ion.status_code == 422
+    assert r_job_ion.json()["detail"] == "INVALID_SOLUTE"
+
+    import time
+
+    r_job_start = client.post(
+        "/api/orca-job/start",
+        json={
+            "candidates": [{"catalog_id": "C_09", "chemical_name": "3-Methoxy-1,2-propanediol", "canonical_smiles": "COCC(O)CO"}],
+            "stage1_run_id": 3,
+        },
+    )
+    assert r_job_start.status_code == 200
+    assert r_job_start.json()["job_id"] == 1
+    job_final = {}
+    for _ in range(80):
+        job_final = client.get("/api/orca-job/status").json()
+        if job_final.get("status") in {"completed", "failed"}:
+            break
+        time.sleep(0.02)
+    assert job_final.get("status") == "completed", f"Unexpected ORCA job state: {job_final}"
+    assert job_final.get("percent") == 100
+    assert job_final.get("stage1_run_id") == 3
+    assert isinstance(job_final.get("result"), dict)
+
+    # 6. Frontend VM verification of Stage-2-gated ORCA background job, mid-ORCA browser reload survival,
+    #    catalog preset active darkening, cross-stage busy locks, and stale downstream data clearing
     node_bin = shutil.which("node")
     assert node_bin is not None
     vm_script = """
@@ -2456,7 +2507,6 @@ def test_stage2_orca_progress_button_and_auto_clearing_live_strip(
     const rawJs = fs.readFileSync("vcw/static/app.js", "utf8");
     const js = rawJs.replace(/\\}\\)\\(\\);\\s*$/, "globalThis.__buildLive = buildLiveStagePythonScript;\\n})();");
 
-    const elements = {};
     function makeClassList(el) {
       const set = new Set((el.className || "").split(/\\s+/).filter(Boolean));
       function sync() { el.className = Array.from(set).join(" "); }
@@ -2464,47 +2514,14 @@ def test_stage2_orca_progress_button_and_auto_clearing_live_strip(
         add(c) { set.add(c); sync(); },
         remove(c) { set.delete(c); sync(); },
         toggle(c, force) {
-          const next = force === undefined ? !set.has(c) : Boolean(force);
-          if (next) set.add(c); else set.delete(c);
-          sync();
+          const curSet = new Set((el.className || "").split(/\\s+/).filter(Boolean));
+          const next = force === undefined ? !curSet.has(c) : Boolean(force);
+          if (next) curSet.add(c); else curSet.delete(c);
+          el.className = Array.from(curSet).join(" ");
           return next;
         },
-        contains(c) { return set.has(c); }
+        contains(c) { return new Set((el.className || "").split(/\\s+/).filter(Boolean)).has(c); }
       };
-    }
-    function makeEl(id) {
-      const el = {
-        id,
-        hidden: id === "btn-stage2-run-orca" || id === "s2-orca-live-progress" || id.endsWith("-modal"),
-        disabled: id === "btn-stage2-run-orca" || id === "btn-next-stage3",
-        value: "",
-        checked: false,
-        textContent: "",
-        innerHTML: "",
-        title: "",
-        className: "",
-        style: { width: "0%", setProperty(){}, getPropertyValue(){ return ""; } },
-        dataset: {},
-        options: [],
-        listeners: {},
-        addEventListener(ev, fn) { this.listeners[ev] = fn; },
-        click() { if (!this.disabled && this.listeners.click) return this.listeners.click({ preventDefault(){}, stopPropagation(){}, target: this }); },
-        setAttribute(){},
-        getAttribute(){ return ""; },
-        getBoundingClientRect(){ return { width: 640, height: 64, left: 0, top: 0 }; },
-        getContext(){
-          return new Proxy({}, { get: () => () => ({ addColorStop(){}, width: 20 }) });
-        },
-        querySelector(){ return makeEl(""); },
-        querySelectorAll(){ return []; },
-        appendChild(){},
-        remove(){}
-      };
-      el.classList = makeClassList(el);
-      return el;
-    }
-    for (const m of html.matchAll(/\\bid="([^"]+)"/g)) {
-      elements[m[1]] = makeEl(m[1]);
     }
 
     const s1Candidates = [
@@ -2538,14 +2555,14 @@ def test_stage2_orca_progress_button_and_auto_clearing_live_strip(
           catalog_id: "C_08", chemical_name: "Acetamide", canonical_smiles: "CC(N)=O", status: "cosmo_sac_vt2005", provenance: "cosmo_sac_vt2005",
           headline_engine: "cosmo_sac_vt2005", hbd_area_a2: 10.5, nonpolar_area_a2: 69.5, hba_area_a2: 17.2,
           sigma_profile: new Array(51).fill(1.0), cosmo_sac_ln_gamma_298k: -0.093, cosmo_sac_ln_gamma_253k: -0.156,
-          opencosmors_ln_gamma_298k: -0.549, opencosmors_ln_gamma_253k: -0.943, opencosmors: { available: true, qc_level: "CPCM" },
+          opencosmors_ln_gamma_298k: -0.549, opencosmors_ln_gamma_253k: -0.943, opencosmors: { available: true, qc_level: "CPCM", has_cpcm_profile: true },
           orca_inp_content: "! DFT BP86 def2-TZVPD CPCM"
         },
         {
           catalog_id: "C_09", chemical_name: "3-Methoxy-1,2-propanediol", canonical_smiles: "COCC(O)CO", status: "opencosmors_orca", provenance: "opencosmors_orca",
           headline_engine: "opencosmors_orca", hbd_area_a2: 9.8, nonpolar_area_a2: 117.7, hba_area_a2: 24.6,
           sigma_profile: new Array(51).fill(1.2), cosmo_sac_ln_gamma_298k: null, cosmo_sac_ln_gamma_253k: null,
-          opencosmors_ln_gamma_298k: 0.312, opencosmors_ln_gamma_253k: 0.076, opencosmors: { available: true, qc_level: "CPCM" },
+          opencosmors_ln_gamma_298k: 0.312, opencosmors_ln_gamma_253k: 0.076, opencosmors: { available: true, qc_level: "CPCM", has_cpcm_profile: true },
           orca_inp_content: "! DFT BP86 def2-TZVPD CPCM"
         }
       ],
@@ -2558,101 +2575,224 @@ def test_stage2_orca_progress_button_and_auto_clearing_live_strip(
       summary: { ternary_verified_count: 1, ternary_cocktails_evaluated: 1 }
     };
 
-    const observedDuringOrca = [];
-    const orcaOneCalls = [];
+    const sharedSession = {};
+    const sharedLocal = {};
+    let serverOrcaJob = { job_id: 0, status: "idle", percent: 0 };
+    let holdOrcaRunning = false;
+    let pollGateResolvers = [];
 
-    const sandbox = {
-      console, setImmediate,
-      Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Date, RegExp, Error, Promise,
-      parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent,
-      setTimeout: () => 1,
-      clearTimeout: () => {},
-      requestAnimationFrame: () => 1,
-      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-      location: { host: "127.0.0.1:8765", protocol: "http:", href: "http://127.0.0.1:8765/" },
-      navigator: { clipboard: { writeText: async () => {} }, platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" },
-      window: { devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900, scrollTo(){}, matchMedia: () => ({ matches: true }), addEventListener(){} },
-      document: {
-        documentElement: makeEl("html"),
-        body: makeEl("body"),
-        getElementById: (id) => (elements[id] = elements[id] || makeEl(id)),
-        createElement: (tag) => makeEl(tag),
-        createElementNS: (_ns, tag) => makeEl(tag),
-        querySelector: () => null,
-        querySelectorAll: () => [],
-        addEventListener: () => {}
-      },
-      fetch: async (url, opts) => {
-        const u = String(url);
-        const body = opts && opts.body ? JSON.parse(opts.body) : {};
-        const mkResp = (obj) => ({
-          ok: true,
-          status: 200,
-          headers: { get: () => "application/json" },
-          json: async () => obj
-        });
-        if (u.startsWith("/api/system/status")) {
-          return mkResp({
-            server_boot_id: "b1", is_localhost: true, rdkit_available: true, lightgbm_available: true,
-            vt2005_available: true, gromacs_available: true, opencosmors_available: true,
-            water_orcacosmo_available: true, orca_available: true, orca_mode: "binary_ready",
-            preflight: { ready_to_work: true, verified: true }, engines: {}
-          });
-        }
-        if (u.startsWith("/api/demo-data")) {
-          return mkResp({ vendor_catalog_csv: "catalog_id,chemical_name,smiles\\nC_08,Acetamide,CC(N)=O\\n" });
-        }
-        if (u === "/api/pipeline/stage1") {
-          return mkResp({ candidates: s1Candidates, quarantined: [], summary: {} });
-        }
-        if (u === "/api/pipeline/stage2/run-orca-one") {
-          orcaOneCalls.push(body.canonical_smiles);
-          observedDuringOrca.push({
-            progressHidden: elements["s2-orca-live-progress"].hidden,
-            headline: elements["s2-orca-live-headline"].textContent,
-            pct: elements["s2-orca-live-pct"].textContent,
-            btnLabel: elements["s2-orca-btn-label"].textContent,
-            nextDisabled: elements["btn-next-stage3"].disabled
-          });
-          return mkResp({ status: "ok", cached: false });
-        }
-        if (u === "/api/pipeline/stage2") {
-          return mkResp(body.run_orca ? finalS2 : initialS2);
-        }
-        return mkResp({});
+    function bootTab() {
+      const elements = {};
+      const attrsMap = {};
+      function makeEl(id) {
+        attrsMap[id] = {};
+        const el = {
+          id,
+          hidden: id === "btn-stage2-run-orca" || id === "s2-orca-live-progress" || id.endsWith("-modal"),
+          disabled: id === "btn-stage2-run-orca" || id === "btn-next-stage3",
+          value: "",
+          checked: false,
+          textContent: "",
+          innerHTML: "",
+          title: "",
+          className: "",
+          style: { width: "0%", setProperty(){}, getPropertyValue(){ return ""; } },
+          dataset: {},
+          options: [],
+          listeners: {},
+          addEventListener(ev, fn) { this.listeners[ev] = fn; },
+          click() { if (!this.disabled && this.listeners.click) return this.listeners.click({ preventDefault(){}, stopPropagation(){}, target: this }); },
+          setAttribute(k, v){ attrsMap[id][k] = String(v); },
+          getAttribute(k){ return attrsMap[id][k] || ""; },
+          getBoundingClientRect(){ return { width: 640, height: 64, left: 0, top: 0 }; },
+          getContext(){ return new Proxy({}, { get: () => () => ({ addColorStop(){}, width: 20 }) }); },
+          querySelector(){ return makeEl(""); },
+          querySelectorAll(){ return []; },
+          appendChild(){},
+          remove(){}
+        };
+        el.classList = makeClassList(el);
+        return el;
       }
-    };
-    sandbox.window.document = sandbox.document;
-    vm.runInNewContext(js, sandbox);
+      for (const m of html.matchAll(/\\bid="([^"]+)"/g)) {
+        elements[m[1]] = makeEl(m[1]);
+      }
+      elements["s1-max-pen-mw"].value = "180.0";
+      elements["s1-max-logp"].value = "0.5";
+      elements["s1-min-hbonds"].value = "1";
+      elements["s1-max-extra-mw"].value = "600.0";
+
+      const sandbox = {
+        console, setImmediate,
+        Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Date, RegExp, Error, Promise,
+        parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent,
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+        requestAnimationFrame: () => 1,
+        sessionStorage: {
+          getItem: (k) => (k in sharedSession ? sharedSession[k] : null),
+          setItem: (k, v) => { sharedSession[k] = String(v); },
+          removeItem: (k) => { delete sharedSession[k]; }
+        },
+        localStorage: {
+          getItem: (k) => (k in sharedLocal ? sharedLocal[k] : null),
+          setItem: (k, v) => { sharedLocal[k] = String(v); },
+          removeItem: (k) => { delete sharedLocal[k]; }
+        },
+        location: { host: "127.0.0.1:8765", protocol: "http:", href: "http://127.0.0.1:8765/" },
+        navigator: { clipboard: { writeText: async () => {} }, platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" },
+        window: { devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900, scrollTo(){}, matchMedia: () => ({ matches: true }), addEventListener(){} },
+        document: {
+          documentElement: makeEl("html"),
+          body: makeEl("body"),
+          getElementById: (id) => (elements[id] = elements[id] || makeEl(id)),
+          createElement: (tag) => makeEl(tag),
+          createElementNS: (_ns, tag) => makeEl(tag),
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          addEventListener: () => {}
+        },
+        fetch: async (url, opts) => {
+          const u = String(url);
+          const body = opts && opts.body ? JSON.parse(opts.body) : {};
+          const mkResp = (obj) => ({
+            ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => obj
+          });
+          if (u.startsWith("/api/system/status")) {
+            return mkResp({
+              server_boot_id: "b1", is_localhost: true, rdkit_available: true, lightgbm_available: true,
+              vt2005_available: true, gromacs_available: true, opencosmors_available: true,
+              water_orcacosmo_available: true, orca_available: true, orca_mode: "binary_ready",
+              orca_job: serverOrcaJob,
+              preflight: { ready_to_work: true, verified: true }, engines: {}
+            });
+          }
+          if (u.startsWith("/api/demo-data")) {
+            return mkResp({
+              demo_vendor_catalog_csv: "catalog_id,chemical_name,smiles\\nC_08,Acetamide,CC(N)=O\\n",
+              pubchem_cryo_benchmark_csv: "catalog_id,chemical_name,smiles\\nP_01,Acetamide,CC(N)=O\\nP_02,3-Methoxy-1,2-propanediol,COCC(O)CO\\n"
+            });
+          }
+          if (u === "/api/pipeline/stage1") {
+            return mkResp({ candidates: s1Candidates, quarantined: [], summary: {} });
+          }
+          if (u === "/api/pipeline/stage2") {
+            return mkResp(body.run_orca ? finalS2 : initialS2);
+          }
+          if (u === "/api/pipeline/stage3") {
+            return mkResp({ records: [{ catalog_id: "C_08", chemical_name: "Acetamide", canonical_smiles: "CC(N)=O", aq_viscosity_40wt_298k_mpas: 1.8, tg_pure_c: -73 }] });
+          }
+          if (u === "/api/orca-job/start") {
+            serverOrcaJob = {
+              job_id: 1,
+              status: "running",
+              percent: 46,
+              current_index: 2,
+              total: 2,
+              current_molecule: "3-Methoxy-1,2-propanediol",
+              btn_label: "Running ORCA... 46% (2/2)",
+              headline: "ORCA 6 DFT running in backend: solving 3-Methoxy-1,2-propanediol (2 of 2)",
+              detail: "Completed so far (1/2): Acetamide",
+              stage1_run_id: body.stage1_run_id,
+              stage1_snapshot: body.stage1_snapshot
+            };
+            return mkResp(serverOrcaJob);
+          }
+          if (u === "/api/orca-job/status") {
+            if (holdOrcaRunning) {
+              await new Promise((res) => pollGateResolvers.push(res));
+            }
+            return mkResp(serverOrcaJob);
+          }
+          return mkResp({});
+        }
+      };
+      sandbox.window.document = sandbox.document;
+      vm.runInNewContext(js, sandbox);
+      return { elements, sandbox };
+    }
 
     (async () => {
+      const tab1 = bootTab();
       await new Promise((r) => setImmediate(r));
       await new Promise((r) => setImmediate(r));
 
-      // Before Stage 2 runs: ORCA button is visible on localhost, disabled, and live progress strip is hidden
-      if (elements["btn-stage2-run-orca"].hidden !== false) process.exit(11);
-      if (elements["btn-stage2-run-orca"].disabled !== true) process.exit(12);
-      if (elements["s2-orca-live-progress"].hidden !== true) process.exit(13);
+      // A. Stage 1 preset catalog button active darkening swap (22-compound vs 32-row PubChem)
+      if (!tab1.elements["btn-load-demo-catalog"].classList.contains("is-active-preset")) process.exit(10);
+      if (tab1.elements["btn-load-pubchem-catalog"].classList.contains("is-active-preset")) process.exit(11);
+      await tab1.elements["btn-load-pubchem-catalog"].click();
+      if (!tab1.elements["btn-load-pubchem-catalog"].classList.contains("is-active-preset")) process.exit(12);
+      if (tab1.elements["btn-load-demo-catalog"].classList.contains("is-active-preset")) process.exit(13);
 
-      // Run Stage 1 + Stage 2 (fast cached databases): Move to Stage 3 stays enabled AND Run ORCA locally unlocks!
-      await elements["btn-run-stage2"].click();
-      if (elements["btn-next-stage3"].disabled !== false) process.exit(14);
-      if (elements["btn-stage2-run-orca"].disabled !== false) process.exit(15);
-      if (sandbox.__buildLive("stage2").includes("RUN_ORCA_LOCALLY = True")) process.exit(16);
+      // B. Sequential guard: Stage 1 -> Stage 3 (skipping Stage 2) pops single status-banner notification (no duplicate demo toast)
+      await tab1.elements["btn-run-stage1"].click();
+      await tab1.elements["btn-run-stage3"].click();
+      if (tab1.elements["demo-sample-toast"].hidden !== true) process.exit(14);
+      if (!tab1.elements["status-banner"].textContent.includes("Please execute Stage 2 first")) process.exit(14);
 
-      // Click Run ORCA locally: progresses molecule-by-molecule with visible live indicator, then removes indicator at 100%
-      await elements["btn-stage2-run-orca"].click();
-      if (orcaOneCalls.length !== 2) process.exit(17);
-      if (!observedDuringOrca.every((s) => s.progressHidden === false && s.nextDisabled === true && s.btnLabel.includes("Running ORCA..."))) {
-        process.exit(18);
-      }
-      if (!observedDuringOrca[1].headline.includes("3-Methoxy-1,2-propanediol")) process.exit(19);
-      if (elements["s2-orca-live-progress"].hidden !== true) process.exit(20);
-      if (elements["btn-next-stage3"].disabled !== false) process.exit(21);
-      if (elements["btn-stage2-run-orca"].disabled !== true) process.exit(22);
-      if (!elements["s2-orca-btn-label"].textContent.includes("ORCA 6 complete (2/2)")) process.exit(23);
-      if (!sandbox.__buildLive("stage2").includes("RUN_ORCA_LOCALLY = True")) process.exit(24);
+      // C. Run Stage 2: Move to Stage 3 stays enabled AND Run ORCA locally unlocks
+      await tab1.elements["btn-run-stage2"].click();
+      if (tab1.elements["btn-next-stage3"].disabled !== false) process.exit(15);
+      if (tab1.elements["btn-stage2-run-orca"].disabled !== false) process.exit(16);
+      if (tab1.sandbox.__buildLive("stage2").includes("RUN_ORCA_LOCALLY = True")) process.exit(17);
+
+      // D. Start ORCA background job, hold it mid-run at 46%, verify cross-stage busy notifications + Stage 1 CSV drop block
+      holdOrcaRunning = true;
+      const orcaPromise1 = tab1.elements["btn-stage2-run-orca"].click();
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+
+      if (tab1.elements["s2-orca-live-progress"].hidden !== false) process.exit(18);
+      if (!tab1.elements["s2-orca-live-headline"].textContent.includes("3-Methoxy-1,2-propanediol")) process.exit(19);
+
+      // Clicking Stage 3 while ORCA is running in Stage 2 pops up single clean busy notification!
+      await tab1.elements["btn-run-stage3"].click();
+      if (tab1.elements["demo-sample-toast"].hidden !== true) process.exit(20);
+      if (!tab1.elements["status-banner"].textContent.includes("Stage 2 (ORCA 6 quantum solvation)")) process.exit(20);
+
+      // Dropping a CSV file on Stage 1 while ORCA is running is blocked with busy notification!
+      const csvBeforeDrop = tab1.elements["stage1-csv-input"].value;
+      tab1.elements["stage1-dropzone"].listeners.drop({
+        preventDefault(){},
+        dataTransfer: { files: [{ name: "intruder.csv", size: 64, _text: "name,smiles\\nBad,CCC\\n" }] }
+      });
+      if (tab1.elements["stage1-csv-input"].value !== csvBeforeDrop) process.exit(21);
+
+      // E. Simulate refreshing the browser window (Cmd+R) mid-ORCA run!
+      //    Boot a brand-new reloaded tab while serverOrcaJob is STILL running at 46%!
+      const tab2 = bootTab();
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+
+      // Reloaded tab2 immediately re-displays live ORCA progress (46%) without losing data!
+      if (tab2.elements["s2-orca-live-progress"].hidden !== false) process.exit(22);
+      if (!tab2.elements["s2-orca-btn-label"].textContent.includes("Running ORCA... 46%")) process.exit(23);
+
+      // Complete the backend ORCA job and release pollers
+      serverOrcaJob = Object.assign({}, serverOrcaJob, {
+        status: "completed",
+        percent: 100,
+        result: finalS2
+      });
+      holdOrcaRunning = false;
+      const resolvers = pollGateResolvers.splice(0);
+      resolvers.forEach((fn) => fn());
+      await orcaPromise1;
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+
+      if (tab2.elements["s2-orca-live-progress"].hidden !== true) process.exit(24);
+      if (tab2.elements["btn-next-stage3"].disabled !== false) process.exit(25);
+      if (!tab2.elements["s2-orca-btn-label"].textContent.includes("ORCA 6 complete (2/2)")) process.exit(26);
+      if (!tab2.sandbox.__buildLive("stage2").includes("RUN_ORCA_LOCALLY = True")) process.exit(27);
+
+      // F. Run Stage 3, then go back to Stage 1 and execute a fresh Stage 1 filter -> stale Stage 3 data clears!
+      await tab2.elements["btn-run-stage3"].click();
+      if (!tab2.elements["stage3-table-body"].innerHTML.includes("Acetamide")) process.exit(28);
+      await tab2.elements["btn-run-stage1"].click();
+      if (tab2.elements["stage3-table-body"].innerHTML.includes("Acetamide")) process.exit(29);
     })().catch((err) => { console.error(err); process.exit(99); });
     """
     proc = subprocess.run([node_bin, "-e", vm_script], cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=15)

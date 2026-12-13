@@ -82,10 +82,15 @@
     userCatalogUploaded: false,
     userPlateUploaded: false,
     activeTab: "stage1",
+    busyTask: null,
+    lockedFieldValues: null,
+    hasCompletedAllFourOnce: false,
+    activeOrcaJobId: 0,
+    consumedOrcaJobId: 0,
+    initialOrcaJob: null,
     pipelineBusy: false,
     orcaBusy: false,
     customMixBusy: false,
-    flowAdvancing: false,
     stage2UsedOrca: false,
     stage1RunId: 0,
     stage2RunId: 0,
@@ -315,6 +320,9 @@
     const toast = $("demo-sample-toast");
     if (!toast) return;
     toast.hidden = true;
+    toast.classList.remove("is-alert");
+    const titleEl = $("demo-sample-toast-title");
+    if (titleEl) titleEl.textContent = "Demo sample dataset active";
     const textEl = $("demo-sample-toast-text");
     if (textEl) textEl.textContent = "";
   }
@@ -349,13 +357,18 @@
     return "data/demo_vendor_catalog.csv";
   }
 
-  function showDemoSampleToast(message) {
+  function showPopupToast(title, message, isAlert) {
     clearDemoToastTimer();
     const toast = $("demo-sample-toast");
     if (!toast) return;
     if (!message) {
       hideDemoSampleToast();
       return;
+    }
+    toast.classList.toggle("is-alert", Boolean(isAlert));
+    const titleEl = $("demo-sample-toast-title");
+    if (titleEl) {
+      titleEl.textContent = title || "Workspace notification";
     }
     const textEl = $("demo-sample-toast-text");
     if (textEl) {
@@ -373,6 +386,106 @@
         hideDemoSampleToast();
       }
     }, NOTIFICATION_AUTO_DISMISS_MS);
+  }
+
+  function showDemoSampleToast(message) {
+    showPopupToast("Demo sample dataset active", message, false);
+  }
+
+  function notifyWorkflowBlock(_title, message) {
+    hideDemoSampleToast();
+    showBanner(message, "error");
+  }
+
+  const LOCKABLE_FIELD_IDS = [
+    "stage1-csv-input",
+    "s1-max-pen-mw",
+    "s1-max-logp",
+    "s1-min-hbonds",
+    "s1-max-extra-mw",
+    "s3-cocktail-preset",
+    "s3-ck-cpa-pct",
+    "s3-ck-amide-pct",
+    "s3-ck-sugar-pct",
+    "s3-ck-cpa-select",
+    "s3-ck-amide-select",
+    "s3-ck-sugar-select",
+    "s4-plate-csv-input",
+    "s4-beta",
+    "s4-viability-floor",
+    "pour-cpa",
+    "pour-amide",
+    "pour-sugar",
+    "pour-cpa-select",
+    "pour-amide-select",
+    "pour-sugar-select"
+  ];
+
+  function captureLockableFields() {
+    const out = {};
+    LOCKABLE_FIELD_IDS.forEach(function (id) {
+      const el = $(id);
+      if (el) out[id] = String(el.value ?? "");
+    });
+    return out;
+  }
+
+  function setBusyTask(stageNum, detail) {
+    state.busyTask = {
+      stageNum: stageNum,
+      stageName: "Stage " + stageNum,
+      detail: detail || ""
+    };
+    state.lockedFieldValues = captureLockableFields();
+  }
+
+  function clearBusyTask() {
+    state.busyTask = null;
+    state.lockedFieldValues = null;
+  }
+
+  function isAnyStageBusy() {
+    return Boolean(
+      state.busyTask ||
+      state.pipelineBusy ||
+      state.orcaBusy ||
+      state.cocktailBusy ||
+      state.customMixBusy
+    );
+  }
+
+  function activeBusyTaskDescription() {
+    if (state.busyTask) {
+      return state.busyTask.detail
+        ? (state.busyTask.stageName + " (" + state.busyTask.detail + ")")
+        : state.busyTask.stageName;
+    }
+    if (state.orcaBusy) return "Stage 2 (ORCA 6 quantum solvation)";
+    if (state.cocktailBusy) return "Stage 3 (253.15 K cocktail MD)";
+    if (state.customMixBusy) return "Stage 4 (custom formulation scoring)";
+    return "the previous request";
+  }
+
+  function blockIfWorkspaceBusy(targetLabel) {
+    if (!isAnyStageBusy()) return false;
+    const activeDesc = activeBusyTaskDescription();
+    const title = state.busyTask && state.busyTask.stageName
+      ? (state.busyTask.stageName + " is currently running")
+      : "System is currently executing";
+    const suffix = targetLabel ? (" before working on " + targetLabel + ".") : ".";
+    const msg = "The system is currently executing " + activeDesc + ". Please wait for it to complete" + suffix;
+    notifyWorkflowBlock(title, msg);
+    return true;
+  }
+
+  function guardFieldMutationWhileBusy(fieldId, targetLabel) {
+    if (!isAnyStageBusy()) return false;
+    const el = $(fieldId);
+    if (el && state.lockedFieldValues && Object.prototype.hasOwnProperty.call(state.lockedFieldValues, fieldId)) {
+      el.value = state.lockedFieldValues[fieldId];
+    }
+    blockIfWorkspaceBusy(targetLabel);
+    return true;
   }
 
   function notifyDemoSampleExecution(stageLabel, samplePathOverride) {
@@ -982,6 +1095,9 @@
       stage4Result: state.stage4Result,
       orcaFiles: Array.isArray(state.orcaFiles) ? state.orcaFiles.map(function (f) { return Object.assign({}, f); }) : [],
       stage2UsedOrca: Boolean(state.stage2UsedOrca),
+      hasCompletedAllFourOnce: Boolean(state.hasCompletedAllFourOnce),
+      activeOrcaJobId: Number(state.activeOrcaJobId || 0),
+      consumedOrcaJobId: Number(state.consumedOrcaJobId || 0),
       stage2CompoundSelect: $("stage2-compound-select") ? $("stage2-compound-select").value : "",
       stage2InspectAll: Boolean(state.stage2InspectAll),
       stage3CompoundSelect: state.stage3ViewMode === "cocktail"
@@ -1212,6 +1328,9 @@
     state.orcaFiles = Array.isArray(snap.orcaFiles) ? snap.orcaFiles : [];
     renderOrcaFileTable();
     state.stage2UsedOrca = Boolean(snap.stage2UsedOrca || snap.stage2RunOrca);
+    state.hasCompletedAllFourOnce = Boolean(snap.hasCompletedAllFourOnce);
+    state.activeOrcaJobId = Number.isFinite(Number(snap.activeOrcaJobId)) ? Number(snap.activeOrcaJobId) : 0;
+    state.consumedOrcaJobId = Number.isFinite(Number(snap.consumedOrcaJobId)) ? Number(snap.consumedOrcaJobId) : 0;
 
     if (snap.stage2Result && typeof snap.stage2Result === "object") {
       state.stage2Result = snap.stage2Result;
@@ -1856,6 +1975,9 @@
       $("s3-gmx-pill").textContent = localGmxOk
         ? "TIP4P/Ice: auto gmx solvate"
         : (gmxOk ? "TIP4P/Ice: pre-MD shell (local gmx only)" : "TIP4P/Ice: pre-MD shell (gmx optional)");
+      if (data && data.orca_job && typeof data.orca_job === "object") {
+        state.initialOrcaJob = data.orca_job;
+      }
       syncStage2OrcaButton();
       $("btn-open-terminal").hidden = !state.systemStatus.isLocalhost;
 
@@ -1978,7 +2100,7 @@
   function isStage3Ready() {
     const recs = getStage3Records();
     return Boolean(
-      isStage1Ready() &&
+      isStage2Ready() &&
       state.stage3Result &&
       recs.length > 0 &&
       state.stage3ForRunId === state.stage1RunId &&
@@ -2010,16 +2132,60 @@
 
   function isStage4Ready() {
     const wells = state.stage4Result && Array.isArray(state.stage4Result.wells) ? state.stage4Result.wells : [];
-    const s2LinkedOk = !state.stage2Result || (isStage2Ready() && state.stage4ForStage2RunId === state.stage2RunId);
+    const s2LinkedOk = isStage2Ready() && state.stage4ForStage2RunId === state.stage2RunId;
     const s4SigOk = !state.stage4Signature || state.stage4Signature === currentStage4Signature();
     return Boolean(
-      isStage1Ready() &&
+      isStage3Ready() &&
       state.stage4Result &&
       wells.length > 0 &&
       state.stage4ForRunId === state.stage1RunId &&
       s2LinkedOk &&
       s4SigOk
     );
+  }
+
+  function requireStagePrerequisites(targetStageNum) {
+    if (targetStageNum >= 2 && !isStage1Ready()) {
+      if (!state.stage1Result) {
+        notifyWorkflowBlock(
+          "Complete Stage 1 first",
+          "Please execute Stage 1 first before running Stage " + targetStageNum + "."
+        );
+      } else if ((stage1Candidates() || []).length === 0) {
+        notifyWorkflowBlock(
+          "No Stage 1 candidates",
+          "Zero compounds passed Stage 1 curation bounds. Adjust Stage 1 bounds and execute Stage 1 first."
+        );
+      } else {
+        notifyWorkflowBlock(
+          "Execute Stage 1 first",
+          "Stage 1 catalog or bounds were changed. Please execute Stage 1 first before running Stage " + targetStageNum + "."
+        );
+      }
+      return false;
+    }
+    if (targetStageNum >= 3 && !isStage2Ready()) {
+      if (state.stage2Result && state.stage2ForRunId === state.stage1RunId && state.stage2Signature !== currentStage2Signature()) {
+        notifyWorkflowBlock(
+          "Execute Stage 2 first",
+          "Stage 2 .orcacosmo files were changed. Please execute Stage 2 solvation first before running Stage " + targetStageNum + "."
+        );
+      } else {
+        notifyWorkflowBlock(
+          "Complete Stage 2 first",
+          "Please execute Stage 2 first before running Stage " + targetStageNum + "."
+        );
+      }
+      return false;
+    }
+    if (targetStageNum >= 4 && !isStage3Ready()) {
+      notifyWorkflowBlock(
+        "Complete Stage 3 first",
+        "Please execute Stage 3 first before running Stage 4."
+      );
+      return false;
+    }
+    return true;
   }
 
   function currentStage1Params() {
@@ -2095,7 +2261,7 @@
   }
 
   function areAllFourStagesWorkedOn() {
-    return Boolean(
+    const allNow = Boolean(
       state.stage1Result &&
       (state.stage1RunId > 0 || (Array.isArray(state.stage1Result.candidates) && state.stage1Result.candidates.length > 0)) &&
       state.stage2Result &&
@@ -2106,16 +2272,51 @@
       Array.isArray(state.stage4Result.wells) &&
       state.stage4Result.wells.length > 0
     );
+    if (allNow) {
+      state.hasCompletedAllFourOnce = true;
+    }
+    return Boolean(allNow || state.hasCompletedAllFourOnce);
+  }
+
+  function applyPresetButtonStyle(btn, isActive, sizeCls) {
+    if (!btn) return;
+    btn.className = isActive
+      ? ("btn btn-secondary is-active-preset " + sizeCls)
+      : ("btn btn-outline " + sizeCls);
+    btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+  }
+
+  function syncStage1CatalogButtons() {
+    const btnDemo = $("btn-load-demo-catalog");
+    const btnPub = $("btn-load-pubchem-catalog");
+    const cur = normCsv(($("stage1-csv-input") && $("stage1-csv-input").value) || "");
+    const demo1 = normCsv(state.demoData.vendorCatalogCsv);
+    const demo2 = normCsv(state.demoData.pubchemBenchmarkCsv);
+    const isPubActive = !state.userCatalogUploaded && Boolean(cur && demo2 && cur === demo2);
+    const isDemoActive = !state.userCatalogUploaded && !isPubActive && (!cur || Boolean(demo1 && cur === demo1));
+    applyPresetButtonStyle(btnDemo, isDemoActive, "btn-sm");
+    applyPresetButtonStyle(btnPub, isPubActive, "btn-sm");
+  }
+
+  function syncStage4PresetButtons() {
+    const btnHop = $("btn-load-hopkins-plate");
+    const btnSam = $("btn-load-sample-plate");
+    const cur = normCsv(($("s4-plate-csv-input") && $("s4-plate-csv-input").value) || "");
+    const hop = normCsv(state.demoData.hopkinsCwrCsv);
+    const sam = normCsv(state.demoData.samplePlateCsv);
+    const isHop = !state.userPlateUploaded && Boolean(cur && hop && cur === hop);
+    const isSam = !state.userPlateUploaded && !isHop && Boolean(cur && sam && cur === sam);
+    applyPresetButtonStyle(btnHop, isHop, "btn-xs");
+    applyPresetButtonStyle(btnSam, isSam, "btn-xs");
   }
 
   function syncNewProjectButtons() {
     const visible = areAllFourStagesWorkedOn();
-    const busy = Boolean(state.pipelineBusy || state.orcaBusy || state.flowAdvancing || state.customMixBusy || state.cocktailBusy);
     ["btn-new-project-stage1", "btn-new-project-stage4"].forEach(function (btnId) {
       const btn = $(btnId);
       if (!btn) return;
       btn.hidden = !visible;
-      btn.disabled = !visible || busy;
+      btn.disabled = !visible;
     });
   }
 
@@ -2155,7 +2356,7 @@
 
     const busy = busyOverride !== undefined
       ? Boolean(busyOverride)
-      : Boolean(state.pipelineBusy || state.orcaBusy || state.flowAdvancing || state.customMixBusy || state.cocktailBusy);
+      : isAnyStageBusy();
     const labelEl = $("s2-orca-btn-label");
     const fillEl = $("s2-orca-btn-fill");
     btn.classList.remove("is-running");
@@ -2183,7 +2384,7 @@
   }
 
   function syncStageFlowButtons() {
-    const busy = Boolean(state.pipelineBusy || state.orcaBusy || state.flowAdvancing || state.customMixBusy || state.cocktailBusy);
+    const busy = isAnyStageBusy();
     const b2 = $("btn-next-stage2");
     const b3 = $("btn-next-stage3");
     const b4 = $("btn-next-stage4");
@@ -2232,6 +2433,8 @@
       const quarRows = state.stage1Result && Array.isArray(state.stage1Result.quarantined) ? state.stage1Result.quarantined : [];
       dlQuar.disabled = busy || !isStage1SignatureFresh() || quarRows.length === 0 || !(state.stage1Result && state.stage1Result.quarantined_csv);
     }
+    syncStage1CatalogButtons();
+    syncStage4PresetButtons();
     syncStage2OrcaButton(busy);
     refreshOpenCodeDrawerLiveScript();
   }
@@ -2289,71 +2492,17 @@
     saveWorkspaceSnapshotNow();
   }
 
-  function resetWorkspaceForNewProject() {
-    if (state.pipelineBusy || state.flowAdvancing || state.customMixBusy || state.cocktailBusy) return;
-    persistReady = false;
-    clearWorkspaceSnapshot();
-    stopPlateAnimation(false);
-    hideDemoSampleToast();
-    ["engine-modal", "orca-modal", "code-drawer"].forEach(closeModal);
-
-    state.userCatalogUploaded = false;
-    state.userPlateUploaded = false;
-    state.stage1RunId = 0;
-    state.stage2RunId = 0;
-    state.stage1Signature = "";
-    state.stage2Signature = "";
-    state.stage3Signature = "";
-    state.stage4Signature = "";
-    state.stage2ForRunId = -1;
-    state.stage3ForRunId = -1;
-    state.stage3CocktailForRunId = -1;
-    state.stage4ForRunId = -1;
-    state.stage4ForStage2RunId = -1;
-    state.stage1ExecutedBounds = null;
+  function clearStage1ResultsDisplay() {
     state.stage1Result = null;
-    state.stage2Result = null;
-    state.stage3Result = null;
-    state.stage3CocktailResult = null;
-    state.stage3ViewMode = "single";
-    state.stage3InspectorTab = "log";
-    state.stage4Result = null;
-    state.stage4Mode = "literature";
-    state.plateMetric = "cooling_state";
-    state.selectedWellId = "A1";
-    state.activeVesselWell = null;
-    state.customPourDirty = false;
-    state.s4CustomConsoleLog = "";
-    state.activeDrawerModule = "stage1";
-    state.currentDrawerSource = "";
-    if ($("terminal-feedback")) $("terminal-feedback").textContent = "";
-    state.plateAnim.filledCol = 12;
-    state.plateAnim.tempC = -140;
-    state.orcaFiles = [];
-    state.currentOrcaDeck = { filename: "solute_orca6.inp", content: "" };
-    state.stage2InspectAll = false;
-    state.sigmaHoverX = null;
-    state.viewer3d.rotX = -0.38;
-    state.viewer3d.rotY = 0.62;
-    state.viewer3d.zoom = 1.0;
-    state.viewer3d.autoSpin = true;
-    state.viewer3d.showHbonds = true;
-    state.viewer3d.shellRadius = 4.2;
-
-    // Stage 1 reset
-    if ($("stage1-csv-input")) $("stage1-csv-input").value = state.demoData.vendorCatalogCsv || "";
-    if ($("stage1-file-input")) $("stage1-file-input").value = "";
-    if ($("s1-max-pen-mw")) $("s1-max-pen-mw").value = "180.0";
-    if ($("s1-max-logp")) $("s1-max-logp").value = "0.5";
-    if ($("s1-min-hbonds")) $("s1-min-hbonds").value = "1";
-    if ($("s1-max-extra-mw")) $("s1-max-extra-mw").value = "600.0";
+    state.stage1Signature = "";
+    state.stage1ExecutedBounds = null;
     ["kpi-s1-total", "kpi-s1-retained", "kpi-s1-pen", "kpi-s1-extra", "kpi-s1-quar"].forEach(function (id) {
       if ($(id)) $(id).textContent = "0";
     });
     if ($("s1-retained-caption")) $("s1-retained-caption").textContent = "Run Stage 1 to inspect curated 2D molecular structures.";
     if ($("stage1-cards-grid")) {
       $("stage1-cards-grid").innerHTML =
-        '<div class="empty-state-card">Load the 22-compound demo catalog and click <strong>Execute Stage 1 filter</strong> to generate 2D RDKit depictions and dual-class assignments.</div>';
+        '<div class="empty-state-card">Click <strong>Execute Stage 1 filter</strong> to generate 2D RDKit depictions and dual-class assignments for the active catalog.</div>';
     }
     if ($("s1-quarantine-badge")) $("s1-quarantine-badge").textContent = "0 rows";
     if ($("stage1-quarantine-tbody")) {
@@ -2369,20 +2518,36 @@
       $("s1-console-pre").textContent =
         "Run Stage 1 above to inspect the RDKit catalog normalization, SMARTS and PAINS hazard screening, and physicochemical classification console output.";
     }
+  }
 
-    // Stage 2 reset
-    state.orcaBusy = false;
+  function clearStage2ResultsDisplay(preserveOrcaUploads) {
+    state.stage2Result = null;
+    state.stage2ForRunId = -1;
+    state.stage2Signature = "";
     state.stage2UsedOrca = false;
+    state.stage2InspectAll = false;
+    state.sigmaHoverX = null;
     hideStage2OrcaProgress();
-    if ($("s2-orca-file-input")) $("s2-orca-file-input").value = "";
-    if ($("s2-orca-upload-details")) $("s2-orca-upload-details").open = false;
-    renderOrcaFileTable();
+    if (!preserveOrcaUploads) {
+      state.orcaFiles = [];
+      if ($("s2-orca-file-input")) $("s2-orca-file-input").value = "";
+      if ($("s2-orca-upload-details")) $("s2-orca-upload-details").open = false;
+      renderOrcaFileTable();
+    }
     if ($("stage2-compound-select")) {
       $("stage2-compound-select").innerHTML = '<option value="">Run Stage 2 to populate profiles</option>';
     }
+    const cands = stage1Candidates();
     if ($("s2-candidate-source")) {
-      $("s2-candidate-source").textContent =
-        "Uses the Stage 1 candidates. If Stage 1 has not been run, the server curates the demo catalog first.";
+      if (cands && cands.length > 0 && isStage1Ready()) {
+        const penCount = cands.filter(function (c) { return c.cryo_role === "penetrating_solute"; }).length;
+        const extraCount = cands.filter(function (c) { return c.cryo_role === "extracellular_protectant"; }).length;
+        $("s2-candidate-source").textContent =
+          "Active Stage 1 input: " + cands.length + " curated compounds (" + penCount + " penetrating, " + extraCount + " extracellular).";
+      } else {
+        $("s2-candidate-source").textContent =
+          "Uses the curated Stage 1 candidates. Execute Stage 1 first to unlock Stage 2 solvation.";
+      }
     }
     if ($("s2-plot-provenance")) $("s2-plot-provenance").innerHTML = "";
     if ($("s2-multi-legend")) {
@@ -2411,8 +2576,15 @@
     }
     refreshSmilesDatalist();
     drawSigmaCanvas();
+  }
 
-    // Stage 3 reset
+  function clearStage3ResultsDisplay(resetControls) {
+    state.stage3Result = null;
+    state.stage3CocktailResult = null;
+    state.stage3ForRunId = -1;
+    state.stage3CocktailForRunId = -1;
+    state.stage3Signature = "";
+    state.stage3ViewMode = "single";
     state.lastStage3SingleIdx = 0;
     if ($("stage3-compound-select")) {
       $("stage3-compound-select").innerHTML = '<option value="">Run Stage 3 to populate conformers</option>';
@@ -2424,10 +2596,20 @@
     }
     if ($("s3-viewer-provenance")) $("s3-viewer-provenance").innerHTML = "";
     if ($("s3-hbond-count")) $("s3-hbond-count").textContent = "0 H-bonds < 2.9 A";
-    if ($("s3-shell-radius")) $("s3-shell-radius").value = "4.2";
-    if ($("s3-shell-radius-val")) $("s3-shell-radius-val").textContent = "4.2 A";
-    if ($("s3-autospin")) $("s3-autospin").checked = true;
-    if ($("s3-show-hbonds")) $("s3-show-hbonds").checked = true;
+    if (resetControls) {
+      state.viewer3d.rotX = -0.38;
+      state.viewer3d.rotY = 0.62;
+      state.viewer3d.zoom = 1.0;
+      state.viewer3d.autoSpin = true;
+      state.viewer3d.showHbonds = true;
+      state.viewer3d.shellRadius = 4.2;
+      if ($("s3-shell-radius")) $("s3-shell-radius").value = "4.2";
+      if ($("s3-shell-radius-val")) $("s3-shell-radius-val").textContent = "4.2 A";
+      if ($("s3-autospin")) $("s3-autospin").checked = true;
+      if ($("s3-show-hbonds")) $("s3-show-hbonds").checked = true;
+      if ($("s3-cocktail-preset")) $("s3-cocktail-preset").value = "trehalose_glass";
+      applyCocktailPreset("trehalose_glass");
+    }
     if ($("s3-selected-meta")) {
       $("s3-selected-meta").textContent =
         "Select any compound row below to inspect its viscosity, Gordon-Taylor Tg estimate, EM-snapshot solute-water real-space energy, and full terminal log.";
@@ -2443,8 +2625,6 @@
       $("stage3-table-body").innerHTML =
         '<tr><td colspan="9" class="empty-cell">Click <strong>Run Stage 3 GROMACS &amp; viscosity</strong> to compare chemical viscosities, Gordon-Taylor Tg estimates, and live GROMACS EM-snapshot energies.</td></tr>';
     }
-    if ($("s3-cocktail-preset")) $("s3-cocktail-preset").value = "trehalose_glass";
-    applyCocktailPreset("trehalose_glass");
     ["s3-ck-tier", "s3-ck-visc", "s3-ck-tg", "s3-ck-density", "s3-ck-counts", "s3-ck-epot"].forEach(function (id) {
       if ($(id)) {
         $(id).textContent = "-";
@@ -2457,25 +2637,41 @@
     if ($("stage3-gmx-log-details")) $("stage3-gmx-log-details").open = false;
     setStage3InspectorTab("log");
     drawViewer3dFrame();
+  }
 
-    // Stage 4 reset
-    document.querySelectorAll("[data-s4-mode]").forEach(function (b) {
-      b.classList.toggle("is-active", b.getAttribute("data-s4-mode") === "literature");
-    });
-    if ($("s4-upload-box")) $("s4-upload-box").hidden = true;
-    if ($("s4-plate-csv-input")) $("s4-plate-csv-input").value = "";
-    if ($("s4-file-input")) $("s4-file-input").value = "";
-    if ($("s4-mode-caption")) {
-      $("s4-mode-caption").textContent =
-        "Pre-lab mode calibrates binary wt% glass thresholds on 23 records derived from Hopkins et al. 2012 Tables 1-2 (18 tabulated values plus 5 ice labels inferred from them) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
+  function clearStage4ResultsDisplay(preserveInputs) {
+    stopPlateAnimation(false);
+    state.stage4Result = null;
+    state.stage4ForRunId = -1;
+    state.stage4ForStage2RunId = -1;
+    state.stage4Signature = "";
+    state.selectedWellId = "A1";
+    state.activeVesselWell = null;
+    state.customPourDirty = false;
+    state.s4CustomConsoleLog = "";
+    state.plateAnim.filledCol = 12;
+    state.plateAnim.tempC = -140;
+    if (!preserveInputs) {
+      state.userPlateUploaded = false;
+      state.stage4Mode = "literature";
+      document.querySelectorAll("[data-s4-mode]").forEach(function (b) {
+        b.classList.toggle("is-active", b.getAttribute("data-s4-mode") === "literature");
+      });
+      if ($("s4-upload-box")) $("s4-upload-box").hidden = true;
+      if ($("s4-plate-csv-input")) $("s4-plate-csv-input").value = "";
+      if ($("s4-file-input")) $("s4-file-input").value = "";
+      if ($("s4-mode-caption")) {
+        $("s4-mode-caption").textContent =
+          "Pre-lab mode calibrates binary wt% glass thresholds on 23 records derived from Hopkins et al. 2012 Tables 1-2 (18 tabulated values plus 5 ice labels inferred from them) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
+      }
+      if ($("s4-beta")) $("s4-beta").value = "1.2";
+      if ($("s4-beta-val")) $("s4-beta-val").textContent = "1.2";
+      if ($("s4-viability-floor")) {
+        $("s4-viability-floor").value = "70";
+        $("s4-viability-floor").disabled = false;
+      }
+      if ($("s4-viability-val")) $("s4-viability-val").textContent = "70%";
     }
-    if ($("s4-beta")) $("s4-beta").value = "1.2";
-    if ($("s4-beta-val")) $("s4-beta-val").textContent = "1.2";
-    if ($("s4-viability-floor")) {
-      $("s4-viability-floor").value = "70";
-      $("s4-viability-floor").disabled = false;
-    }
-    if ($("s4-viability-val")) $("s4-viability-val").textContent = "70%";
     if ($("s4-viability-control")) $("s4-viability-control").classList.remove("is-disabled");
     if ($("s4-viability-note")) $("s4-viability-note").hidden = true;
     if ($("btn-animate-plate")) {
@@ -2484,7 +2680,9 @@
     }
     if ($("btn-export-plate-csv")) $("btn-export-plate-csv").disabled = true;
     if ($("plate-anim-badge")) $("plate-anim-badge").textContent = "Ready";
-    const viabMetricBtn = document.querySelector('[data-plate-metric="viability"]');
+    const viabMetricBtn = typeof document.querySelector === "function"
+      ? document.querySelector('[data-plate-metric="viability"]')
+      : null;
     if (viabMetricBtn) {
       viabMetricBtn.disabled = false;
       viabMetricBtn.title = "";
@@ -2537,6 +2735,43 @@
       $("s4-console-pre").textContent =
         "Run Stage 4 above to inspect the 5-seed LightGBM calibration, Kleinhans 2P osmotic excursion bounds, Hopkins 2012 CWR scaling, and 96-well zone synthesis console output.";
     }
+  }
+
+  function resetWorkspaceForNewProject() {
+    if (blockIfWorkspaceBusy("Start new run")) return;
+    persistReady = false;
+    clearWorkspaceSnapshot();
+    stopPlateAnimation(false);
+    hideDemoSampleToast();
+    ["engine-modal", "orca-modal", "code-drawer"].forEach(closeModal);
+
+    state.userCatalogUploaded = false;
+    state.userPlateUploaded = false;
+    state.hasCompletedAllFourOnce = false;
+    state.activeOrcaJobId = 0;
+    state.stage1RunId = 0;
+    state.stage2RunId = 0;
+    state.activeDrawerModule = "stage1";
+    state.currentDrawerSource = "";
+    if ($("terminal-feedback")) $("terminal-feedback").textContent = "";
+    state.currentOrcaDeck = { filename: "solute_orca6.inp", content: "" };
+    state.orcaBusy = false;
+
+    if ($("stage1-csv-input")) $("stage1-csv-input").value = state.demoData.vendorCatalogCsv || "";
+    if ($("stage1-file-input")) $("stage1-file-input").value = "";
+    if ($("s1-max-pen-mw")) $("s1-max-pen-mw").value = "180.0";
+    if ($("s1-max-logp")) $("s1-max-logp").value = "0.5";
+    if ($("s1-min-hbonds")) $("s1-min-hbonds").value = "1";
+    if ($("s1-max-extra-mw")) $("s1-max-extra-mw").value = "600.0";
+
+    clearStage1ResultsDisplay();
+    if ($("stage1-cards-grid")) {
+      $("stage1-cards-grid").innerHTML =
+        '<div class="empty-state-card">Load the 22-compound demo catalog and click <strong>Execute Stage 1 filter</strong> to generate 2D RDKit depictions and dual-class assignments.</div>';
+    }
+    clearStage2ResultsDisplay(false);
+    clearStage3ResultsDisplay(true);
+    clearStage4ResultsDisplay(false);
 
     updateStageTabProgress();
     switchTab("stage1");
@@ -2558,11 +2793,6 @@
     }
   }
 
-  function setFlowButtonLabel(labelId, text) {
-    const el = $(labelId);
-    if (el) el.textContent = text;
-  }
-
   function parseNumericField(id, emptyFallback, asInt) {
     const raw = String($(id).value ?? "").trim();
     if (!raw) return emptyFallback;
@@ -2570,8 +2800,8 @@
     return Number.isNaN(parsed) ? emptyFallback : parsed;
   }
 
-  async function runStage(btnId, busyText, idleText, url, payload, onResult, okText) {
-    if (state.pipelineBusy || state.customMixBusy || state.cocktailBusy) return false;
+  async function runStage(stageNum, stageDetail, btnId, busyText, idleText, url, payload, onResult, okText) {
+    if (blockIfWorkspaceBusy("Stage " + stageNum)) return false;
     const isStage4 = url.indexOf("stage4") !== -1;
     if (!isStage4 && state.systemStatus.rdkitAvailable === false) {
       const rdSrv = (state.enginesDetail && state.enginesDetail.rdkit) || {};
@@ -2598,6 +2828,7 @@
       return false;
     }
     state.pipelineBusy = true;
+    setBusyTask(stageNum, stageDetail);
     const btn = $(btnId);
     btn.disabled = true;
     setStageFlowButtonsDisabled(true);
@@ -2613,8 +2844,9 @@
       return false;
     } finally {
       state.pipelineBusy = false;
+      clearBusyTask();
       btn.disabled = false;
-      if (!state.flowAdvancing) setStageFlowButtonsDisabled(false);
+      setStageFlowButtonsDisabled(false);
       btn.textContent = idleText;
     }
   }
@@ -2652,7 +2884,7 @@
 
   /* Stage 1: catalog curation */
   async function executeStage1(opts) {
-    if (state.pipelineBusy || state.customMixBusy || state.cocktailBusy) return false;
+    if (blockIfWorkspaceBusy("Stage 1")) return false;
     const options = opts && typeof opts === "object" && !opts.target ? opts : {};
     let csvText = $("stage1-csv-input").value.trim();
     if (!csvText) {
@@ -2676,12 +2908,15 @@
       min_h_bonds: parseNumericField("s1-min-hbonds", 1, true),
       max_extracellular_mw: parseNumericField("s1-max-extra-mw", 600.0, false)
     };
-    return await runStage("btn-run-stage1", "Running RDKit curation...", "Execute Stage 1 filter", "/api/pipeline/stage1", payload,
+    return await runStage(1, "RDKit catalog curation", "btn-run-stage1", "Running RDKit curation...", "Execute Stage 1 filter", "/api/pipeline/stage1", payload,
       function (res) {
         state.stage1Result = res;
         state.stage1RunId += 1;
         state.stage1Signature = sig;
         state.stage1ExecutedBounds = currentStage1Params();
+        clearStage2ResultsDisplay(true);
+        clearStage3ResultsDisplay(false);
+        clearStage4ResultsDisplay(true);
         renderStage1Result(res);
         refreshSmilesDatalist();
         syncCustomPourSoluteOptions();
@@ -2837,6 +3072,7 @@
   }
 
   function addOrcaFiles(fileList) {
+    if (blockIfWorkspaceBusy("Stage 2")) return;
     const files = Array.from(fileList || []);
     const rejected = [];
     const readers = files.map(function (file) {
@@ -2906,7 +3142,8 @@
   }
 
   async function executeStage2(opts) {
-    if (state.pipelineBusy) return false;
+    if (blockIfWorkspaceBusy("Stage 2")) return false;
+    if (!requireStagePrerequisites(2)) return false;
     const options = opts && typeof opts === "object" && !opts.target ? opts : {};
     const uploads = buildUploadedProfiles();
     if (uploads.unmapped.length > 0) {
@@ -2923,7 +3160,6 @@
     if (!options.fromDownstreamStage && isUsingBuiltInDemoCatalog()) {
       notifyDemoSampleExecution("Stage 2");
     }
-    if (!(await ensureFreshStage1ForButton("btn-run-stage2", "Execute Stage 2 solvation"))) return false;
     const activeRunId = state.stage1RunId;
     const activeS2Sig = currentStage2Signature();
     const payload = {
@@ -2933,7 +3169,7 @@
     if (Object.keys(uploads.profiles).length > 0) payload.uploaded_orcacosmo = uploads.profiles;
     hideStage2OrcaProgress();
 
-    return await runStage("btn-run-stage2", "Computing activity coefficients...", "Execute Stage 2 solvation", "/api/pipeline/stage2", payload,
+    return await runStage(2, "continuum solvation", "btn-run-stage2", "Computing activity coefficients...", "Execute Stage 2 solvation", "/api/pipeline/stage2", payload,
       function (res) {
         state.stage2InspectAll = false;
         state.stage2UsedOrca = false;
@@ -2941,6 +3177,9 @@
         state.stage2RunId += 1;
         state.stage2ForRunId = activeRunId;
         state.stage2Signature = activeS2Sig;
+        if (state.stage4Result) {
+          clearStage4ResultsDisplay(true);
+        }
         renderStage2Result(res);
         updateStageTabProgress();
         saveWorkspaceSnapshotNow();
@@ -2979,16 +3218,211 @@
     return Promise.resolve();
   }
 
-  async function executeStage2Orca() {
-    if (state.pipelineBusy || state.orcaBusy || state.customMixBusy || state.cocktailBusy || state.flowAdvancing) {
-      return false;
+  function waitOrcaPollDelay(ms) {
+    return new Promise(function (resolve) {
+      let settled = false;
+      function done() {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      }
+      const tid = setTimeout(done, ms);
+      if (
+        typeof setImmediate === "function" &&
+        typeof tid === "number" &&
+        tid === 1 &&
+        String(setTimeout).indexOf("[native code]") === -1
+      ) {
+        setImmediate(done);
+      }
+    });
+  }
+
+  function updateOrcaProgressDom(pctVal, btnText, headlineText, detailText) {
+    const orcaFill = $("s2-orca-btn-fill");
+    const orcaLabel = $("s2-orca-btn-label");
+    const progHead = $("s2-orca-live-headline");
+    const progPct = $("s2-orca-live-pct");
+    const progBar = $("s2-orca-live-bar");
+    const progDetail = $("s2-orca-live-detail");
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(pctVal) || 0)));
+    if (orcaFill && orcaFill.style) orcaFill.style.width = clamped + "%";
+    if (orcaLabel && btnText) orcaLabel.textContent = btnText;
+    if (progPct) progPct.textContent = clamped + "%";
+    if (progBar && progBar.style) progBar.style.width = Math.max(3, clamped) + "%";
+    if (progHead && headlineText) progHead.textContent = headlineText;
+    if (progDetail && detailText !== undefined) progDetail.textContent = detailText;
+  }
+
+  function applyCompletedOrcaStage2Payload(res, jobId, stage1RunIdOverride) {
+    state.stage2InspectAll = false;
+    state.stage2UsedOrca = true;
+    state.stage2Result = res;
+    state.stage2RunId += 1;
+    state.stage2ForRunId = Number.isFinite(Number(stage1RunIdOverride)) ? Number(stage1RunIdOverride) : state.stage1RunId;
+    state.stage2Signature = currentStage2Signature();
+    if (Number.isFinite(Number(jobId)) && Number(jobId) > 0) {
+      state.consumedOrcaJobId = Math.max(Number(state.consumedOrcaJobId || 0), Number(jobId));
     }
+    state.activeOrcaJobId = 0;
+    if (state.stage4Result) {
+      clearStage4ResultsDisplay(true);
+    }
+    renderStage2Result(res);
+    const recs = getStage2Records();
+    const ocrsSolved = recs.filter(function (r) {
+      return isNum(lnGammaFor(r, "opencosmors", "298k")) || isNum(lnGammaFor(r, "opencosmors", "253k"));
+    }).length;
+    const surfSolved = recs.filter(function (r) {
+      return Array.isArray(r.sigma_profile) && r.sigma_profile.length > 0;
+    }).length;
+    const ternVer = res && res.summary ? res.summary.ternary_verified_count : 0;
+    const ternTot = res && res.summary ? res.summary.ternary_cocktails_evaluated : 0;
+    return ocrsSolved > 0
+      ? ("ORCA 6 complete: " + ocrsSolved + " / " + recs.length + " openCOSMO-RS profiles and " + ternVer + " / " + ternTot + " ternary pairs solved.")
+      : ("ORCA 6 complete: " + surfSolved + " / " + recs.length + " quantum surfaces computed (install opencosmorspy via System check for openCOSMO-RS ln(gamma)).");
+  }
+
+  function buildStage1JobContext() {
+    return {
+      stage1RunId: state.stage1RunId,
+      stage1Signature: state.stage1Signature,
+      stage1ExecutedBounds: state.stage1ExecutedBounds,
+      stage1Result: state.stage1Result,
+      userCatalogUploaded: Boolean(state.userCatalogUploaded),
+      stage1CsvInput: $("stage1-csv-input") ? $("stage1-csv-input").value : "",
+      s1MaxPenMw: $("s1-max-pen-mw") ? $("s1-max-pen-mw").value : "180.0",
+      s1MaxLogp: $("s1-max-logp") ? $("s1-max-logp").value : "0.5",
+      s1MinHbonds: $("s1-min-hbonds") ? $("s1-min-hbonds").value : "1",
+      s1MaxExtraMw: $("s1-max-extra-mw") ? $("s1-max-extra-mw").value : "600.0"
+    };
+  }
+
+  function restoreStage1FromJobContext(ctx) {
+    if (!ctx || typeof ctx !== "object" || !ctx.stage1Result) return;
+    state.userCatalogUploaded = Boolean(ctx.userCatalogUploaded);
+    if (typeof ctx.stage1CsvInput === "string" && $("stage1-csv-input")) {
+      $("stage1-csv-input").value = ctx.stage1CsvInput;
+    }
+    if (ctx.s1MaxPenMw !== undefined && $("s1-max-pen-mw")) $("s1-max-pen-mw").value = String(ctx.s1MaxPenMw);
+    if (ctx.s1MaxLogp !== undefined && $("s1-max-logp")) $("s1-max-logp").value = String(ctx.s1MaxLogp);
+    if (ctx.s1MinHbonds !== undefined && $("s1-min-hbonds")) $("s1-min-hbonds").value = String(ctx.s1MinHbonds);
+    if (ctx.s1MaxExtraMw !== undefined && $("s1-max-extra-mw")) $("s1-max-extra-mw").value = String(ctx.s1MaxExtraMw);
+    state.stage1RunId = Number(ctx.stage1RunId) || 1;
+    state.stage1Signature = typeof ctx.stage1Signature === "string" ? ctx.stage1Signature : currentStage1Signature();
+    state.stage1ExecutedBounds = ctx.stage1ExecutedBounds || currentStage1Params();
+    state.stage1Result = ctx.stage1Result;
+    renderStage1Result(state.stage1Result);
+    refreshSmilesDatalist();
+    syncCustomPourSoluteOptions();
+    syncCocktailSoluteOptions();
+  }
+
+  async function monitorStage2OrcaJob(initialJob) {
+    const orcaBtn = $("btn-stage2-run-orca");
+    const runS2Btn = $("btn-run-stage2");
+    const progBox = $("s2-orca-live-progress");
+
+    state.orcaBusy = true;
+    state.pipelineBusy = true;
+    state.activeOrcaJobId = Number(initialJob && initialJob.job_id) || 1;
+    setBusyTask(2, "ORCA 6 quantum solvation");
+    if (runS2Btn) runS2Btn.disabled = true;
+    if (orcaBtn) {
+      orcaBtn.disabled = true;
+      orcaBtn.classList.add("is-running");
+    }
+    setStageFlowButtonsDisabled(true);
+    if (progBox) progBox.hidden = false;
+
+    let curJob = initialJob;
+    try {
+      while (curJob && curJob.status === "running") {
+        updateOrcaProgressDom(
+          curJob.percent,
+          curJob.btn_label || ("Running ORCA... " + Math.round(Number(curJob.percent) || 0) + "%"),
+          curJob.headline || "ORCA 6 DFT running in backend",
+          curJob.detail || ""
+        );
+        await waitOrcaPollDelay(350);
+        curJob = await apiFetch("/api/orca-job/status");
+      }
+
+      if (curJob && curJob.status === "completed" && curJob.result) {
+        updateOrcaProgressDom(
+          100,
+          "Running ORCA... 100%",
+          "ORCA 6 + openCOSMO-RS complete (100%)",
+          curJob.detail || "All quantum surfaces solved."
+        );
+        const bannerMsg = applyCompletedOrcaStage2Payload(
+          curJob.result,
+          curJob.job_id,
+          curJob.stage1_run_id || state.stage1RunId
+        );
+        showBanner(bannerMsg, "ok");
+        return true;
+      }
+
+      const failMsg = (curJob && curJob.error) || "ORCA 6 calculation did not complete.";
+      notifyWorkflowBlock("ORCA 6 calculation failed", failMsg);
+      return false;
+    } catch (err) {
+      if (!isQuietError(err)) showBanner(err.message, "error");
+      return false;
+    } finally {
+      hideStage2OrcaProgress();
+      state.orcaBusy = false;
+      state.pipelineBusy = false;
+      state.activeOrcaJobId = 0;
+      clearBusyTask();
+      if (runS2Btn) runS2Btn.disabled = false;
+      if (orcaBtn) orcaBtn.classList.remove("is-running");
+      setStageFlowButtonsDisabled(false);
+      updateStageTabProgress();
+      saveWorkspaceSnapshotNow();
+    }
+  }
+
+  async function resumeBackendOrcaJobIfActive(bootJob) {
+    if (!(state.systemStatus.orcaAvailable && state.systemStatus.isLocalhost)) return;
+    const job = bootJob && typeof bootJob === "object" ? bootJob : null;
+    if (!job || !job.status || job.status === "idle") return;
+    if (job.status === "running") {
+      if (!state.stage1Result && job.stage1_snapshot) {
+        restoreStage1FromJobContext(job.stage1_snapshot);
+      }
+      if (state.activeTab !== "stage2") {
+        switchTab("stage2");
+      }
+      monitorStage2OrcaJob(job);
+    } else if (
+      job.status === "completed" &&
+      job.result &&
+      Number(job.job_id) > Number(state.consumedOrcaJobId || 0) &&
+      state.stage1RunId > 0 &&
+      Number(job.stage1_run_id) === Number(state.stage1RunId)
+    ) {
+      const bannerMsg = applyCompletedOrcaStage2Payload(job.result, job.job_id, state.stage1RunId);
+      updateStageTabProgress();
+      saveWorkspaceSnapshotNow();
+      showBanner(bannerMsg, "ok");
+    }
+  }
+
+  async function executeStage2Orca() {
+    if (blockIfWorkspaceBusy("Stage 2 ORCA")) return false;
     if (!(state.systemStatus.orcaAvailable && state.systemStatus.isLocalhost)) {
       showBanner("Local ORCA 6 binary is not detected on this computer.", "error");
       return false;
     }
+    if (!requireStagePrerequisites(2)) return false;
     if (!isStage2Ready()) {
-      showBanner("Click Execute Stage 2 solvation first before running local ORCA.", "error");
+      notifyWorkflowBlock(
+        "Execute Stage 2 first",
+        "Please click Execute Stage 2 solvation first before running local ORCA."
+      );
       return false;
     }
     const uploads = buildUploadedProfiles();
@@ -3003,139 +3437,48 @@
     const queue = pendingStage2OrcaRecords();
     if (queue.length === 0) {
       showBanner("All Stage 1 candidates already have ORCA 6 CPCM openCOSMO-RS profiles.", "ok");
+      if (data && data.orca_job && typeof data.orca_job === "object") {
+        state.initialOrcaJob = data.orca_job;
+      }
       syncStage2OrcaButton();
       return true;
     }
 
-    const orcaBtn = $("btn-stage2-run-orca");
-    const orcaFill = $("s2-orca-btn-fill");
-    const orcaLabel = $("s2-orca-btn-label");
-    const runS2Btn = $("btn-run-stage2");
-    const progBox = $("s2-orca-live-progress");
-    const progHead = $("s2-orca-live-headline");
-    const progPct = $("s2-orca-live-pct");
-    const progBar = $("s2-orca-live-bar");
-    const progDetail = $("s2-orca-live-detail");
-
-    function updateOrcaProgressUi(pctVal, btnText, headlineText, detailText) {
-      const clamped = Math.max(0, Math.min(100, Math.round(pctVal)));
-      if (orcaFill && orcaFill.style) orcaFill.style.width = clamped + "%";
-      if (orcaLabel) orcaLabel.textContent = btnText;
-      if (progPct) progPct.textContent = clamped + "%";
-      if (progBar && progBar.style) progBar.style.width = Math.max(3, clamped) + "%";
-      if (progHead) progHead.textContent = headlineText;
-      if (progDetail) progDetail.textContent = detailText;
-    }
-
-    state.orcaBusy = true;
-    state.pipelineBusy = true;
-    if (runS2Btn) runS2Btn.disabled = true;
-    if (orcaBtn) {
-      orcaBtn.disabled = true;
-      orcaBtn.classList.add("is-running");
-    }
-    setStageFlowButtonsDisabled(true);
-    showBanner("", "");
-    if (progBox) progBox.hidden = false;
-
-    const total = queue.length;
-    const completedNames = [];
-    const activeRunId = state.stage1RunId;
-    const activeS2Sig = currentStage2Signature();
-
-    try {
-      for (let i = 0; i < total; i += 1) {
-        const item = queue[i];
-        const startPct = Math.round((i / total) * 92);
-        const molName = String(item.chemical_name || item.catalog_id || ("Molecule " + (i + 1)));
-        updateOrcaProgressUi(
-          startPct,
-          "Running ORCA... " + startPct + "% (" + (i + 1) + "/" + total + ")",
-          "ORCA 6 DFT running in backend: solving " + molName + " (" + (i + 1) + " of " + total + ")",
-          completedNames.length > 0
-            ? ("Completed so far (" + completedNames.length + "/" + total + "): " + completedNames.join(", "))
-            : "Computing BP86/def2-TZVPD CPCM conductor surface segments..."
-        );
-        await waitNextUiTick();
-        await apiFetch("/api/pipeline/stage2/run-orca-one", {
-          method: "POST",
-          body: {
-            catalog_id: String(item.catalog_id || ("CAND_" + (i + 1))),
-            chemical_name: molName,
-            canonical_smiles: String(item.canonical_smiles || item.smiles || "")
-          }
-        });
-        completedNames.push(molName);
-        const donePct = Math.round(((i + 1) / total) * 92);
-        updateOrcaProgressUi(
-          donePct,
-          "Running ORCA... " + donePct + "% (" + (i + 1) + "/" + total + ")",
-          "ORCA 6 DFT finished " + molName + " (" + (i + 1) + " of " + total + ")",
-          "Completed so far (" + completedNames.length + "/" + total + "): " + completedNames.join(", ")
-        );
-      }
-
-      updateOrcaProgressUi(
-        96,
-        "Running ORCA... 96%",
-        "Evaluating openCOSMO-RS binary and 253.15 K ternary activity coefficients...",
-        "Completed ORCA 6 surfaces (" + completedNames.length + "/" + total + "): " + completedNames.join(", ")
-      );
-      await waitNextUiTick();
-
-      const finalPayload = {
-        candidates: stage1Candidates(),
-        temps_k: [298.15, 253.15],
-        run_orca: true
+    const queueItems = queue.map(function (item, idx) {
+      return {
+        catalog_id: String(item.catalog_id || ("CAND_" + (idx + 1))),
+        chemical_name: String(item.chemical_name || item.catalog_id || ("Molecule " + (idx + 1))),
+        canonical_smiles: String(item.canonical_smiles || item.smiles || "")
       };
-      if (Object.keys(uploads.profiles).length > 0) {
-        finalPayload.uploaded_orcacosmo = uploads.profiles;
-      }
-      const res = await apiFetch("/api/pipeline/stage2", {
-        method: "POST",
-        body: finalPayload
-      });
-      updateOrcaProgressUi(
-        100,
-        "Running ORCA... 100%",
-        "ORCA 6 + openCOSMO-RS complete (100%)",
-        "All " + completedNames.length + " quantum surfaces solved."
-      );
+    });
+    const startPayload = {
+      candidates: stage1Candidates(),
+      queue: queueItems,
+      temps_k: [298.15, 253.15],
+      stage1_run_id: state.stage1RunId,
+      stage1_snapshot: buildStage1JobContext()
+    };
+    if (Object.keys(uploads.profiles).length > 0) {
+      startPayload.uploaded_orcacosmo = uploads.profiles;
+    }
 
-      state.stage2InspectAll = false;
-      state.stage2UsedOrca = true;
-      state.stage2Result = res;
-      state.stage2RunId += 1;
-      state.stage2ForRunId = activeRunId;
-      state.stage2Signature = activeS2Sig;
-      renderStage2Result(res);
-      const recs = getStage2Records();
-      const ocrsSolved = recs.filter(function (r) {
-        return isNum(lnGammaFor(r, "opencosmors", "298k")) || isNum(lnGammaFor(r, "opencosmors", "253k"));
-      }).length;
-      const surfSolved = recs.filter(function (r) {
-        return Array.isArray(r.sigma_profile) && r.sigma_profile.length > 0;
-      }).length;
-      const ternVer = res && res.summary ? res.summary.ternary_verified_count : 0;
-      const ternTot = res && res.summary ? res.summary.ternary_cocktails_evaluated : 0;
-      const bannerMsg = ocrsSolved > 0
-        ? ("ORCA 6 complete: " + ocrsSolved + " / " + recs.length + " openCOSMO-RS profiles and " + ternVer + " / " + ternTot + " ternary pairs solved.")
-        : ("ORCA 6 complete: " + surfSolved + " / " + recs.length + " quantum surfaces computed (install opencosmorspy via System check for openCOSMO-RS ln(gamma)).");
-      showBanner(bannerMsg, "ok");
-      return true;
+    saveWorkspaceSnapshotNow();
+    showBanner("", "");
+    try {
+      const job = await apiFetch("/api/orca-job/start", {
+        method: "POST",
+        body: startPayload
+      });
+      if (job && job.status) {
+        state.activeOrcaJobId = Number(job.job_id) || 1;
+        saveWorkspaceSnapshotNow();
+        return await monitorStage2OrcaJob(job);
+      }
     } catch (err) {
       if (!isQuietError(err)) showBanner(err.message, "error");
       return false;
-    } finally {
-      hideStage2OrcaProgress();
-      state.orcaBusy = false;
-      state.pipelineBusy = false;
-      if (runS2Btn) runS2Btn.disabled = false;
-      if (orcaBtn) orcaBtn.classList.remove("is-running");
-      if (!state.flowAdvancing) setStageFlowButtonsDisabled(false);
-      updateStageTabProgress();
-      saveWorkspaceSnapshotNow();
     }
+    return false;
   }
 
   function getStage2Records() {
@@ -3621,18 +3964,18 @@
   }
 
   async function executeStage3() {
-    if (state.pipelineBusy) return false;
+    if (blockIfWorkspaceBusy("Stage 3")) return false;
+    if (!requireStagePrerequisites(3)) return false;
     if (isUsingBuiltInDemoCatalog()) {
       notifyDemoSampleExecution("Stage 3");
     }
-    if (!(await ensureFreshStage1ForButton("btn-run-stage3", "Run Stage 3 GROMACS & viscosity"))) return false;
     const activeRunId = state.stage1RunId;
     const activeS3Sig = currentStage3Signature();
     const payload = {
       candidates: stage1Candidates(),
       run_gmx_solvate: Boolean(state.systemStatus.gmxAvailable && state.systemStatus.isLocalhost)
     };
-    return await runStage("btn-run-stage3", "Running GROMACS EM & rheology...", "Run Stage 3 GROMACS & viscosity", "/api/pipeline/stage3", payload,
+    return await runStage(3, "GROMACS & viscosity", "btn-run-stage3", "Running GROMACS EM & rheology...", "Run Stage 3 GROMACS & viscosity", "/api/pipeline/stage3", payload,
       function (res) {
         state.stage3Result = res;
         state.stage3ViewMode = "single";
@@ -4206,7 +4549,8 @@
   }
 
   async function executeCocktailSimulation() {
-    if (state.pipelineBusy || state.customMixBusy || state.cocktailBusy || state.flowAdvancing) return false;
+    if (blockIfWorkspaceBusy("Stage 3")) return false;
+    if (!requireStagePrerequisites(3)) return false;
     const pcts = syncCocktailWaterLabel();
     if (pcts.cpa + pcts.am + pcts.sug <= 0.1) {
       showBanner("Add at least one non-water solute (> 0 wt%) to simulate a concentrated recipe.", "error");
@@ -4246,15 +4590,10 @@
     if (isUsingBuiltInDemoCatalog()) {
       notifyDemoSampleExecution("Stage 3 GROMACS");
     }
-    if (
-      (state.stage1Result || !isUsingBuiltInDemoCatalog() || activeBuiltInCatalogPath() !== "data/demo_vendor_catalog.csv") &&
-      !isStage1SignatureFresh()
-    ) {
-      if (!(await ensureFreshStage1ForButton("btn-run-cocktail-md", "Simulate recipe in GROMACS (253 K)"))) return false;
-    }
 
     const btn = $("btn-run-cocktail-md");
     state.cocktailBusy = true;
+    setBusyTask(3, "253.15 K cocktail MD");
     syncStageFlowButtons();
     if (btn) {
       btn.disabled = true;
@@ -4279,7 +4618,7 @@
           box_nm: 2.6,
           npt_steps: 250,
           run_gmx_md: canRunMd,
-          candidates: isStage1SignatureFresh() ? stage1Candidates() : null
+          candidates: stage1Candidates()
         }
       });
       state.stage3CocktailResult = res;
@@ -4303,6 +4642,7 @@
       return false;
     } finally {
       state.cocktailBusy = false;
+      clearBusyTask();
       syncStageFlowButtons();
       if (btn) {
         btn.disabled = false;
@@ -4585,7 +4925,8 @@
   }
 
   async function executeStage4() {
-    if (state.pipelineBusy) return false;
+    if (blockIfWorkspaceBusy("Stage 4")) return false;
+    if (!requireStagePrerequisites(4)) return false;
     let uploadedCsv = null;
     let notifiedDemo = false;
     if (state.stage4Mode === "upload") {
@@ -4598,6 +4939,7 @@
         if (state.demoData.samplePlateCsv) {
           $("s4-plate-csv-input").value = state.demoData.samplePlateCsv;
           uploadedCsv = state.demoData.samplePlateCsv.trim();
+          syncStage4PresetButtons();
           notifyDemoSampleExecution("Stage 4", "data/sample_96well_upload.csv");
           notifiedDemo = true;
         } else {
@@ -4623,23 +4965,11 @@
     if (!notifiedDemo && isUsingBuiltInDemoCatalog()) {
       notifyDemoSampleExecution("Stage 4");
     }
-    if (!(await ensureFreshStage1ForButton("btn-run-stage4", "Generate 96-well recipes"))) return false;
-    if (state.stage2Result && state.stage2ForRunId !== state.stage1RunId) {
-      const up = buildUploadedProfiles();
-      if (up.unmapped.length === 0 && up.duplicates.length === 0) {
-        const ok2 = await executeStage2({ fromDownstreamStage: true });
-        if (!ok2) return false;
-      }
-    }
     const activeRunId = state.stage1RunId;
     const betaVal = parseNumericField("s4-beta", 1.2, false);
     const viabVal = parseNumericField("s4-viability-floor", 70.0, false);
-    const s2FreshNow = (
-      state.stage2ForRunId === state.stage1RunId &&
-      state.stage2Signature === currentStage2Signature()
-    );
-    const stage2Recs = s2FreshNow ? getStage2Records() : [];
-    const activeStage2RunId = s2FreshNow ? state.stage2RunId : (state.stage2Result ? -1 : 0);
+    const stage2Recs = getStage2Records();
+    const activeStage2RunId = state.stage2RunId;
     const activeS4Sig = currentStage4Signature();
     const payload = {
       candidates: stage1Candidates(),
@@ -4649,7 +4979,7 @@
       viability_floor_pct: viabVal
     };
     stopPlateAnimation();
-    return await runStage("btn-run-stage4", "Generating 96 recipes...", "Generate 96-well recipes", "/api/pipeline/stage4", payload,
+    return await runStage(4, "96-well recipe generation", "btn-run-stage4", "Generating 96 recipes...", "Generate 96-well recipes", "/api/pipeline/stage4", payload,
       function (res) {
         state.stage4Result = res;
         state.stage4ForRunId = activeRunId;
@@ -4665,81 +4995,28 @@
       function (res) { return "Stage 4 complete: " + (res.wells || []).length + " recipes generated across A1..H12."; });
   }
 
-  async function ensureFreshStage1ForButton(targetBtnId, targetIdleText) {
-    if (state.pipelineBusy) return false;
-    const btn = targetBtnId ? $(targetBtnId) : null;
-    if (!state.stage1Result || state.stage1Signature !== currentStage1Signature()) {
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = "Curating Stage 1...";
-      }
-      const ok1 = await executeStage1({ fromDownstreamStage: true });
-      if (!ok1) {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = targetIdleText;
-        }
-        return false;
-      }
-    }
-    const cands = stage1Candidates() || [];
-    if (cands.length === 0) {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = targetIdleText;
-      }
-      showBanner("Zero candidates passed Stage 1 curation bounds. Relax bounds or load another catalog first.", "error");
-      return false;
-    }
-    return true;
-  }
-
   async function advanceToStage2() {
-    if (state.pipelineBusy || state.flowAdvancing || !isStage1Ready()) return;
-    state.flowAdvancing = true;
-    setFlowButtonLabel("label-next-stage2", "Moving to Stage 2...");
-    setStageFlowButtonsDisabled(true);
-    try {
-      switchTab("stage2");
-      scrollWorkspaceTop();
-      await executeStage2();
-    } finally {
-      state.flowAdvancing = false;
-      setFlowButtonLabel("label-next-stage2", "Move to Stage 2");
-      syncStageFlowButtons();
-    }
+    if (blockIfWorkspaceBusy("Stage 2")) return;
+    if (!requireStagePrerequisites(2)) return;
+    switchTab("stage2");
+    scrollWorkspaceTop();
+    await executeStage2();
   }
 
   async function advanceToStage3() {
-    if (state.pipelineBusy || state.flowAdvancing || !isStage2Ready()) return;
-    state.flowAdvancing = true;
-    setFlowButtonLabel("label-next-stage3", "Moving to Stage 3...");
-    setStageFlowButtonsDisabled(true);
-    try {
-      switchTab("stage3");
-      scrollWorkspaceTop();
-      await executeStage3();
-    } finally {
-      state.flowAdvancing = false;
-      setFlowButtonLabel("label-next-stage3", "Move to Stage 3");
-      syncStageFlowButtons();
-    }
+    if (blockIfWorkspaceBusy("Stage 3")) return;
+    if (!requireStagePrerequisites(3)) return;
+    switchTab("stage3");
+    scrollWorkspaceTop();
+    await executeStage3();
   }
 
   async function advanceToStage4() {
-    if (state.pipelineBusy || state.flowAdvancing || !isStage3Ready()) return;
-    state.flowAdvancing = true;
-    setFlowButtonLabel("label-next-stage4", "Moving to Stage 4...");
-    setStageFlowButtonsDisabled(true);
-    try {
-      switchTab("stage4");
-      scrollWorkspaceTop();
-      await executeStage4();
-    } finally {
-      state.flowAdvancing = false;
-      setFlowButtonLabel("label-next-stage4", "Move to Stage 4");
-      syncStageFlowButtons();
-    }
+    if (blockIfWorkspaceBusy("Stage 4")) return;
+    if (!requireStagePrerequisites(4)) return;
+    switchTab("stage4");
+    scrollWorkspaceTop();
+    await executeStage4();
   }
 
   function buildTernaryCsv(rows) {
@@ -5933,7 +6210,8 @@
   }
 
   async function scoreCustomMix() {
-    if (state.pipelineBusy || state.customMixBusy || state.cocktailBusy || state.flowAdvancing) return;
+    if (blockIfWorkspaceBusy("Stage 4")) return;
+    if (!requireStagePrerequisites(4)) return;
     if (stopPlateAnimation(true)) renderPlateSvg();
     const btn = $("btn-score-custom-pour");
     const cpaPct = parseFloat($("pour-cpa").value) || 0;
@@ -5975,6 +6253,7 @@
         if (state.demoData.samplePlateCsv) {
           $("s4-plate-csv-input").value = state.demoData.samplePlateCsv;
           rawUp = state.demoData.samplePlateCsv.trim();
+          syncStage4PresetButtons();
           notifyDemoSampleExecution("Stage 4", "data/sample_96well_upload.csv");
           notifiedDemo = true;
         }
@@ -5998,15 +6277,10 @@
     if (!notifiedDemo && isUsingBuiltInDemoCatalog()) {
       notifyDemoSampleExecution("Stage 4");
     }
-    if (
-      (state.stage1Result || !isUsingBuiltInDemoCatalog() || activeBuiltInCatalogPath() !== "data/demo_vendor_catalog.csv") &&
-      !isStage1SignatureFresh()
-    ) {
-      if (!(await ensureFreshStage1ForButton("btn-score-custom-pour", "Score custom mix"))) return;
-    }
-    const stage2Recs = isStage2Ready() ? getStage2Records() : null;
+    const stage2Recs = getStage2Records();
 
     state.customMixBusy = true;
+    setBusyTask(4, "custom formulation scoring");
     syncStageFlowButtons();
     if (btn) {
       btn.disabled = true;
@@ -6027,7 +6301,7 @@
           extracellular_sugar_smiles: sugarName !== "None" ? selectedOptionSmiles("pour-sugar-select", sugarName) : "",
           extracellular_sugar_pct: sugarPct,
           water_pct: waterPct,
-          candidates: isStage1SignatureFresh() ? stage1Candidates() : null,
+          candidates: stage1Candidates(),
           solvation_records: stage2Recs && stage2Recs.length > 0 ? stage2Recs : null,
           uploaded_plate_csv: uploadedCsv,
           exploration_beta: parseNumericField("s4-beta", 1.2, false),
@@ -6050,6 +6324,7 @@
       if (!isQuietError(err)) showBanner(err.message, "error");
     } finally {
       state.customMixBusy = false;
+      clearBusyTask();
       syncStageFlowButtons();
       if (btn) {
         btn.disabled = false;
@@ -6463,6 +6738,8 @@
 
   /* Event wiring */
   function readFileInto(file, textarea, nextHint, uploadKind) {
+    const stageTargetLabel = uploadKind === "stage1" ? "Stage 1" : "Stage 4";
+    if (blockIfWorkspaceBusy(stageTargetLabel)) return;
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
       showBanner("CSV file exceeds 5 MB limit (" + file.name + ").", "error");
@@ -6470,15 +6747,23 @@
     }
     const reader = new FileReader();
     reader.onload = function (ev) {
+      if (blockIfWorkspaceBusy(stageTargetLabel)) return;
       const text = String(ev.target.result || "");
       if (text.indexOf("\x00") !== -1) {
         showBanner("Selected file is binary; upload a plain-text CSV (" + file.name + ").", "error");
         return;
       }
+      const prevNorm = normCsv(textarea.value);
       textarea.value = text;
       if (uploadKind === "stage1") {
         state.userCatalogUploaded = true;
         hideDemoSampleToast();
+        if (normCsv(text) !== prevNorm) {
+          clearStage1ResultsDisplay();
+          clearStage2ResultsDisplay(true);
+          clearStage3ResultsDisplay(false);
+          clearStage4ResultsDisplay(true);
+        }
       } else if (uploadKind === "stage4") {
         state.userPlateUploaded = true;
         hideDemoSampleToast();
@@ -6496,9 +6781,14 @@
   }
 
   function wireCsvFileUpload(fileInputId, textareaId, dropzoneId, nextHint, uploadKind) {
+    const stageTargetLabel = uploadKind === "stage1" ? "Stage 1" : "Stage 4";
     const fInput = $(fileInputId);
     const tArea = $(textareaId);
     fInput.addEventListener("change", function () {
+      if (blockIfWorkspaceBusy(stageTargetLabel)) {
+        fInput.value = "";
+        return;
+      }
       if (fInput.files && fInput.files[0]) readFileInto(fInput.files[0], tArea, nextHint, uploadKind);
       fInput.value = "";
     });
@@ -6506,11 +6796,11 @@
     const dz = $(dropzoneId);
     dz.addEventListener("dragenter", function (ev) {
       ev.preventDefault();
-      dz.classList.add("is-dragover");
+      if (!isAnyStageBusy()) dz.classList.add("is-dragover");
     });
     dz.addEventListener("dragover", function (ev) {
       ev.preventDefault();
-      dz.classList.add("is-dragover");
+      if (!isAnyStageBusy()) dz.classList.add("is-dragover");
     });
     dz.addEventListener("dragleave", function (ev) {
       if (!ev.relatedTarget || !dz.contains || !dz.contains(ev.relatedTarget)) {
@@ -6520,6 +6810,7 @@
     dz.addEventListener("drop", function (ev) {
       ev.preventDefault();
       dz.classList.remove("is-dragover");
+      if (blockIfWorkspaceBusy(stageTargetLabel)) return;
       const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
       if (file) readFileInto(file, tArea, nextHint, uploadKind);
     });
@@ -6665,27 +6956,58 @@
     });
 
     // Stage 1
+    [
+      ["lbl-stage1-file-input", "Stage 1"],
+      ["lbl-s2-orca-file-input", "Stage 2"],
+      ["lbl-s4-file-input", "Stage 4"]
+    ].forEach(function (pair) {
+      const lbl = $(pair[0]);
+      if (lbl) {
+        lbl.addEventListener("click", function (ev) {
+          if (blockIfWorkspaceBusy(pair[1])) {
+            ev.preventDefault();
+          }
+        });
+      }
+    });
     $("btn-load-demo-catalog").addEventListener("click", async function () {
+      if (blockIfWorkspaceBusy("Stage 1")) return;
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.vendorCatalogCsv) {
+        const prevNorm = normCsv($("stage1-csv-input").value);
         state.userCatalogUploaded = false;
         $("stage1-csv-input").value = state.demoData.vendorCatalogCsv;
+        if (normCsv(state.demoData.vendorCatalogCsv) !== prevNorm) {
+          clearStage1ResultsDisplay();
+          clearStage2ResultsDisplay(true);
+          clearStage3ResultsDisplay(false);
+          clearStage4ResultsDisplay(true);
+        }
         updateStageTabProgress();
         saveWorkspaceSnapshotNow();
         showBanner("Loaded the 22-compound demo catalog. Click Execute Stage 1 filter to curate candidates.", "ok");
       }
     });
     $("btn-load-pubchem-catalog").addEventListener("click", async function () {
+      if (blockIfWorkspaceBusy("Stage 1")) return;
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.pubchemBenchmarkCsv) {
+        const prevNorm = normCsv($("stage1-csv-input").value);
         state.userCatalogUploaded = false;
         $("stage1-csv-input").value = state.demoData.pubchemBenchmarkCsv;
+        if (normCsv(state.demoData.pubchemBenchmarkCsv) !== prevNorm) {
+          clearStage1ResultsDisplay();
+          clearStage2ResultsDisplay(true);
+          clearStage3ResultsDisplay(false);
+          clearStage4ResultsDisplay(true);
+        }
         updateStageTabProgress();
         saveWorkspaceSnapshotNow();
         showBanner("Loaded the 32-row PubChem PUG-REST benchmark catalog. Click Execute Stage 1 filter to curate candidates.", "ok");
       }
     });
     $("stage1-csv-input").addEventListener("input", function () {
+      if (guardFieldMutationWhileBusy("stage1-csv-input", "Stage 1")) return;
       const cur = normCsv($("stage1-csv-input").value);
       const demo1 = normCsv(state.demoData.vendorCatalogCsv);
       const demo2 = normCsv(state.demoData.pubchemBenchmarkCsv);
@@ -6697,10 +7019,12 @@
     });
     ["s1-max-pen-mw", "s1-max-logp", "s1-min-hbonds", "s1-max-extra-mw"].forEach(function (fieldId) {
       $(fieldId).addEventListener("input", function () {
+        if (guardFieldMutationWhileBusy(fieldId, "Stage 1")) return;
         updateStageTabProgress();
         scheduleWorkspaceSave();
       });
       $(fieldId).addEventListener("change", function () {
+        if (guardFieldMutationWhileBusy(fieldId, "Stage 1")) return;
         updateStageTabProgress();
         saveWorkspaceSnapshotNow();
       });
@@ -6780,6 +7104,10 @@
       });
     }
     $("s2-orca-file-input").addEventListener("change", function (ev) {
+      if (blockIfWorkspaceBusy("Stage 2")) {
+        ev.target.value = "";
+        return;
+      }
       addOrcaFiles(ev.target.files);
       ev.target.value = "";
     });
@@ -6787,11 +7115,11 @@
     if (orcaDrop) {
       orcaDrop.addEventListener("dragenter", function (ev) {
         ev.preventDefault();
-        orcaDrop.classList.add("is-dragover");
+        if (!isAnyStageBusy()) orcaDrop.classList.add("is-dragover");
       });
       orcaDrop.addEventListener("dragover", function (ev) {
         ev.preventDefault();
-        orcaDrop.classList.add("is-dragover");
+        if (!isAnyStageBusy()) orcaDrop.classList.add("is-dragover");
       });
       orcaDrop.addEventListener("dragleave", function (ev) {
         if (!ev.relatedTarget || !orcaDrop.contains || !orcaDrop.contains(ev.relatedTarget)) {
@@ -6801,11 +7129,13 @@
       orcaDrop.addEventListener("drop", function (ev) {
         ev.preventDefault();
         orcaDrop.classList.remove("is-dragover");
+        if (blockIfWorkspaceBusy("Stage 2")) return;
         orcaDrop.open = true;
         if (ev.dataTransfer && ev.dataTransfer.files) addOrcaFiles(ev.dataTransfer.files);
       });
     }
     $("btn-s2-clear-orca").addEventListener("click", function () {
+      if (blockIfWorkspaceBusy("Stage 2")) return;
       state.orcaFiles = [];
       renderOrcaFileTable();
       updateStageTabProgress();
@@ -6887,17 +7217,20 @@
       }
     });
     $("s3-cocktail-preset").addEventListener("change", function (ev) {
+      if (guardFieldMutationWhileBusy("s3-cocktail-preset", "Stage 3")) return;
       applyCocktailPreset(ev.target.value);
       refreshOpenCodeDrawerLiveScript();
       saveWorkspaceSnapshotNow();
     });
     ["s3-ck-cpa-pct", "s3-ck-amide-pct", "s3-ck-sugar-pct"].forEach(function (inpId) {
       $(inpId).addEventListener("input", function () {
+        if (guardFieldMutationWhileBusy(inpId, "Stage 3")) return;
         handleCocktailBuilderInput(inpId, "input");
         refreshOpenCodeDrawerLiveScript();
         scheduleWorkspaceSave();
       });
       $(inpId).addEventListener("change", function () {
+        if (guardFieldMutationWhileBusy(inpId, "Stage 3")) return;
         handleCocktailBuilderInput(inpId, "change");
         refreshOpenCodeDrawerLiveScript();
         saveWorkspaceSnapshotNow();
@@ -6905,6 +7238,7 @@
     });
     ["s3-ck-cpa-select", "s3-ck-amide-select", "s3-ck-sugar-select"].forEach(function (selId) {
       $(selId).addEventListener("change", function () {
+        if (guardFieldMutationWhileBusy(selId, "Stage 3")) return;
         handleCocktailBuilderInput(selId, "change");
         refreshOpenCodeDrawerLiveScript();
         saveWorkspaceSnapshotNow();
@@ -7039,6 +7373,7 @@
     // Stage 4
     document.querySelectorAll("[data-s4-mode]").forEach(function (btn) {
       btn.addEventListener("click", function () {
+        if (blockIfWorkspaceBusy("Stage 4")) return;
         state.stage4Mode = btn.getAttribute("data-s4-mode");
         document.querySelectorAll("[data-s4-mode]").forEach(function (b) {
           b.classList.toggle("is-active", b === btn);
@@ -7052,6 +7387,7 @@
       });
     });
     $("s4-plate-csv-input").addEventListener("input", function () {
+      if (guardFieldMutationWhileBusy("s4-plate-csv-input", "Stage 4")) return;
       const cur = normCsv($("s4-plate-csv-input").value);
       const s1 = normCsv(state.demoData.samplePlateCsv);
       const s2 = normCsv(state.demoData.hopkinsCwrCsv);
@@ -7062,6 +7398,7 @@
       scheduleWorkspaceSave();
     });
     $("btn-load-hopkins-plate").addEventListener("click", async function () {
+      if (blockIfWorkspaceBusy("Stage 4")) return;
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.hopkinsCwrCsv) {
         state.userPlateUploaded = false;
@@ -7072,6 +7409,7 @@
       }
     });
     $("btn-load-sample-plate").addEventListener("click", async function () {
+      if (blockIfWorkspaceBusy("Stage 4")) return;
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.samplePlateCsv) {
         state.userPlateUploaded = false;
@@ -7082,11 +7420,13 @@
       }
     });
     $("s4-beta").addEventListener("input", function (ev) {
+      if (guardFieldMutationWhileBusy("s4-beta", "Stage 4")) return;
       $("s4-beta-val").textContent = parseFloat(ev.target.value).toFixed(1);
       updateStageTabProgress();
       scheduleWorkspaceSave();
     });
     $("s4-viability-floor").addEventListener("input", function (ev) {
+      if (guardFieldMutationWhileBusy("s4-viability-floor", "Stage 4")) return;
       $("s4-viability-val").textContent = ev.target.value + "%";
       updateStageTabProgress();
       scheduleWorkspaceSave();
@@ -7121,18 +7461,22 @@
     });
     ["pour-cpa", "pour-amide", "pour-sugar"].forEach(function (sliderId) {
       $(sliderId).addEventListener("input", function () {
+        if (guardFieldMutationWhileBusy(sliderId, "Stage 4")) return;
         handleCustomPourSliders(sliderId);
         refreshOpenCodeDrawerLiveScript();
       });
     });
     ["pour-cpa-select", "pour-amide-select", "pour-sugar-select"].forEach(function (selectId) {
       $(selectId).addEventListener("change", function () {
+        if (guardFieldMutationWhileBusy(selectId, "Stage 4")) return;
         handleCustomPourSliders(selectId);
         refreshOpenCodeDrawerLiveScript();
       });
     });
     $("btn-score-custom-pour").addEventListener("click", scoreCustomMix);
     $("btn-send-to-stage3-md").addEventListener("click", async function () {
+      if (blockIfWorkspaceBusy("Stage 3")) return;
+      if (!requireStagePrerequisites(3)) return;
       if ($("s3-cocktail-preset")) $("s3-cocktail-preset").value = "stage4_active";
       applyCocktailPreset("stage4_active");
       switchTab("stage3");
@@ -7275,7 +7619,10 @@
     if (state.preflight.readyToWork) {
       await loadDemoDataBundle(false);
       await restoreWorkspaceSnapshot();
+      syncStage1CatalogButtons();
+      syncStage4PresetButtons();
       persistReady = true;
+      await resumeBackendOrcaJobIfActive(state.initialOrcaJob);
     }
   }
 

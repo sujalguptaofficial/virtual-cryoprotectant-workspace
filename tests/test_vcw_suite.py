@@ -833,8 +833,14 @@ def test_dynamic_live_stage_scripts_and_manual_tab_carryover_execution(
       await flush();
       if (!elements["code-drawer-code"].textContent.includes("MAX_PENETRATING_MW = 90.0")) process.exit(25);
 
-      // 5. Click Generate 96-well recipes on Stage 4 directly: silently cascades Stage 1 (90.0) -> Stage 2 (90.0) -> Stage 4!
+      // 5. Click Generate 96-well recipes on Stage 4 directly without executing Stage 1: blocked with sequential notification!
       await elements["btn-run-stage4"].click();
+      await flush();
+      if (!elements["status-banner"].textContent.includes("Please execute Stage 1 first")) process.exit(29);
+      await elements["btn-run-stage1"].click();
+      await elements["btn-next-stage2"].click();
+      await elements["btn-next-stage3"].click();
+      await elements["btn-next-stage4"].click();
       await flush();
       const lastS4 = s4Payloads[s4Payloads.length - 1];
       if (!lastS4.candidates || lastS4.candidates.length !== fixtures.s1_90.candidates.length) process.exit(30);
