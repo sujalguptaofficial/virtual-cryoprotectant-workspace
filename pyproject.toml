@@ -27,7 +27,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://sujalgupta.vercel.app"
-Repository = "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace"
+Repository = "https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace"
 
 [project.optional-dependencies]
 cosmors = [

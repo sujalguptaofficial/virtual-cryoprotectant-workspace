@@ -43,7 +43,7 @@ from vcw.system_preflight import (
 )
 
 LOOPBACK_BIND_HOSTS = {"127.0.0.1", "localhost", "::1"}
-GITHUB_REPO_URL = "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace"
+GITHUB_REPO_URL = "https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace"
 
 THANK_YOU_BANNER = (
     "\n==============================================================================\n"

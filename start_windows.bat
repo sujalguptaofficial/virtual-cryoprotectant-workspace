@@ -20,7 +20,7 @@ if not "!_VCW_WS!"=="1" (
     echo     #   #   #  #   #  #   # #   #     #    ###   ###
     echo.
     echo   Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta
-    echo   https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace
+    echo   https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace
     echo ==============================================================================
     echo.
     set "VCW_WELCOME_SHOWN=1"

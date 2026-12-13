@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 import threading
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 
@@ -808,6 +809,7 @@ def _accepted_kwargs(func: Callable[..., Any], candidates: dict[str, Any]) -> di
 
 def create_app(runtime_dir: Path | None = None) -> FastAPI:
     """Build the Virtual Cryoprotectant Workspace FastAPI application."""
+    server_boot_id = uuid.uuid4().hex[:16]
     app = FastAPI(
         title="Virtual Cryoprotectant Workspace",
         version="1.9.0",
@@ -1042,6 +1044,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
 
         return {
             "status": "ok",
+            "server_boot_id": server_boot_id,
             "product": "Virtual Cryoprotectant Workspace",
             "version": "1.9.0",
             "license": "AGPL-3.0-only",

@@ -20,7 +20,7 @@ if [ "${VCW_WELCOME_SHOWN:-0}" != "1" ]; then
     #   #   #  #   #  #   # #   #     #    ###   ###
 
   Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta
-  https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace
+  https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace
 ==============================================================================
 
 EOF

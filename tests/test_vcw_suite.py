@@ -700,6 +700,7 @@ def test_dynamic_live_stage_scripts_and_manual_tab_carryover_execution(
     }});
 
     const store = {{}};
+    const sessionStore = {{}};
     const s4Payloads = [];
     const sandbox = {{
       window: {{ innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, addEventListener(){{}}, scrollTo(){{}}, matchMedia(){{ return {{ matches: true }}; }} }},
@@ -720,6 +721,7 @@ def test_dynamic_live_stage_scripts_and_manual_tab_carryover_execution(
         addEventListener() {{}}
       }},
       localStorage: {{ getItem(k){{ return store[k] || null; }}, setItem(k, v){{ store[k] = String(v); }}, removeItem(k){{ delete store[k]; }} }},
+      sessionStorage: {{ getItem(k){{ return sessionStore[k] || null; }}, setItem(k, v){{ sessionStore[k] = String(v); }}, removeItem(k){{ delete sessionStore[k]; }} }},
       navigator: {{ platform: "MacIntel" }},
       requestAnimationFrame() {{ return 1; }},
       setTimeout(fn) {{ return 1; }},
@@ -780,10 +782,8 @@ def test_dynamic_live_stage_scripts_and_manual_tab_carryover_execution(
       await elements["btn-next-stage4"].click();
       await flush();
 
-      if (!elements["s2-carryover-strip"].className.includes("is-synced")) process.exit(15);
-      if (!elements["s3-carryover-strip"].className.includes("is-synced")) process.exit(16);
-      if (!elements["s4-carryover-strip"].className.includes("is-synced")) process.exit(17);
-      if (!elements["s2-candidate-source"].textContent.includes("200.0")) process.exit(18);
+      if (!elements["s2-candidate-source"].textContent.includes(String(fixtures.s1_200.candidates.length) + " curated compounds")) process.exit(18);
+      if (!sessionStore["vcw_tab_session_v1"]) process.exit(19);
 
       // Capture live scripts for Stages 1..4 at MAX_PENETRATING_MW = 200.0
       const scripts = {{}};
@@ -795,25 +795,52 @@ def test_dynamic_live_stage_scripts_and_manual_tab_carryover_execution(
         if (!scripts[key].includes("MAX_PENETRATING_MW = 200.0")) process.exit(20 + i);
       }}
 
-      // 4. Return to Stage 1, edit MW 200 -> 90 WITHOUT clicking Execute yet, and manually click top Stage 02 and Stage 04 tabs!
+      // 4. Return to Stage 1, edit MW 200 -> 90 WITHOUT clicking Execute yet, and manually click top Stage 04 tab!
       stageTabBtns[0].click();
       elements["s1-max-pen-mw"].value = "90.0";
       elements["s1-max-pen-mw"].listeners.change();
-      stageTabBtns[1].click();
-      if (!elements["s2-carryover-strip"].className.includes("is-stale")) process.exit(25);
-      if (elements["btn-sync-stage2"].hidden !== false) process.exit(26);
-
       stageTabBtns[3].click();
-      if (!elements["s4-carryover-strip"].className.includes("is-stale")) process.exit(27);
-      if (elements["btn-sync-stage4"].hidden !== false) process.exit(28);
-
-      // 5. Click Sync & run Stage 4: must cascade Stage 1 (90.0) -> Stage 2 (refresh solvation_records) -> Stage 4!
-      await elements["btn-sync-stage4"].click();
+      await codePreviewBtns[3].click();
       await flush();
-      if (!elements["s4-carryover-strip"].className.includes("is-synced")) process.exit(29);
-      if (elements["btn-sync-stage4"].hidden !== true) process.exit(30);
+      if (!elements["code-drawer-code"].textContent.includes("MAX_PENETRATING_MW = 90.0")) process.exit(25);
+
+      // 5. Click Generate 96-well recipes on Stage 4 directly: silently cascades Stage 1 (90.0) -> Stage 2 (90.0) -> Stage 4!
+      await elements["btn-run-stage4"].click();
+      await flush();
       const lastS4 = s4Payloads[s4Payloads.length - 1];
+      if (!lastS4.candidates || lastS4.candidates.length !== fixtures.s1_90.candidates.length) process.exit(30);
       if (!lastS4.solvation_records || lastS4.solvation_records.length !== fixtures.s2_90.records.length) process.exit(31);
+
+      // 6. Simulate opening http://127.0.0.1:8765 in a NEW browser tab (empty sessionStorage, stale Stage 4 snapshot in localStorage):
+      //    must wipe the stale snapshot and open fresh on Stage 1 with NOTHING run!
+      if (!store["vcw_workspace_state_v1"]) process.exit(32);
+      const freshEls = {{}};
+      for (const m of html.matchAll(/<([a-zA-Z0-9]+)([^>]*\\bid="([^"]+)"[^>]*)>/g)) {{
+        const rawAttrs = m[2];
+        const id = m[3];
+        const valMatch = rawAttrs.match(/\\bvalue="([^"]*)"/);
+        const isHidden = /\\bhidden\\b/.test(rawAttrs);
+        freshEls[id] = makeEl(id, valMatch ? valMatch[1] : "", isHidden);
+      }}
+      freshEls["kpi-s1-retained"].textContent = "0";
+      const freshTabBtns = ["stage1", "stage2", "stage3", "stage4"].map((st) => {{
+        const b = freshEls["tab-" + st];
+        b.setAttribute("data-tab", st);
+        return b;
+      }});
+      const freshSessionStore = {{}};
+      const freshSandbox = Object.assign({{}}, sandbox, {{
+        document: Object.assign({{}}, sandbox.document, {{
+          getElementById(id) {{ if (!freshEls[id]) freshEls[id] = makeEl(id, "", false); return freshEls[id]; }},
+          querySelectorAll(sel) {{ return sel === ".stage-tab" ? freshTabBtns : []; }}
+        }}),
+        sessionStorage: {{ getItem(k){{ return freshSessionStore[k] || null; }}, setItem(k, v){{ freshSessionStore[k] = String(v); }}, removeItem(k){{ delete freshSessionStore[k]; }} }}
+      }});
+      vm.runInNewContext(js, freshSandbox);
+      await flush();
+      if (freshEls["panel-stage1"].hidden !== false || freshEls["panel-stage2"].hidden !== true || freshEls["panel-stage4"].hidden !== true) process.exit(33);
+      if (freshEls["kpi-s1-retained"].textContent !== "0") process.exit(34);
+      if (store["vcw_workspace_state_v1"]) process.exit(35);
 
       fs.writeFileSync({_json.dumps(str(out_scripts_path))}, JSON.stringify(scripts), "utf8");
     }})();
@@ -858,6 +885,28 @@ def test_dynamic_live_stage_scripts_and_manual_tab_carryover_execution(
         timeout=20,
         check=True,
     ).stdout
+
+    for rel_ship in (
+        "README.md",
+        "CITATION.cff",
+        "pyproject.toml",
+        "run_workspace.py",
+        "install.sh",
+        "install.ps1",
+        "start_mac.command",
+        "start_linux.sh",
+        "start_windows.bat",
+        "vcw/app.py",
+        "vcw/static/index.html",
+        "vcw/static/app.js",
+        "vcw/static/styles.css",
+    ):
+        txt = (REPO_ROOT / rel_ship).read_text(encoding="utf-8")
+        legacy_handle = "sujalguptaofficial" + "-create"
+        assert legacy_handle not in txt, f"Old GitHub handle left in {rel_ship}"
+        assert "btn-stop-server" not in txt, f"Removed stop button left in {rel_ship}"
+        assert "Turn off server" not in txt, f"Removed stop button copy left in {rel_ship}"
+        assert "Stage 1 data active" not in txt, f"Internal carryover banner left in {rel_ship}"
 
 
 def test_local_server_lifecycle_background_status_stop_and_recycled_pid_safety(

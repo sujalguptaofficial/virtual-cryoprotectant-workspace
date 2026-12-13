@@ -1560,7 +1560,7 @@ def test_welcome_banner_auto_setup_layer_summary_and_stepwise_readme(
     # 1. Welcome banner and --layer completion banners (both with missing downloads and all-present)
     welcome = run_workspace.format_welcome_banner()
     assert "Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta" in welcome
-    assert "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace" in welcome
+    assert "https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace" in welcome
 
     parsed = run_workspace.parse_auto_downloaded_items("RDKit; openCOSMO-RS; RDKit;  GROMACS  ;")
     assert parsed == ["RDKit", "openCOSMO-RS", "GROMACS"]
@@ -1630,7 +1630,7 @@ def test_welcome_banner_auto_setup_layer_summary_and_stepwise_readme(
     # 4. Concise professional README single standard clone + uv launch flow
     readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "<repository-url>" not in readme_text
-    assert "git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" in readme_text
+    assert "git clone https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace.git" in readme_text
     assert "cd virtual-cryoprotectant-workspace && uv sync --extra cosmors && uv run vcw" in readme_text
     assert "Option A:" not in readme_text and "Option B:" not in readme_text
     assert "printf '\\n====" not in readme_text
@@ -2415,7 +2415,7 @@ def test_pep517_wheel_layout_and_git_plus_https_cli_packaging(tmp_path: Path) ->
     assert not (site_pkgs / "pyproject.toml").exists()
 
     readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" in readme_text
+    assert "git clone https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace.git" in readme_text
     assert "cd virtual-cryoprotectant-workspace && uv sync --extra cosmors && uv run vcw" in readme_text
 
     probe_code = """

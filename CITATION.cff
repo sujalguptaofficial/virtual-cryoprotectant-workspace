@@ -11,7 +11,7 @@ version: "1.9.0"
 date-released: "2026-12-13"
 license: "AGPL-3.0-only"
 url: "https://sujalgupta.vercel.app"
-repository-code: "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace"
+repository-code: "https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace"
 abstract: >-
   Local-first computational cryobiology workbench combining RDKit structure curation,
   COSMO-SAC and openCOSMO-RS sub-zero continuum solvation, pure and aqueous mixture

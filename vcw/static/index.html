@@ -7,7 +7,7 @@
   <meta name="description" content="Virtual Cryoprotectant Workspace by Sujal Gupta. RDKit catalog curation, COSMO-SAC and openCOSMO-RS solvation thermodynamics, sub-zero rheology, live 4-site TIP4P/Ice GROMACS simulation, and Kleinhans 2P 96-well formulation design.">
   <title>Virtual Cryoprotectant Workspace | Sujal Gupta</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%23141619'/%3E%3Cpolygon points='18,4 30,11 30,25 18,32 6,25 6,11' fill='none' stroke='%23dfb456' stroke-width='2.2'/%3E%3Ccircle cx='18' cy='18' r='4.3' fill='%2310b981'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=1.9.8">
+  <link rel="stylesheet" href="/static/styles.css?v=1.9.9">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link id="vcw-webfonts" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,SOFT,WONK,wght@9..144,50,0,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print">
@@ -39,7 +39,6 @@
 
       <div class="header-actions">
         <button type="button" id="btn-verify-system" class="btn btn-outline btn-pill btn-sm">System check</button>
-        <button type="button" id="btn-stop-server" class="btn btn-ghost btn-pill btn-sm" title="Turn off the local workspace server on this computer" hidden>Turn off server</button>
       </div>
     </header>
 
@@ -64,35 +63,6 @@
       </nav>
 
       <main class="workspace-main">
-        <!-- LOCAL SERVER OFFLINE / REOPEN GUIDE CARD -->
-        <div id="server-offline-card" class="card server-offline-card" hidden>
-          <div class="server-offline-head">
-            <div>
-              <span class="prov-badge prov-pending" id="server-offline-badge">Local engine offline</span>
-              <h2 class="card-section-title server-offline-title" id="server-offline-title">Local workspace server is turned off</h2>
-              <p class="helper-note" id="server-offline-note">Virtual Cryoprotectant Workspace runs privately on your computer (<code>127.0.0.1:8765</code>) with zero cloud uploads. Your stage parameters and computed results stay saved in this browser and reconnect automatically as soon as you start the local server again.</p>
-            </div>
-            <div class="inline-actions">
-              <span class="muted-meta" id="server-offline-feedback"></span>
-              <button type="button" id="btn-reconnect-server" class="btn btn-primary btn-pill btn-sm">Reconnect now</button>
-            </div>
-          </div>
-          <div class="server-offline-grid">
-            <div class="server-offline-step">
-              <strong>macOS (Finder or Terminal)</strong>
-              <p class="helper-note">Double-click <code>start_mac.command</code> in the workspace folder, or run <code>uv run vcw</code> inside Terminal.</p>
-            </div>
-            <div class="server-offline-step">
-              <strong>Windows (File Explorer or Command Prompt)</strong>
-              <p class="helper-note">Double-click <code>start_windows.bat</code> in the workspace folder, or run <code>uv run vcw</code> in Command Prompt.</p>
-            </div>
-            <div class="server-offline-step">
-              <strong>Keep running after closing Terminal</strong>
-              <p class="helper-note">Run <code>uv run vcw --background</code> (check with <code>uv run vcw --status</code>, turn off with <code>uv run vcw --stop</code>).</p>
-            </div>
-          </div>
-        </div>
-
         <!-- STAGE 1 -->
         <section id="panel-stage1" class="stage-panel is-active" role="tabpanel" aria-labelledby="tab-stage1">
           <div class="panel-header">
@@ -159,12 +129,6 @@
                   </div>
                 </div>
                 <p class="helper-note">Compounds above the penetrating MW cutoff up to max extracellular MW with <code>LogP &lt;= -1.0</code> and <code>TPSA &gt;= 90 A^2</code> are retained as extracellular protectants (such as trehalose and sucrose).</p>
-                <div class="carryover-strip is-info" id="s1-boundary-strip" aria-live="polite">
-                  <div class="carryover-strip-main">
-                    <span class="prov-badge prov-lit" id="s1-boundary-badge">Live Stage 1 parameters</span>
-                    <span class="carryover-strip-text" id="s1-boundary-note">Active bounds: Pen MW &lt; 180.0 g/mol, LogP &lt; 0.50, H-bonds &gt;= 1, Extra MW &lt;= 600.0 g/mol. Changing any parameter updates the Stage 1 to 4 live Python scripts immediately.</span>
-                  </div>
-                </div>
                 <div class="action-bar">
                   <button type="button" id="btn-run-stage1" class="btn btn-primary btn-pill">Execute Stage 1 filter</button>
                   <button type="button" id="btn-download-clean-csv" class="btn btn-outline btn-pill" disabled>Download clean CSV</button>
@@ -300,13 +264,7 @@
                 </select>
               </div>
             </div>
-            <div class="carryover-strip" id="s2-carryover-strip" aria-live="polite">
-              <div class="carryover-strip-main">
-                <span class="prov-badge prov-lit" id="s2-carryover-badge">Stage 1 carryover</span>
-                <span class="carryover-strip-text" id="s2-candidate-source">Uses the Stage 1 candidates. If Stage 1 has not been run, the server curates the demo catalog first.</span>
-              </div>
-              <button type="button" id="btn-sync-stage2" class="btn btn-amber btn-pill btn-xs" hidden>Sync &amp; run Stage 2</button>
-            </div>
+            <p class="helper-note" id="s2-candidate-source">Uses the Stage 1 candidates. If Stage 1 has not been run, the server curates the demo catalog first.</p>
 
             <details class="orca-upload-details" id="s2-orca-upload-details">
               <summary class="field-label">Add your own ORCA .orcacosmo files</summary>
@@ -483,13 +441,6 @@
                   <option value="">Run Stage 3 to populate conformers</option>
                 </select>
               </div>
-            </div>
-            <div class="carryover-strip" id="s3-carryover-strip" aria-live="polite">
-              <div class="carryover-strip-main">
-                <span class="prov-badge prov-lit" id="s3-carryover-badge">Stage 1 carryover</span>
-                <span class="carryover-strip-text" id="s3-candidate-source">Carries forward your curated Stage 1 compounds and physicochemical bounds into 3D conformer, rheology, and GROMACS hydration analysis.</span>
-              </div>
-              <button type="button" id="btn-sync-stage3" class="btn btn-amber btn-pill btn-xs" hidden>Sync &amp; run Stage 3</button>
             </div>
           </div>
 
@@ -767,13 +718,6 @@
                   <button type="button" id="btn-export-plate-csv" class="btn btn-outline btn-pill" disabled>Export 96-well CSV</button>
                 </div>
               </div>
-            </div>
-            <div class="carryover-strip" id="s4-carryover-strip" aria-live="polite">
-              <div class="carryover-strip-main">
-                <span class="prov-badge prov-lit" id="s4-carryover-badge">Stage 1 &amp; 2 carryover</span>
-                <span class="carryover-strip-text" id="s4-candidate-source">Carries forward your curated Stage 1 solutes and active Stage 2 sub-zero solvation profiles into 96-well recipe synthesis.</span>
-              </div>
-              <button type="button" id="btn-sync-stage4" class="btn btn-amber btn-pill btn-xs" hidden>Sync &amp; run Stage 4</button>
             </div>
           </div>
 
@@ -1257,7 +1201,6 @@
             <button type="button" class="seg-btn is-active" data-drawer-view="live">Live run script (.py)</button>
             <button type="button" class="seg-btn" data-drawer-view="engine">Backend engine module</button>
           </div>
-          <span class="prov-badge prov-cosmosac" id="code-drawer-sync-badge">Live UI parameters</span>
           <button type="button" id="btn-copy-python" class="btn btn-outline btn-sm">Copy Python script</button>
           <button type="button" id="btn-download-python" class="btn btn-outline btn-sm">Download .py</button>
           <button type="button" id="btn-open-terminal" class="btn btn-primary btn-sm" hidden>Open script in system terminal</button>
@@ -1283,6 +1226,6 @@
     <button type="button" id="btn-demo-toast-close" class="status-banner-close demo-toast-close" aria-label="Dismiss demo sample notification">&times;</button>
   </div>
 
-  <script src="/static/app.js?v=1.9.14" defer></script>
+  <script src="/static/app.js?v=1.9.15" defer></script>
 </body>
 </html>

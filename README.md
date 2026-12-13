@@ -5,7 +5,7 @@
 [![Runtime: Local-First 127.0.0.1](https://img.shields.io/badge/Runtime-Local--First%20127.0.0.1-b45309.svg)](run_workspace.py)
 [![Engines: RDKit | COSMO-SAC | GROMACS | LightGBM](https://img.shields.io/badge/Engines-RDKit%20%7C%20COSMO--SAC%20%7C%20GROMACS%20%7C%20LightGBM-374151.svg)](NOTICE)
 
-Author: [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`) | GitHub: [sujalguptaofficial-create](https://github.com/sujalguptaofficial-create)  
+Author: [Sujal Gupta](https://sujalgupta.vercel.app) (`sujalguptaofficial@gmail.com`) | GitHub: [sujalguptaofficial](https://github.com/sujalguptaofficial)  
 License: GNU Affero General Public License v3.0 (`AGPL-3.0-only`, see `LICENSE` and `NOTICE`)
 
 Virtual Cryoprotectant Workspace (`VCW`) is a local-first computational cryobiology workbench for aqueous cryoprotectant discovery, continuum solvation thermodynamics, sub-zero rheology and `TIP4P/Ice` molecular dynamics, and 96-well formulation synthesis. All chemical structures, quantum profiles, GROMACS boxes, and assay CSVs execute locally on `127.0.0.1` with zero cloud uploads and zero login gates.
@@ -17,7 +17,7 @@ Copy and paste the command below into your Terminal (macOS, Linux, or WSL2) or C
 ### Step 1: clone and launch
 
 ```bash
-git clone https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git
+git clone https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace.git
 cd virtual-cryoprotectant-workspace && uv sync --extra cosmors && uv run vcw
 ```
 
@@ -34,8 +34,8 @@ Running the command above automatically sets up and verifies every requirement b
 
 - If your browser does not open automatically, paste `http://127.0.0.1:8765` into your address bar.
 - Upload your own vendor `.csv` catalog or lab plate `.csv`, or click any **Stage 01** to **Stage 04** execution button right away to run the built-in demo datasets (`data/demo_vendor_catalog.csv`, `data/pubchem_cryo_benchmark.csv`, and `data/sample_96well_upload.csv`).
-- Changing any parameter in Stage 1 to Stage 4 updates that stage's **Preview Stage Python script** (`Live run script (.py)`) in real time and carries your Stage 1 curated molecules and bounds forward across Stages 2, 3, and 4 (with an explicit carryover banner and one-click sync whenever upstream inputs change).
-- Your active stage, inputs, and computed results stay saved in your browser across page refreshes (`Cmd+R` / `Ctrl+R`) and server restarts. Once all four stages have been executed, click **Start new run** in Stage 4 or Stage 1 to clear the session and start fresh.
+- Changing any parameter in Stage 1 to Stage 4 updates that stage's **Preview Stage Python script** (`Live run script (.py)`) in real time and carries your Stage 1 curated molecules and bounds forward across Stages 2, 3, and 4.
+- Opening a new browser window or restarting the server opens fresh on Stage 1 with nothing pre-run, while refreshing an active tab (`Cmd+R` / `Ctrl+R`) keeps your current work. Once all four stages have been executed, click **Start new run** in Stage 4 or Stage 1 to clear the session.
 - Click **System check** in the fixed top header at any time to inspect live runtime engine status and copy-paste recovery commands.
 
 ## Daily use: reopening after a restart and turning the server off
@@ -44,9 +44,9 @@ Because Virtual Cryoprotectant Workspace runs privately on your own computer (`1
 
 | System | Reopen anytime (1 click or 1 command) | Keep running after closing Terminal | Turn off cleanly |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Double-click `start_mac.command` in Finder, or run `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Click **Turn off server** in the top header, double-click `stop_mac.command`, press `Ctrl+C`, or run `uv run vcw --stop` |
-| **Windows** | Double-click `start_windows.bat` in File Explorer, or run `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Click **Turn off server** in the top header, double-click `stop_windows.bat`, press `Ctrl+C`, or run `uv run vcw --stop` |
-| **Linux / WSL2** | Run `./start_linux.sh` or `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Click **Turn off server** in the top header, run `./stop_linux.sh`, press `Ctrl+C`, or run `uv run vcw --stop` |
+| **macOS** | Double-click `start_mac.command` in Finder, or run `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Double-click `stop_mac.command`, press `Ctrl+C`, or run `uv run vcw --stop` |
+| **Windows** | Double-click `start_windows.bat` in File Explorer, or run `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Double-click `stop_windows.bat`, press `Ctrl+C`, or run `uv run vcw --stop` |
+| **Linux / WSL2** | Run `./start_linux.sh` or `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Run `./stop_linux.sh`, press `Ctrl+C`, or run `uv run vcw --stop` |
 
 - Check whether the local server is online at any time from Terminal or Command Prompt with `uv run vcw --status`.
 - Re-running `start_mac.command`, `start_windows.bat`, or `uv run vcw` while the server is already online simply opens `http://127.0.0.1:8765` in your browser without starting a duplicate copy.

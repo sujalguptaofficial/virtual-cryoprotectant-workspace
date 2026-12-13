@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-line bootstrap installer for Virtual Cryoprotectant Workspace (macOS, Linux, and WSL2)
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/sujalguptaofficial/virtual-cryoprotectant-workspace/main/install.sh | bash
 # Copyright 2026 Sujal Gupta. SPDX-License-Identifier: AGPL-3.0-only (see LICENSE).
 
 set -euo pipefail
@@ -77,7 +77,7 @@ main() {
     #   #   #  #   #  #   # #   #     #    ###   ###
 
   Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta
-  https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace
+  https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace
 ==============================================================================
 
 Starting automatic download and system requirement check...
@@ -86,8 +86,8 @@ EOF
     export VCW_WELCOME_SHOWN=1
   fi
 
-  local repo_git_url="${VCW_REPO_GIT_URL:-https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git}"
-  local repo_tar_url="${VCW_REPO_TAR_URL:-https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace/archive/refs/heads/main.tar.gz}"
+  local repo_git_url="${VCW_REPO_GIT_URL:-https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace.git}"
+  local repo_tar_url="${VCW_REPO_TAR_URL:-https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace/archive/refs/heads/main.tar.gz}"
   local target_dir=""
   local vcw_cloned=0
 

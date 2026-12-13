@@ -28,6 +28,7 @@
   const PREFLIGHT_STORAGE_KEY = "vcw_preflight_ok_v1";
   const WORKSPACE_STORAGE_KEY = "vcw_workspace_state_v1";
   const WORKSPACE_EPOCH_KEY = "vcw_workspace_reset_epoch_v1";
+  const TAB_SESSION_STORAGE_KEY = "vcw_tab_session_v1";
   const WORKSPACE_IDB_NAME = "vcw_workspace_db_v1";
   const WORKSPACE_IDB_STORE = "snapshots";
   const WORKSPACE_IDB_KEY = "active_project";
@@ -51,6 +52,7 @@
 
   const state = {
     systemStatus: {
+      serverBootId: "",
       isLocalhost: false,
       rdkitAvailable: true,
       lightgbmAvailable: true,
@@ -123,8 +125,6 @@
     currentDrawerSource: "",
     currentDrawerFilename: "run_stage1_live.py",
     cachedEngineSources: {},
-    serverOffline: false,
-    offlinePollTimer: null,
     currentOrcaDeck: { filename: "solute_orca6.inp", content: "" },
     stage2InspectAll: false,
     sigmaHoverX: null,
@@ -691,6 +691,19 @@
     return hasLocalStorage() || hasIndexedDb();
   }
 
+  function hasSessionStorage() {
+    try {
+      return Boolean(
+        typeof sessionStorage !== "undefined" &&
+        sessionStorage &&
+        typeof sessionStorage.getItem === "function" &&
+        typeof sessionStorage.setItem === "function"
+      );
+    } catch (_e) {
+      return false;
+    }
+  }
+
   function readResetEpoch() {
     if (hasLocalStorage()) {
       try {
@@ -933,6 +946,7 @@
       version: 1,
       seq: persistSeq,
       epoch: readResetEpoch(),
+      serverBootId: String((state.systemStatus && state.systemStatus.serverBootId) || ""),
       savedAt: typeof Date !== "undefined" && typeof Date.now === "function" ? Date.now() : persistSeq,
       isCompact: false,
       activeTab: state.activeTab || "stage1",
@@ -1009,6 +1023,13 @@
     }
     persistDirty = false;
     const snap = buildWorkspaceSnapshot();
+    if (hasSessionStorage()) {
+      try {
+        sessionStorage.setItem(TAB_SESSION_STORAGE_KEY, snap.serverBootId || "active");
+      } catch (_e) {
+        // Ignore sessionStorage restrictions
+      }
+    }
     if (hasLocalStorage()) {
       try {
         localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(snap));
@@ -1050,6 +1071,17 @@
     persistDirty = false;
     bumpResetEpoch();
     persistSeq = 0;
+    if (hasSessionStorage()) {
+      try {
+        if (typeof sessionStorage.removeItem === "function") {
+          sessionStorage.removeItem(TAB_SESSION_STORAGE_KEY);
+        } else {
+          sessionStorage.setItem(TAB_SESSION_STORAGE_KEY, "");
+        }
+      } catch (_e) {
+        // Ignore sessionStorage restrictions
+      }
+    }
     if (hasLocalStorage()) {
       try {
         if (typeof localStorage.removeItem === "function") {
@@ -1107,6 +1139,27 @@
     if (!snap) {
       state.workspaceRestored = true;
       return false;
+    }
+
+    const curBootId = String((state.systemStatus && state.systemStatus.serverBootId) || "");
+    if (curBootId && String(snap.serverBootId || "") !== curBootId) {
+      clearWorkspaceSnapshot();
+      state.workspaceRestored = true;
+      return false;
+    }
+    if (hasSessionStorage()) {
+      let tabSessionToken = "";
+      try {
+        tabSessionToken = String(sessionStorage.getItem(TAB_SESSION_STORAGE_KEY) || "");
+      } catch (_e) {
+        tabSessionToken = "";
+      }
+      const expectedToken = curBootId || "active";
+      if (!tabSessionToken || tabSessionToken !== expectedToken) {
+        clearWorkspaceSnapshot();
+        state.workspaceRestored = true;
+        return false;
+      }
     }
 
     persistSeq = Math.max(persistSeq, Number(snap.seq) || 0);
@@ -1761,6 +1814,7 @@
 
       state.enginesDetail = data.engines || {};
       state.systemStatus = {
+        serverBootId: String(data.server_boot_id || ""),
         isLocalhost: Boolean(data.is_localhost),
         rdkitAvailable: rdkitOk,
         lightgbmAvailable: lgbmOk,
@@ -1797,14 +1851,6 @@
         : (gmxOk ? "TIP4P/Ice: pre-MD shell (local gmx only)" : "TIP4P/Ice: pre-MD shell (gmx optional)");
       $("stage2-run-orca-wrap").hidden = !(orcaOk && state.systemStatus.isLocalhost);
       $("btn-open-terminal").hidden = !state.systemStatus.isLocalhost;
-      if ($("btn-stop-server")) {
-        $("btn-stop-server").hidden = !state.systemStatus.isLocalhost;
-      }
-      const wasOffline = Boolean(state.serverOffline);
-      setServerOfflineUi(false);
-      if (wasOffline) {
-        showBanner("Reconnected to the local workspace server.", "ok");
-      }
 
       const preflight = data.preflight || null;
       const readyNow = preflight
@@ -1860,76 +1906,9 @@
       return data;
     } catch (err) {
       if (err.status === undefined) {
-        setServerOfflineUi(true);
-        if (!options.fromOfflinePoll) {
-          showBanner("Local workspace server is turned off. Follow the reopen steps at the top of the page.", "error");
-        }
+        showBanner("Cannot reach the local workspace API. Check that run_workspace.py is running.", "error");
       }
       return null;
-    }
-  }
-
-  function stopOfflineReconnectPolling() {
-    if (state.offlinePollTimer !== null) {
-      clearInterval(state.offlinePollTimer);
-      state.offlinePollTimer = null;
-    }
-  }
-
-  function setServerOfflineUi(isOffline, customMessage) {
-    const nextOffline = Boolean(isOffline);
-    state.serverOffline = nextOffline;
-    const card = $("server-offline-card");
-    const stopBtn = $("btn-stop-server");
-    const fb = $("server-offline-feedback");
-    if (card) card.hidden = !nextOffline;
-    if (!nextOffline) {
-      stopOfflineReconnectPolling();
-      if (fb) fb.textContent = "";
-      syncFixedHeaderOffset();
-      return;
-    }
-    if (stopBtn) stopBtn.hidden = true;
-    if (customMessage && $("server-offline-note")) {
-      $("server-offline-note").textContent = customMessage;
-    }
-    if (state.offlinePollTimer === null && typeof setInterval === "function") {
-      state.offlinePollTimer = setInterval(function () {
-        if (!state.serverOffline) {
-          stopOfflineReconnectPolling();
-          return;
-        }
-        refreshSystemStatus({ fromOfflinePoll: true });
-      }, 3000);
-    }
-    syncFixedHeaderOffset();
-  }
-
-  async function shutdownLocalServerFromUi() {
-    if (!state.systemStatus.isLocalhost) return;
-    const btn = $("btn-stop-server");
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Turning off...";
-    }
-    try {
-      await apiFetch("/api/system/shutdown", { method: "POST", body: {} });
-      setServerOfflineUi(
-        true,
-        "The local workspace server has been turned off cleanly. Your stage inputs and results remain saved in this browser and will reconnect automatically whenever you start the server again."
-      );
-      showBanner("Local workspace server turned off.", "ok");
-    } catch (err) {
-      if (err && err.status === undefined) {
-        setServerOfflineUi(true);
-      } else if (!isQuietError(err)) {
-        showBanner(err.message || "Could not turn off the local server.", "error");
-      }
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "Turn off server";
-      }
     }
   }
 
@@ -2060,181 +2039,6 @@
     };
   }
 
-  function formatStage1BoundsSummary(p) {
-    return (
-      "Pen MW < " + Number(p.maxPenMw).toFixed(1) + " g/mol, " +
-      "LogP < " + Number(p.maxLogp).toFixed(2) + ", " +
-      "H-bonds >= " + Number(p.minHbonds) + ", " +
-      "Extra MW <= " + Number(p.maxExtraMw).toFixed(1) + " g/mol"
-    );
-  }
-
-  function syncCarryoverProvenanceStrips() {
-    const p = currentStage1Params();
-    const boundsTxt = formatStage1BoundsSummary(p);
-    const s1HasResult = Boolean(state.stage1Result);
-    const s1Fresh = isStage1SignatureFresh();
-    const cands = stage1Candidates() || [];
-    const penCands = cands.filter(function (c) { return c.cryo_role === "penetrating_solute"; });
-    const extraCount = cands.filter(function (c) { return c.cryo_role === "extracellular_protectant"; }).length;
-    const busy = Boolean(state.pipelineBusy || state.flowAdvancing || state.customMixBusy || state.cocktailBusy);
-
-    // 1. Stage 1 live parameter & boundary feedback strip
-    const s1Strip = $("s1-boundary-strip");
-    const s1Badge = $("s1-boundary-badge");
-    const s1Note = $("s1-boundary-note");
-    if (s1Strip && s1Badge && s1Note) {
-      if (s1HasResult && s1Fresh) {
-        s1Strip.className = "carryover-strip is-synced";
-        s1Badge.className = "prov-badge prov-cosmosac";
-        s1Badge.textContent = "Applied (Run #" + state.stage1RunId + ")";
-        let heaviestPen = null;
-        penCands.forEach(function (c) {
-          if (isNum(c.mw) && (!heaviestPen || Number(c.mw) > Number(heaviestPen.mw))) {
-            heaviestPen = { name: c.chemical_name || c.catalog_id, mw: Number(c.mw) };
-          }
-        });
-        if (p.catalogFile === "demo_vendor_catalog.csv" && heaviestPen) {
-          s1Note.textContent =
-            "Active Stage 1 bounds (" + p.catalogLabel + "): " + boundsTxt +
-            " -> " + cands.length + " retained (" + penCands.length + " penetrating, " + extraCount +
-            " extracellular; heaviest penetrating solute here is " + heaviestPen.name + " at " +
-            heaviestPen.mw.toFixed(1) + " g/mol; lower Pen MW below 106 g/mol or load the 32-row PubChem benchmark where D-Sorbitol is 182.2 g/mol to test 180 to 200 g/mol shifts).";
-        } else {
-          s1Note.textContent =
-            "Active Stage 1 bounds (" + p.catalogLabel + "): " + boundsTxt +
-            " -> " + cands.length + " retained (" + penCands.length + " penetrating, " + extraCount + " extracellular).";
-        }
-      } else if (s1HasResult && !s1Fresh) {
-        s1Strip.className = "carryover-strip is-stale";
-        s1Badge.className = "prov-badge prov-pending";
-        s1Badge.textContent = "Edit pending";
-        s1Note.textContent =
-          "Edited Stage 1 bounds (" + p.catalogLabel + "): " + boundsTxt +
-          ". Preview Stage 1 to 4 Python scripts already reflect this change; click Execute Stage 1 filter (or run any downstream stage) to apply.";
-      } else {
-        s1Strip.className = "carryover-strip is-info";
-        s1Badge.className = "prov-badge prov-lit";
-        s1Badge.textContent = "Live Stage 1 parameters";
-        s1Note.textContent =
-          "Current bounds (" + p.catalogLabel + "): " + boundsTxt +
-          ". Changing any parameter updates the Stage 1 to 4 live Python scripts immediately.";
-      }
-    }
-
-    const activeSummary = s1HasResult && s1Fresh
-      ? ("Stage 1 Run #" + state.stage1RunId + " (" + p.catalogLabel + "): " + cands.length +
-         " curated compounds (" + penCands.length + " penetrating, " + extraCount + " extracellular) | " + boundsTxt)
-      : ("Pending Stage 1 parameters (" + p.catalogLabel + "): " + boundsTxt);
-
-    // 2. Stage 2 carryover strip
-    const s2Strip = $("s2-carryover-strip");
-    const s2Badge = $("s2-carryover-badge");
-    const s2Text = $("s2-candidate-source");
-    const s2SyncBtn = $("btn-sync-stage2");
-    if (s2Strip && s2Badge && s2Text) {
-      const s2HasResult = Boolean(state.stage2Result && getStage2Records().length > 0);
-      const s2Synced = isStage2Ready();
-      if (s2HasResult && s2Synced) {
-        s2Strip.className = "carryover-strip is-synced";
-        s2Badge.className = "prov-badge prov-cosmosac";
-        s2Badge.textContent = "Stage 1 data active";
-        s2Text.textContent = "Carried forward from " + activeSummary + ".";
-        if (s2SyncBtn) s2SyncBtn.hidden = true;
-      } else if (s2HasResult && !s2Synced) {
-        s2Strip.className = "carryover-strip is-stale";
-        s2Badge.className = "prov-badge prov-pending";
-        s2Badge.textContent = "Stage 1 updated";
-        s2Text.textContent =
-          "Stage 1 inputs changed (" + boundsTxt + "). Table below shows an earlier run; click Execute Stage 2 solvation or Sync & run Stage 2 to update.";
-        if (s2SyncBtn) {
-          s2SyncBtn.hidden = false;
-          s2SyncBtn.disabled = busy;
-        }
-      } else {
-        s2Strip.className = "carryover-strip";
-        s2Badge.className = "prov-badge prov-lit";
-        s2Badge.textContent = "Stage 1 carryover";
-        s2Text.textContent =
-          "Ready to evaluate " + activeSummary + ". Clicking Execute Stage 2 solvation carries your Stage 1 data forward automatically.";
-        if (s2SyncBtn) s2SyncBtn.hidden = true;
-      }
-    }
-
-    // 3. Stage 3 carryover strip
-    const s3Strip = $("s3-carryover-strip");
-    const s3Badge = $("s3-carryover-badge");
-    const s3Text = $("s3-candidate-source");
-    const s3SyncBtn = $("btn-sync-stage3");
-    if (s3Strip && s3Badge && s3Text) {
-      const s3HasResult = Boolean(state.stage3Result && getStage3Records().length > 0);
-      const s3Synced = isStage3Ready();
-      if (s3HasResult && s3Synced) {
-        s3Strip.className = "carryover-strip is-synced";
-        s3Badge.className = "prov-badge prov-cosmosac";
-        s3Badge.textContent = "Stage 1 data active";
-        s3Text.textContent = "Carried forward from " + activeSummary + ".";
-        if (s3SyncBtn) s3SyncBtn.hidden = true;
-      } else if (s3HasResult && !s3Synced) {
-        s3Strip.className = "carryover-strip is-stale";
-        s3Badge.className = "prov-badge prov-pending";
-        s3Badge.textContent = "Stage 1 updated";
-        s3Text.textContent =
-          "Stage 1 inputs changed (" + boundsTxt + "). Conformer and rheology table below shows an earlier run; click Run Stage 3 GROMACS & viscosity or Sync & run Stage 3 to update.";
-        if (s3SyncBtn) {
-          s3SyncBtn.hidden = false;
-          s3SyncBtn.disabled = busy;
-        }
-      } else {
-        s3Strip.className = "carryover-strip";
-        s3Badge.className = "prov-badge prov-lit";
-        s3Badge.textContent = "Stage 1 carryover";
-        s3Text.textContent =
-          "Ready to analyze " + activeSummary + ". Clicking Run Stage 3 GROMACS & viscosity carries your Stage 1 data forward automatically.";
-        if (s3SyncBtn) s3SyncBtn.hidden = true;
-      }
-    }
-
-    // 4. Stage 4 carryover strip (tracks Stage 1 + Stage 2 + Stage 4 sliders)
-    const s4Strip = $("s4-carryover-strip");
-    const s4Badge = $("s4-carryover-badge");
-    const s4Text = $("s4-candidate-source");
-    const s4SyncBtn = $("btn-sync-stage4");
-    if (s4Strip && s4Badge && s4Text) {
-      const s4HasResult = Boolean(state.stage4Result && Array.isArray(state.stage4Result.wells) && state.stage4Result.wells.length > 0);
-      const s4Synced = isStage4Ready();
-      const s2LinkNote = isStage2Ready()
-        ? (" + Stage 2 solvation (" + getStage2Records().length + " ln(gamma) records linked)")
-        : (state.stage2Result ? " + Stage 2 solvation (out of sync; click Sync & run Stage 4 to refresh)" : " (Stage 2 optional solvation not yet run)");
-      if (s4HasResult && s4Synced) {
-        s4Strip.className = "carryover-strip is-synced";
-        s4Badge.className = "prov-badge prov-cosmosac";
-        s4Badge.textContent = "Stage 1 & 2 active";
-        s4Text.textContent = "Carried forward from " + activeSummary + s2LinkNote + ".";
-        if (s4SyncBtn) s4SyncBtn.hidden = true;
-      } else if (s4HasResult && !s4Synced) {
-        s4Strip.className = "carryover-strip is-stale";
-        s4Badge.className = "prov-badge prov-pending";
-        s4Badge.textContent = "Upstream or slider edit";
-        s4Text.textContent =
-          "Upstream Stage 1/2 data or Stage 4 parameters changed (" + boundsTxt + "). Plate below shows an earlier run; click Sync & run Stage 4 (or Generate 96-well recipes) to update.";
-        if (s4SyncBtn) {
-          s4SyncBtn.hidden = false;
-          s4SyncBtn.disabled = busy;
-        }
-      } else {
-        s4Strip.className = "carryover-strip";
-        s4Badge.className = "prov-badge prov-lit";
-        s4Badge.textContent = "Stage 1 & 2 carryover";
-        s4Text.textContent =
-          "Ready to synthesize 96 recipes from " + activeSummary + s2LinkNote + ".";
-        if (s4SyncBtn) s4SyncBtn.hidden = true;
-      }
-    }
-
-    refreshOpenCodeDrawerLiveScript();
-  }
-
   const SIGMA_MULTI_PALETTE = [
     "#2563eb",
     "#dc2626",
@@ -2357,7 +2161,7 @@
       const quarRows = state.stage1Result && Array.isArray(state.stage1Result.quarantined) ? state.stage1Result.quarantined : [];
       dlQuar.disabled = busy || !isStage1SignatureFresh() || quarRows.length === 0 || !(state.stage1Result && state.stage1Result.quarantined_csv);
     }
-    syncCarryoverProvenanceStrips();
+    refreshOpenCodeDrawerLiveScript();
   }
 
   function updateStageTabProgress() {
@@ -4462,6 +4266,13 @@
       notifyDemoSampleExecution("Stage 4");
     }
     if (!(await ensureFreshStage1ForButton("btn-run-stage4", "Generate 96-well recipes"))) return false;
+    if (state.stage2Result && state.stage2ForRunId !== state.stage1RunId) {
+      const up = buildUploadedProfiles();
+      if (up.unmapped.length === 0 && up.duplicates.length === 0) {
+        const ok2 = await executeStage2({ fromDownstreamStage: true });
+        if (!ok2) return false;
+      }
+    }
     const activeRunId = state.stage1RunId;
     const betaVal = parseNumericField("s4-beta", 1.2, false);
     const viabVal = parseNumericField("s4-viability-floor", 70.0, false);
@@ -4494,19 +4305,6 @@
         saveWorkspaceSnapshotNow();
       },
       function (res) { return "Stage 4 complete: " + (res.wells || []).length + " recipes generated across A1..H12."; });
-  }
-
-  async function syncAndRunStage4() {
-    if (state.pipelineBusy || state.flowAdvancing) return false;
-    if (!(await ensureFreshStage1ForButton("btn-sync-stage4", "Sync & run Stage 4"))) return false;
-    if (state.stage2Result && !isStage2Ready()) {
-      const up = buildUploadedProfiles();
-      if (up.unmapped.length === 0 && up.duplicates.length === 0) {
-        const ok2 = await executeStage2({ fromDownstreamStage: true });
-        if (!ok2) return false;
-      }
-    }
-    return await executeStage4();
   }
 
   async function ensureFreshStage1ForButton(targetBtnId, targetIdleText) {
@@ -6138,30 +5936,6 @@
     ]).join("\n");
   }
 
-  function updateCodeDrawerSyncBadge() {
-    const badge = $("code-drawer-sync-badge");
-    if (!badge) return;
-    if (state.activeDrawerView === "engine") {
-      badge.className = "prov-badge prov-lit";
-      badge.textContent = "Backend module (read-only)";
-      return;
-    }
-    const mod = state.activeDrawerModule || "stage1";
-    const synced = (
-      (mod === "stage1" && isStage1Ready()) ||
-      (mod === "stage2" && isStage2Ready()) ||
-      (mod === "stage3" && isStage3Ready()) ||
-      (mod === "stage4" && isStage4Ready())
-    );
-    if (synced) {
-      badge.className = "prov-badge prov-cosmosac";
-      badge.textContent = "Synced with executed run";
-    } else {
-      badge.className = "prov-badge prov-pending";
-      badge.textContent = "Live UI parameters (draft)";
-    }
-  }
-
   function refreshOpenCodeDrawerLiveScript() {
     const drawer = $("code-drawer");
     if (!drawer || drawer.hidden || state.activeDrawerView !== "live") return;
@@ -6172,7 +5946,6 @@
     if ($("code-drawer-code")) {
       $("code-drawer-code").textContent = liveSrc;
     }
-    updateCodeDrawerSyncBadge();
   }
 
   async function renderCodeDrawerActiveView() {
@@ -6180,7 +5953,6 @@
     document.querySelectorAll("[data-drawer-view]").forEach(function (b) {
       b.classList.toggle("is-active", b.getAttribute("data-drawer-view") === state.activeDrawerView);
     });
-    updateCodeDrawerSyncBadge();
     $("btn-open-terminal").hidden = !state.systemStatus.isLocalhost;
 
     if (state.activeDrawerView === "live") {
@@ -6379,26 +6151,6 @@
     $("btn-verify-system").addEventListener("click", async function () {
       await refreshSystemStatus({ openManualCheck: true });
     });
-    const stopServerBtn = $("btn-stop-server");
-    if (stopServerBtn) {
-      stopServerBtn.addEventListener("click", shutdownLocalServerFromUi);
-    }
-    const reconnectBtn = $("btn-reconnect-server");
-    if (reconnectBtn) {
-      reconnectBtn.addEventListener("click", async function () {
-        const fb = $("server-offline-feedback");
-        if (fb) fb.textContent = "Checking 127.0.0.1...";
-        reconnectBtn.disabled = true;
-        try {
-          const ok = await refreshSystemStatus({ fromRecheck: true });
-          if (!ok && fb) {
-            fb.textContent = "Still offline. Start the server first, then click Reconnect now.";
-          }
-        } finally {
-          reconnectBtn.disabled = false;
-        }
-      });
-    }
     $("btn-preflight-recheck").addEventListener("click", async function () {
       const btn = $("btn-preflight-recheck");
       if (btn) btn.textContent = "Checking...";
@@ -6529,9 +6281,6 @@
     $("btn-next-stage2").addEventListener("click", advanceToStage2);
     $("btn-next-stage3").addEventListener("click", advanceToStage3);
     $("btn-next-stage4").addEventListener("click", advanceToStage4);
-    if ($("btn-sync-stage2")) $("btn-sync-stage2").addEventListener("click", executeStage2);
-    if ($("btn-sync-stage3")) $("btn-sync-stage3").addEventListener("click", executeStage3);
-    if ($("btn-sync-stage4")) $("btn-sync-stage4").addEventListener("click", syncAndRunStage4);
     $("btn-download-clean-csv").addEventListener("click", function () {
       if (state.stage1Result && state.stage1Result.clean_csv) {
         downloadTextFile("vcw_curated_candidates.csv", state.stage1Result.clean_csv, "text/csv;charset=utf-8");
@@ -7047,11 +6796,6 @@
 
   async function init() {
     document.documentElement.setAttribute("data-theme", "light");
-    if ($("server-offline-card")) $("server-offline-card").hidden = true;
-    if ($("btn-stop-server")) $("btn-stop-server").hidden = true;
-    ["btn-sync-stage2", "btn-sync-stage3", "btn-sync-stage4"].forEach(function (id) {
-      if ($(id)) $(id).hidden = true;
-    });
     const wf = $("vcw-webfonts");
     if (wf && wf.media === "print") {
       wf.media = "all";

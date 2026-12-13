@@ -1,6 +1,6 @@
 # One-line bootstrap installer for Virtual Cryoprotectant Workspace on Windows
 # Usage (Command Prompt or PowerShell):
-#   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace/main/install.ps1 | iex"
+#   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/sujalguptaofficial/virtual-cryoprotectant-workspace/main/install.ps1 | iex"
 # Copyright 2026 Sujal Gupta. SPDX-License-Identifier: AGPL-3.0-only (see LICENSE).
 
 & {
@@ -18,7 +18,7 @@
         Write-Host "    #   #   #  #   #  #   # #   #     #    ###   ###"
         Write-Host ""
         Write-Host "  Welcome to Virtual Cryoprotectant Workspace by Sujal Gupta"
-        Write-Host "  https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace"
+        Write-Host "  https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace"
         Write-Host "=============================================================================="
         Write-Host ""
         Write-Host "Starting automatic download and system requirement check..."
@@ -26,8 +26,8 @@
         $env:VCW_WELCOME_SHOWN = "1"
     }
 
-    $RepoGitUrl = if ($env:VCW_REPO_GIT_URL) { $env:VCW_REPO_GIT_URL } else { "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace.git" }
-    $RepoZipUrl = if ($env:VCW_REPO_ZIP_URL) { $env:VCW_REPO_ZIP_URL } else { "https://github.com/sujalguptaofficial-create/virtual-cryoprotectant-workspace/archive/refs/heads/main.zip" }
+    $RepoGitUrl = if ($env:VCW_REPO_GIT_URL) { $env:VCW_REPO_GIT_URL } else { "https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace.git" }
+    $RepoZipUrl = if ($env:VCW_REPO_ZIP_URL) { $env:VCW_REPO_ZIP_URL } else { "https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace/archive/refs/heads/main.zip" }
     $CallerDir = (Get-Location).Path
 
     if ($env:VCW_INSTALL_DIR) {
