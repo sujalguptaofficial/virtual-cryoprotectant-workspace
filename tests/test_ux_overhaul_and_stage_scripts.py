@@ -1464,7 +1464,7 @@ def test_fixed_header_system_check_consolidation_enlarged_stages_and_4s_notifica
       if (elements["demo-sample-toast"].hidden !== false) process.exit(16);
       if (!elements["demo-sample-toast-text"].textContent.includes("data/demo_vendor_catalog.csv")) process.exit(17);
       if (!elements["demo-sample-toast-text"].textContent.includes("for Stage 3.")) process.exit(18);
-      if (!elements["demo-sample-toast-text"].textContent.includes("Finder")) process.exit(19);
+      if (!elements["demo-sample-toast-text"].textContent.includes("your file browser")) process.exit(19);
       if (elements["status-banner"].hidden !== false) process.exit(20);
 
       advanceTime(3999);
@@ -1484,13 +1484,13 @@ def test_fixed_header_system_check_consolidation_enlarged_stages_and_4s_notifica
       advanceTime(2000); // 4000 ms since second click -> now dismissed!
       if (elements["status-banner"].hidden !== true || elements["demo-sample-toast"].hidden !== true) process.exit(27);
 
-      // E. Windows OS reports 'File Explorer' and Stage 3 Cocktail GROMACS button triggers lower-left demo toast
+      // E. Windows OS reports 'your file browser' and Stage 3 Cocktail GROMACS button triggers lower-left demo toast
       osOverride = "Windows";
       await elements["btn-verify-system"].click();
       elements["preflight-modal"].hidden = true;
       await elements["btn-run-cocktail-md"].click();
       if (elements["demo-sample-toast"].hidden !== false) process.exit(28);
-      if (!elements["demo-sample-toast-text"].textContent.includes("File Explorer")) process.exit(29);
+      if (!elements["demo-sample-toast-text"].textContent.includes("your file browser")) process.exit(29);
       if (!elements["demo-sample-toast-text"].textContent.includes("for Stage 3 GROMACS")) process.exit(30);
       // Manual cross button click dismisses immediately and clears timer
       elements["btn-demo-toast-close"].click();
@@ -2354,6 +2354,39 @@ assert bundled_lit.is_file() and not (site_dir / "data").exists()
         check=False,
     )
     assert probe_proc.returncode == 0, f"Wheel layout runtime verification failed:\n{probe_proc.stdout}\n{probe_proc.stderr}"
+
+
+def test_phase5_os_specific_paths_drawer_reset_and_ui_labels(tmp_path: Path) -> None:
+    import os
+    from vcw.system_preflight import build_engine_install_commands, build_file_restore_commands
+
+    if os.name != "nt":
+        fake_root = tmp_path / "virtual-cryoprotectant-workspace"
+        fake_root.mkdir(parents=True, exist_ok=True)
+        (fake_root / ".git").mkdir()
+        cmds = build_engine_install_commands(workspace_root=fake_root, localhost=True)
+        for eng_key, bundle in cmds.items():
+            win_cmd = bundle["install_windows"]
+            assert str(fake_root) not in win_cmd, f"POSIX path leaked into install_windows for {eng_key}: {win_cmd}"
+            assert "/Users/" not in win_cmd
+        restore = build_file_restore_commands(
+            ["data/demo_vendor_catalog.csv"],
+            workspace_root=fake_root,
+            localhost=True,
+            runtime_dir=tmp_path / "rt",
+        )
+        assert str(fake_root) in restore["install_mac"]
+        assert str(fake_root) not in restore["install_windows"]
+        assert "<path-to>\\virtual-cryoprotectant-workspace" in restore["install_windows"]
+
+    app_js = (REPO_ROOT / "vcw" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "Finder" not in app_js
+    assert 'return "your file browser";' in app_js
+    assert "with sigma profiles)" in app_js
+    assert '<option value="cocktail">Viewing cocktail box</option>' in app_js
+    drawer_block = app_js.split("async function openCodeDrawer(", 1)[1].split("async function launchSystemTerminal", 1)[0]
+    assert 'state.activeDrawerView = "live";' in drawer_block
+
 
 
 

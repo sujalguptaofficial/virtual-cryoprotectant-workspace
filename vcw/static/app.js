@@ -102,6 +102,7 @@
     stage3Result: null,
     stage3CocktailResult: null,
     stage3ViewMode: "single",
+    lastStage3SingleIdx: 0,
     stage3InspectorTab: "log",
     cocktailBusy: false,
     stage4Result: null,
@@ -316,24 +317,21 @@
     if (textEl) textEl.textContent = "";
   }
 
+  function normCsv(str) {
+    return String(str || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  }
+
   function systemFileManagerLabel() {
-    const osLbl = String((state.systemStatus && state.systemStatus.osLabel) || "").toLowerCase();
-    if (osLbl.indexOf("mac") !== -1) return "Finder";
-    if (osLbl.indexOf("win") !== -1) return "File Explorer";
-    if (osLbl.indexOf("linux") !== -1) return "your file manager";
-    const navPlat = String((typeof navigator !== "undefined" && navigator.platform) || "").toLowerCase();
-    if (navPlat.indexOf("mac") !== -1) return "Finder";
-    if (navPlat.indexOf("win") !== -1) return "File Explorer";
-    return "your file manager";
+    return "your file browser";
   }
 
   function isUsingBuiltInDemoCatalog() {
     if (state.userCatalogUploaded) return false;
     const inputEl = $("stage1-csv-input");
-    const cur = String((inputEl && inputEl.value) || "").trim();
+    const cur = normCsv((inputEl && inputEl.value) || "");
     if (!cur) return true;
-    const demo1 = String(state.demoData.vendorCatalogCsv || "").trim();
-    const demo2 = String(state.demoData.pubchemBenchmarkCsv || "").trim();
+    const demo1 = normCsv(state.demoData.vendorCatalogCsv);
+    const demo2 = normCsv(state.demoData.pubchemBenchmarkCsv);
     if (demo1 && cur === demo1) return true;
     if (demo2 && cur === demo2) return true;
     return false;
@@ -341,8 +339,8 @@
 
   function activeBuiltInCatalogPath() {
     const inputEl = $("stage1-csv-input");
-    const cur = String((inputEl && inputEl.value) || "").trim();
-    const pubchem = String(state.demoData.pubchemBenchmarkCsv || "").trim();
+    const cur = normCsv((inputEl && inputEl.value) || "");
+    const pubchem = normCsv(state.demoData.pubchemBenchmarkCsv);
     if (cur && pubchem && cur === pubchem) {
       return "data/pubchem_cryo_benchmark.csv";
     }
@@ -984,7 +982,9 @@
       stage2RunOrca: Boolean($("stage2-run-orca") && $("stage2-run-orca").checked),
       stage2CompoundSelect: $("stage2-compound-select") ? $("stage2-compound-select").value : "",
       stage2InspectAll: Boolean(state.stage2InspectAll),
-      stage3CompoundSelect: $("stage3-compound-select") ? $("stage3-compound-select").value : "",
+      stage3CompoundSelect: state.stage3ViewMode === "cocktail"
+        ? String(state.lastStage3SingleIdx || 0)
+        : ($("stage3-compound-select") ? $("stage3-compound-select").value : ""),
       stage3ViewMode: state.stage3ViewMode || "single",
       stage3InspectorTab: state.stage3InspectorTab || "log",
       viewer3dShellRadius: state.viewer3d.shellRadius,
@@ -1733,7 +1733,7 @@
       return (
         '<div class="engine-guide-card' + highlight + '" data-engine-card="' + esc(card.key) + '">' +
           '<div class="engine-card-top">' +
-            "<strong>" + esc(card.title) + "</strong>" +
+            "<strong>" + esc(card.title) + "</strong> " +
             statusBadge +
           "</div>" +
           '<div class="muted-meta">' + esc(tierTag) + "</div>" +
@@ -2142,7 +2142,7 @@
       if (active) {
         inspectAllBtn.textContent = "Single-compound view (" + s2Entries.length + " overlaid)";
       } else if (s2CanInspect) {
-        inspectAllBtn.textContent = "Inspect all Stage 1 compounds (" + s2Entries.length + ")";
+        inspectAllBtn.textContent = "Inspect all Stage 1 compounds (" + s2Entries.length + " with sigma profiles)";
       } else {
         inspectAllBtn.textContent = "Inspect all Stage 1 compounds";
       }
@@ -2344,6 +2344,7 @@
     drawSigmaCanvas();
 
     // Stage 3 reset
+    state.lastStage3SingleIdx = 0;
     if ($("stage3-compound-select")) {
       $("stage3-compound-select").innerHTML = '<option value="">Run Stage 3 to populate conformers</option>';
     }
@@ -3086,7 +3087,7 @@
     ctx.fillStyle = "#faf9f5";
     ctx.fillRect(0, 0, cssW, cssH);
 
-    const pad = { left: narrow ? 44 : 56, right: 16, top: 34, bottom: 42 };
+    const pad = { left: narrow ? 58 : 70, right: 16, top: 34, bottom: 42 };
     const plotW = cssW - pad.left - pad.right;
     const plotH = cssH - pad.top - pad.bottom;
 
@@ -3240,7 +3241,7 @@
     ctx.font = "11.5px 'Fraunces', Georgia, serif";
     ctx.fillText("sigma (e/A^2)", pad.left + plotW * 0.5, cssH - 6);
     ctx.save();
-    ctx.translate(13, pad.top + plotH * 0.5);
+    ctx.translate(16, pad.top + plotH * 0.5);
     ctx.rotate(-Math.PI / 2);
     ctx.fillText("P(sigma) (A^2)", 0, 0);
     ctx.restore();
@@ -3419,6 +3420,8 @@
     const records = getStage3Records();
     const idx = parseInt($("stage3-compound-select").value, 10);
     if (!Number.isNaN(idx) && records[idx]) return records[idx];
+    const saved = state.lastStage3SingleIdx || 0;
+    if (records[saved]) return records[saved];
     return records[0] || null;
   }
 
@@ -3509,18 +3512,44 @@
     }).join("");
   }
 
-  function renderStage3Result(_res) {
-    const records = getStage3Records();
+  function syncStage3CompoundSelectOptions() {
     const sel = $("stage3-compound-select");
-    if (records.length === 0) {
-      sel.innerHTML = '<option value="">No 3D conformers returned</option>';
-    } else {
-      sel.innerHTML = records.map(function (r, idx) {
-        const vTag = r.viscosity_tier ? (" | " + r.viscosity_tier.replace("_", " ") + " visc") : "";
-        return '<option value="' + idx + '">' + esc(r.chemical_name) + " (" + esc(r.force_field) + vTag + ")</option>";
-      }).join("");
-      sel.value = "0";
+    if (!sel) return;
+    const records = getStage3Records();
+    const curVal = String(sel.value || "");
+    if (curVal !== "" && curVal !== "cocktail") {
+      const parsed = parseInt(curVal, 10);
+      if (!Number.isNaN(parsed) && parsed >= 0) {
+        state.lastStage3SingleIdx = parsed;
+      }
     }
+    const isCocktail = Boolean(state.stage3ViewMode === "cocktail" && state.stage3CocktailResult);
+    if (records.length === 0 && !isCocktail) {
+      sel.innerHTML = '<option value="">No 3D conformers returned</option>';
+      sel.value = "";
+      return;
+    }
+    const opts = [];
+    if (isCocktail) {
+      opts.push('<option value="cocktail">Viewing cocktail box</option>');
+    }
+    records.forEach(function (r, idx) {
+      const vTag = r.viscosity_tier ? (" | " + r.viscosity_tier.replace("_", " ") + " visc") : "";
+      opts.push('<option value="' + idx + '">' + esc(r.chemical_name) + " (" + esc(r.force_field) + vTag + ")</option>");
+    });
+    sel.innerHTML = opts.join("");
+    if (isCocktail) {
+      sel.value = "cocktail";
+    } else if (records.length > 0) {
+      const idx = Math.min(Math.max(0, state.lastStage3SingleIdx || 0), records.length - 1);
+      state.lastStage3SingleIdx = idx;
+      sel.value = String(idx);
+    }
+  }
+
+  function renderStage3Result(_res) {
+    state.lastStage3SingleIdx = 0;
+    syncStage3CompoundSelectOptions();
     renderStage3TableRows();
     syncSelectedStage3Details();
   }
@@ -3580,6 +3609,7 @@
 
   function syncSelectedStage3Details(opts) {
     const options = opts || {};
+    syncStage3CompoundSelectOptions();
     const rec = getActiveStage3Record();
     $("btn-download-gro").disabled = !rec || !rec.gro_content;
     $("btn-download-itp").disabled = !rec || !rec.itp_content;
@@ -4311,12 +4341,16 @@
           return false;
         }
       } else if (!state.userPlateUploaded) {
-        const sampleTrim = String(state.demoData.samplePlateCsv || "").trim();
-        const hopkinsTrim = String(state.demoData.hopkinsCwrCsv || "").trim();
-        if (sampleTrim && uploadedCsv === sampleTrim) {
+        if (!state.demoData.samplePlateCsv) {
+          await loadDemoDataBundle(false);
+        }
+        const upNorm = normCsv(uploadedCsv);
+        const sampleNorm = normCsv(state.demoData.samplePlateCsv);
+        const hopkinsNorm = normCsv(state.demoData.hopkinsCwrCsv);
+        if (sampleNorm && upNorm === sampleNorm) {
           notifyDemoSampleExecution("Stage 4", "data/sample_96well_upload.csv");
           notifiedDemo = true;
-        } else if (hopkinsTrim && uploadedCsv === hopkinsTrim) {
+        } else if (hopkinsNorm && upNorm === hopkinsNorm) {
           notifyDemoSampleExecution("Stage 4", "data/hopkins2012_cwr_benchmark.csv");
           notifiedDemo = true;
         }
@@ -5667,6 +5701,20 @@
           notifyDemoSampleExecution("Stage 4", "data/sample_96well_upload.csv");
           notifiedDemo = true;
         }
+      } else if (!state.userPlateUploaded) {
+        if (!state.demoData.samplePlateCsv) {
+          await loadDemoDataBundle(false);
+        }
+        const upNorm = normCsv(rawUp);
+        const sampleNorm = normCsv(state.demoData.samplePlateCsv);
+        const hopkinsNorm = normCsv(state.demoData.hopkinsCwrCsv);
+        if (sampleNorm && upNorm === sampleNorm) {
+          notifyDemoSampleExecution("Stage 4", "data/sample_96well_upload.csv");
+          notifiedDemo = true;
+        } else if (hopkinsNorm && upNorm === hopkinsNorm) {
+          notifyDemoSampleExecution("Stage 4", "data/hopkins2012_cwr_benchmark.csv");
+          notifiedDemo = true;
+        }
       }
       if (rawUp) uploadedCsv = rawUp;
     }
@@ -5945,9 +5993,9 @@
     const betaVal = parseNumericField("s4-beta", 1.2, false);
     const viabVal = parseNumericField("s4-viability-floor", 70.0, false);
     const isUploadMode = state.stage4Mode === "upload";
-    const rawPlateTxt = ($("s4-plate-csv-input") && $("s4-plate-csv-input").value.trim()) || "";
-    const sampleTrim = String(state.demoData.samplePlateCsv || "").trim();
-    const hopkinsTrim = String(state.demoData.hopkinsCwrCsv || "").trim();
+    const rawPlateTxt = normCsv(($("s4-plate-csv-input") && $("s4-plate-csv-input").value) || "");
+    const sampleTrim = normCsv(state.demoData.samplePlateCsv);
+    const hopkinsTrim = normCsv(state.demoData.hopkinsCwrCsv);
     const plateLines = [];
     if (!isUploadMode) {
       plateLines.push("UPLOADED_PLATE_CSV = None");
@@ -6086,6 +6134,7 @@
   async function openCodeDrawer(moduleName) {
     const mod = moduleName || state.activeTab || "stage1";
     state.activeDrawerModule = mod;
+    state.activeDrawerView = "live";
     const meta = STAGE_SCRIPT_META[mod] || {
       title: "Stage Python script",
       subtitle: "Focused backend Python implementation for this stage."
@@ -6520,7 +6569,16 @@
     // Stage 3
     $("btn-run-stage3").addEventListener("click", executeStage3);
     $("stage3-compound-select").addEventListener("change", function () {
-      state.stage3ViewMode = "single";
+      const v = $("stage3-compound-select").value;
+      if (v === "cocktail" && state.stage3CocktailResult) {
+        state.stage3ViewMode = "cocktail";
+      } else {
+        const parsed = parseInt(v, 10);
+        if (!Number.isNaN(parsed) && parsed >= 0) {
+          state.lastStage3SingleIdx = parsed;
+        }
+        state.stage3ViewMode = "single";
+      }
       syncSelectedStage3Details();
       saveWorkspaceSnapshotNow();
     });
@@ -6529,6 +6587,7 @@
       if (!row) return;
       const idx = row.getAttribute("data-s3-idx");
       if (idx !== null) {
+        state.lastStage3SingleIdx = parseInt(idx, 10) || 0;
         $("stage3-compound-select").value = String(idx);
         state.stage3ViewMode = "single";
         syncSelectedStage3Details();
@@ -6701,9 +6760,9 @@
       });
     });
     $("s4-plate-csv-input").addEventListener("input", function () {
-      const cur = $("s4-plate-csv-input").value.trim();
-      const s1 = String(state.demoData.samplePlateCsv || "").trim();
-      const s2 = String(state.demoData.hopkinsCwrCsv || "").trim();
+      const cur = normCsv($("s4-plate-csv-input").value);
+      const s1 = normCsv(state.demoData.samplePlateCsv);
+      const s2 = normCsv(state.demoData.hopkinsCwrCsv);
       if (!cur || (s1 && cur === s1) || (s2 && cur === s2)) {
         state.userPlateUploaded = false;
       }

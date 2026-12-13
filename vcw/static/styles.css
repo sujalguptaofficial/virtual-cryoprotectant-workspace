@@ -145,7 +145,7 @@ body {
   z-index: 1;
   max-width: 1340px;
   margin: 0 auto;
-  padding: var(--header-fixed-offset, 88px) 24px 42px;
+  padding: var(--header-fixed-offset, 88px) 24px 76px;
 }
 
 /* System readiness preflight gate blurs workspace only while required dependencies are missing */
@@ -476,6 +476,7 @@ body[data-locked="true"] .workspace-gate-wrap {
   letter-spacing: 0.07em;
   color: #78550d;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .stage-tab.is-active .stage-step {

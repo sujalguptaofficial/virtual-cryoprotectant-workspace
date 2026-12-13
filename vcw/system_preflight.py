@@ -311,12 +311,16 @@ def validate_same_origin_request(request: Request) -> None:
 def _posix_cd_prefix(workspace_root: Path, localhost: bool) -> str:
     if not localhost:
         return ""
+    if os.name == "nt":
+        return "cd <path-to>/virtual-cryoprotectant-workspace && "
     return f"cd {shlex.quote(str(workspace_root))} && "
 
 
 def _win_cd_prefix(workspace_root: Path, localhost: bool) -> str:
     if not localhost:
         return ""
+    if os.name != "nt":
+        return "Set-Location -LiteralPath '<path-to>\\virtual-cryoprotectant-workspace'; "
     escaped = str(workspace_root).replace("'", "''")
     return f"Set-Location -LiteralPath '{escaped}'; "
 
@@ -354,20 +358,33 @@ def build_engine_install_commands(workspace_root: Path = WORKSPACE_ROOT, localho
 
     if uses_bundled_wheel_data(workspace_root):
         core_specs = "rdkit lightgbm scikit-learn scipy numpy pandas"
+        is_win = os.name == "nt"
         if localhost and shutil.which("uv"):
-            py_px = shlex.quote(sys.executable)
-            py_wx = sys.executable.replace("'", "''")
-            core_posix = f"uv pip install --python {py_px} {core_specs}"
-            core_win = f"uv pip install --python '{py_wx}' {core_specs}"
-            ocrs_pkg_posix = f"uv pip install --python {py_px} 'opencosmorspy>=1.0.0'"
-            ocrs_pkg_win = f"uv pip install --python '{py_wx}' 'opencosmorspy>=1.0.0'"
+            if is_win:
+                py_wx = sys.executable.replace("'", "''")
+                core_posix = f"python -m pip install {core_specs}"
+                core_win = f"uv pip install --python '{py_wx}' {core_specs}"
+                ocrs_pkg_posix = 'python -m pip install "opencosmorspy>=1.0.0"'
+                ocrs_pkg_win = f"uv pip install --python '{py_wx}' 'opencosmorspy>=1.0.0'"
+            else:
+                py_px = shlex.quote(sys.executable)
+                core_posix = f"uv pip install --python {py_px} {core_specs}"
+                core_win = f"python -m pip install {core_specs}"
+                ocrs_pkg_posix = f"uv pip install --python {py_px} 'opencosmorspy>=1.0.0'"
+                ocrs_pkg_win = 'python -m pip install "opencosmorspy>=1.0.0"'
         elif localhost:
-            py_px = shlex.quote(sys.executable)
-            py_wx = sys.executable.replace("'", "''")
-            core_posix = f"{py_px} -m pip install {core_specs}"
-            core_win = f"& '{py_wx}' -m pip install {core_specs}"
-            ocrs_pkg_posix = f"{py_px} -m pip install 'opencosmorspy>=1.0.0'"
-            ocrs_pkg_win = f"& '{py_wx}' -m pip install 'opencosmorspy>=1.0.0'"
+            if is_win:
+                py_wx = sys.executable.replace("'", "''")
+                core_posix = f"python -m pip install {core_specs}"
+                core_win = f"& '{py_wx}' -m pip install {core_specs}"
+                ocrs_pkg_posix = 'python -m pip install "opencosmorspy>=1.0.0"'
+                ocrs_pkg_win = f"& '{py_wx}' -m pip install 'opencosmorspy>=1.0.0'"
+            else:
+                py_px = shlex.quote(sys.executable)
+                core_posix = f"{py_px} -m pip install {core_specs}"
+                core_win = f"python -m pip install {core_specs}"
+                ocrs_pkg_posix = f"{py_px} -m pip install 'opencosmorspy>=1.0.0'"
+                ocrs_pkg_win = 'python -m pip install "opencosmorspy>=1.0.0"'
         else:
             core_posix = f"python -m pip install {core_specs}"
             core_win = f"python -m pip install {core_specs}"
@@ -447,14 +464,21 @@ def build_file_restore_commands(
     eff_runtime = Path(runtime_dir) if runtime_dir is not None else Path(os.environ.get("VCW_RUNTIME_DIR") or DEFAULT_RUNTIME_DIR)
     archive_path = eff_runtime / RECOVERY_ARCHIVE_NAME
     if localhost and archive_path.is_file():
+        if os.name == "nt":
+            w_arch = str(archive_path).replace("'", "''")
+            w_root = str(root_path).replace("'", "''")
+            posix_fallback = f'tar -xzf "$HOME/.vcw_local/runtime/{RECOVERY_ARCHIVE_NAME}" {arch_quoted_posix}'
+            return {
+                "install_mac": posix_fallback,
+                "install_linux": posix_fallback,
+                "install_windows": f"tar -xzf '{w_arch}' -C '{w_root}' {arch_quoted_win}",
+            }
         q_arch_posix = shlex.quote(str(archive_path))
         q_root_posix = shlex.quote(str(root_path))
-        w_arch = str(archive_path).replace("'", "''")
-        w_root = str(root_path).replace("'", "''")
         return {
             "install_mac": f"tar -xzf {q_arch_posix} -C {q_root_posix} {arch_quoted_posix}",
             "install_linux": f"tar -xzf {q_arch_posix} -C {q_root_posix} {arch_quoted_posix}",
-            "install_windows": f"tar -xzf '{w_arch}' -C '{w_root}' {arch_quoted_win}",
+            "install_windows": f'tar -xzf "$HOME\\.vcw_local\\runtime\\{RECOVERY_ARCHIVE_NAME}" {arch_quoted_win}',
         }
 
     if not localhost:
@@ -465,9 +489,13 @@ def build_file_restore_commands(
         }
 
     joined = ", ".join(clean_paths)
-    note_posix = f"Re-extract missing archive files ({joined}) into {shlex.quote(str(root_path))}"
-    w_root_escaped = str(root_path).replace("'", "''")
-    note_win = f"Re-extract missing archive files ({joined}) into '{w_root_escaped}'"
+    if os.name == "nt":
+        w_root_escaped = str(root_path).replace("'", "''")
+        note_posix = f"Re-extract missing archive files ({joined}) into '<path-to>/virtual-cryoprotectant-workspace'"
+        note_win = f"Re-extract missing archive files ({joined}) into '{w_root_escaped}'"
+    else:
+        note_posix = f"Re-extract missing archive files ({joined}) into {shlex.quote(str(root_path))}"
+        note_win = f"Re-extract missing archive files ({joined}) into '<path-to>\\virtual-cryoprotectant-workspace'"
     return {
         "install_mac": note_posix,
         "install_linux": note_posix,
