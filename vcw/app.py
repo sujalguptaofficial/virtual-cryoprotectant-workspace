@@ -31,7 +31,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 try:
@@ -53,6 +53,12 @@ except (ModuleNotFoundError, ImportError):
         min_h_bonds: int = Field(default=1, ge=0, le=20)
         max_extracellular_mw: float = Field(default=600.0, gt=100.0, le=2000.0)
 
+        @model_validator(mode="after")
+        def _check_mw_bounds(self) -> Stage1FilterRequest:
+            if self.max_penetrating_mw > self.max_extracellular_mw:
+                raise ValueError("max_penetrating_mw must not exceed max_extracellular_mw.")
+            return self
+
     class Stage2SolvationRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
         candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
@@ -64,6 +70,12 @@ except (ModuleNotFoundError, ImportError):
         uploaded_vt2005: dict[str, str] | None = None
         uploaded_sigma_profiles: dict[str, str] | None = None
         run_orca: bool = False
+
+        @model_validator(mode="after")
+        def _check_ternary_sum(self) -> Stage2SolvationRequest:
+            if self.ternary_cpa_wt_pct + self.ternary_amide_wt_pct > 95.0:
+                raise ValueError("ternary_cpa_wt_pct + ternary_amide_wt_pct must not exceed 95.0 wt%.")
+            return self
 
     class Stage3PrepRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
@@ -593,13 +605,15 @@ def validate_uploaded_orcacosmo(
         raise _missing_dependency_error(exc, fallback_module="rdkit", localhost=localhost) from exc
     _ = rdkit_mod
 
+    from vcw.schemas import is_valid_cas_number
+
     RDLogger.DisableLog("rdApp.*")
-    cas_re = _re.compile(r"^\d{2,7}-\d{2}-\d$")
     cleaned: dict[str, str] = {}
     for smiles, text in files.items():
         key = (smiles or "").strip()
-        is_cas = bool(allow_cas_keys and cas_re.match(key))
-        if not key or len(key) > MAX_SMILES_LENGTH or (not is_cas and Chem.MolFromSmiles(key) is None):
+        is_cas = bool(allow_cas_keys and is_valid_cas_number(key))
+        has_ws = any(ch.isspace() for ch in key)
+        if not key or len(key) > MAX_SMILES_LENGTH or has_ws or (not is_cas and Chem.MolFromSmiles(key) is None):
             raise VCWAPIError(422, "INVALID_PROFILE_SMILES", f"'{key[:60]}' is not a valid SMILES string.")
         if not isinstance(text, str) or not text.strip():
             raise VCWAPIError(422, "EMPTY_PROFILE_FILE", f"The profile file for '{key[:60]}' is empty.")
@@ -1271,8 +1285,13 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             "vcw.stage2_solvation", "evaluate_solvation_stage", ("rdkit", "numpy"), localhost=localhost, monitor=monitor
         )
         uploaded = validate_uploaded_orcacosmo(payload.uploaded_orcacosmo, allow_cas_keys=False, localhost=localhost)
+        merged_vt_raw: dict[str, str] = {}
+        if payload.uploaded_sigma_profiles:
+            merged_vt_raw.update(payload.uploaded_sigma_profiles)
+        if payload.uploaded_vt2005:
+            merged_vt_raw.update(payload.uploaded_vt2005)
         uploaded_vt = validate_uploaded_orcacosmo(
-            payload.uploaded_vt2005 or payload.uploaded_sigma_profiles,
+            merged_vt_raw or None,
             allow_cas_keys=True,
             localhost=localhost,
         )
@@ -1299,11 +1318,6 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             else await run_in_threadpool(_load_default_curated_candidates, localhost, monitor)
         )
         raw_dump = payload.model_dump()
-        for k_name, k_val in list(raw_dump.items()):
-            if k_name.startswith("uploaded_") and isinstance(k_val, dict):
-                raw_dump[k_name] = validate_uploaded_orcacosmo(
-                    k_val, allow_cas_keys=(k_name != "uploaded_orcacosmo"), localhost=localhost
-                )
         raw_dump.update(
             {
                 "candidates": candidates,
@@ -1311,7 +1325,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                 "solute_mole_fraction": payload.solute_mole_fraction,
                 "uploaded_orcacosmo": uploaded,
                 "uploaded_vt2005": uploaded_vt,
-                "uploaded_sigma_profiles": uploaded_vt,
+                "uploaded_sigma_profiles": None,
                 "run_orca": payload.run_orca,
             }
         )
@@ -1465,17 +1479,24 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             localhost=localhost,
             monitor=monitor,
         )
+        candidates = (
+            payload.candidates
+            if payload.candidates is not None
+            else await run_in_threadpool(_load_default_curated_candidates, localhost, monitor)
+        )
         s4_kwargs = _accepted_kwargs(
             run_active_learning_plate,
             {
-                "candidates": payload.candidates,
+                "candidates": candidates,
                 "solvation_records": payload.solvation_records,
                 "uploaded_plate_csv": payload.uploaded_plate_csv,
                 "exploration_beta": payload.exploration_beta,
                 "viability_floor_pct": payload.viability_floor_pct,
             },
         )
-        req_files: list[str] = ["vcw/pipeline_al.py", "data/literature_vitrification.csv"]
+        req_files: list[str] = ["vcw/pipeline_al.py"]
+        if not (payload.uploaded_plate_csv and payload.uploaded_plate_csv.strip()):
+            req_files.append("data/literature_vitrification.csv")
         if payload.candidates is None:
             req_files.append("data/demo_vendor_catalog.csv")
         return await execute_diagnosed_stage(

@@ -106,21 +106,27 @@ def _is_port_listening(host: str, port: int, timeout_seconds: float = 0.25) -> b
         return False
 
 
-def _is_vcw_running_at(host: str, port: int, timeout_seconds: float = 0.75) -> bool:
+def _fetch_vcw_status_payload(host: str, port: int, timeout_seconds: float = 1.5) -> dict[str, object] | None:
     status_url = f"http://{_url_host(host)}:{port}/api/system/status"
     req = urllib.request.Request(status_url, method="GET")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(req, timeout=timeout_seconds) as resp:
             if resp.status != 200:
-                return False
+                return None
             payload = json.loads(resp.read().decode("utf-8", errors="replace"))
-            return isinstance(payload, dict) and (
+            if isinstance(payload, dict) and (
                 payload.get("product") == "Virtual Cryoprotectant Workspace"
                 or ("rdkit_available" in payload and "preflight" in payload)
-            )
+            ):
+                return payload
+            return None
     except (OSError, ValueError, urllib.error.URLError):
-        return False
+        return None
+
+
+def _is_vcw_running_at(host: str, port: int, timeout_seconds: float = 1.5) -> bool:
+    return _fetch_vcw_status_payload(host, port, timeout_seconds=timeout_seconds) is not None
 
 
 def _find_next_available_port(host: str, start_port: int, attempts: int = 30) -> int | None:
@@ -975,8 +981,17 @@ def main(argv: list[str] | None = None) -> int:
     else:
         os.environ.pop("VCW_SHARE_MODE", None)
 
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    explicit_port = any(tok == "--port" or tok.startswith("--port=") for tok in raw_argv)
+
     already_running = False
-    if _is_port_listening(args.host, args.port):
+    if not args.daemon_child and not explicit_port:
+        existing_info = get_server_status(host=args.host, port=args.port, runtime_dir=rt_dir)
+        if existing_info["online"]:
+            args.port = int(existing_info["port"])  # type: ignore[arg-type]
+            already_running = True
+
+    if not already_running and _is_port_listening(args.host, args.port):
         if _is_vcw_running_at(args.host, args.port):
             already_running = True
         else:
@@ -987,6 +1002,13 @@ def main(argv: list[str] | None = None) -> int:
                     f"switching automatically to port {alt_port}."
                 )
                 args.port = alt_port
+
+    if already_running and args.share and not args.daemon_child:
+        live_status = _fetch_vcw_status_payload(args.host, args.port)
+        if live_status is not None and "share_mode" in live_status and not bool(live_status.get("share_mode")):
+            print("Restarting running local workspace server to enable --share tunnel host permissions...")
+            stop_local_server(host=args.host, port=args.port, runtime_dir=rt_dir)
+            already_running = False
 
     browser_url = f"http://{_url_host(args.host)}:{args.port}"
     monitor = PreflightMonitor()

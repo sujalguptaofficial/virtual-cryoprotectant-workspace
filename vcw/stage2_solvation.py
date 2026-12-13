@@ -97,14 +97,27 @@ def _parse_orcacosmo_text(text: str) -> dict[str, Any]:
     seg_charge: list[float] = []
     seg_charge_corr: list[float] = []
     method = lines[0].split(":", 1)[1].strip() if lines and ":" in lines[0] else ""
+    body_qc_level = ""
 
     idx = 0
     while idx < n_lines:
         stripped = lines[idx].strip()
+        upper_line = stripped.upper()
+        if not body_qc_level:
+            if stripped == "#CPCM_corrected" or "CPCM DIELECTRIC" in upper_line:
+                body_qc_level = "CPCM"
+            elif stripped == "#COSMO_corrected" or "COSMO DIELECTRIC" in upper_line:
+                body_qc_level = "COSMO"
         if stripped == "#XYZ_FILE":
+            if idx + 2 >= n_lines or not lines[idx + 1].split():
+                raise ValueError("Truncated #XYZ_FILE header in .orcacosmo file.")
             n_atoms = int(lines[idx + 1].split()[0])
+            if n_atoms < 1 or n_atoms > 1000 or idx + 3 + n_atoms > n_lines:
+                raise ValueError(f"Invalid #XYZ_FILE atom count ({n_atoms}) in .orcacosmo file.")
             for atom_line in lines[idx + 3 : idx + 3 + n_atoms]:
                 parts = atom_line.split()
+                if len(parts) < 4 or parts[0].startswith("#") or parts[0].upper() == "SURFACE":
+                    raise ValueError("Malformed atom coordinate line inside #XYZ_FILE block.")
                 atoms.append((parts[0].title(), float(parts[1]), float(parts[2]), float(parts[3])))
             idx += 3 + n_atoms
             continue
@@ -112,12 +125,18 @@ def _parse_orcacosmo_text(text: str) -> dict[str, Any]:
             idx += 3
             while idx < n_lines and lines[idx].strip():
                 parts = lines[idx].split()
+                if len(parts) < 6:
+                    raise ValueError("Malformed SURFACE POINTS segment row in .orcacosmo file.")
                 seg_pos_bohr.append([float(parts[0]), float(parts[1]), float(parts[2])])
                 seg_area_bohr2.append(float(parts[3]))
                 seg_charge.append(float(parts[5]))
                 idx += 1
             continue
         if stripped in ("#COSMO_corrected", "#CPCM_corrected"):
+            if stripped == "#CPCM_corrected":
+                body_qc_level = "CPCM"
+            else:
+                body_qc_level = "COSMO"
             idx += 4
             while idx < n_lines and lines[idx].strip():
                 seg_charge_corr.append(float(lines[idx].split()[0]))
@@ -133,6 +152,7 @@ def _parse_orcacosmo_text(text: str) -> dict[str, Any]:
         raise ValueError("Surface segment areas must be positive and charges finite.")
     return {
         "method": method,
+        "body_qc_level": body_qc_level,
         "atoms": atoms,
         "seg_pos_a": np.array(seg_pos_bohr, dtype=float) * ANGSTROM_PER_BOHR,
         "seg_area_a2": areas_a2,
@@ -144,6 +164,7 @@ def _parse_orcacosmo_text(text: str) -> dict[str, Any]:
 def _smiles_from_orcacosmo_atoms(atoms: Sequence[tuple[str, float, float, float]]) -> str | None:
     """Perceive bonds from the ORCA geometry and return canonical SMILES, or None when that fails."""
     from rdkit.Chem import rdDetermineBonds
+    from vcw.stage1_curation import normalize_dipolar_sulfoxides
 
     xyz_block = f"{len(atoms)}\n\n" + "\n".join(f"{el} {x:.8f} {y:.8f} {z:.8f}" for el, x, y, z in atoms)
     mol = Chem.MolFromXYZBlock(xyz_block)
@@ -151,9 +172,88 @@ def _smiles_from_orcacosmo_atoms(atoms: Sequence[tuple[str, float, float, float]
         return None
     try:
         rdDetermineBonds.DetermineBonds(mol, charge=0)
-        return Chem.MolToSmiles(Chem.RemoveHs(mol), canonical=True)
+        mol_no_h = normalize_dipolar_sulfoxides(Chem.RemoveHs(mol))
+        return Chem.MolToSmiles(mol_no_h, canonical=True)
     except Exception:
         return None
+
+
+def _ud_stereo_lookup_flags(mol: Chem.Mol) -> tuple[str, bool]:
+    """Compute (enantiomer_inchikey, allow_flat_fallback) so diastereomers and isotopologues never cross-match."""
+    if any(int(a.GetIsotope()) != 0 for a in mol.GetAtoms()):
+        return "", False
+    try:
+        stereo_infos = list(Chem.FindPotentialStereo(mol))
+    except Exception:
+        return "", False
+    tet_infos = [s for s in stereo_infos if s.type == Chem.StereoType.Atom_Tetrahedral]
+    other_infos = [s for s in stereo_infos if s.type != Chem.StereoType.Atom_Tetrahedral]
+    allow_flat = (len(other_infos) == 0) and (len(tet_infos) <= 1)
+    enant_ik = ""
+    if (
+        tet_infos
+        and not other_infos
+        and all(s.specified == Chem.StereoSpecified.Specified for s in tet_infos)
+    ):
+        try:
+            inv = Chem.Mol(mol)
+            for s in tet_infos:
+                atom = inv.GetAtomWithIdx(int(s.centeredOn))
+                tag = atom.GetChiralTag()
+                if tag == Chem.ChiralType.CHI_TETRAHEDRAL_CW:
+                    atom.SetChiralTag(Chem.ChiralType.CHI_TETRAHEDRAL_CCW)
+                elif tag == Chem.ChiralType.CHI_TETRAHEDRAL_CCW:
+                    atom.SetChiralTag(Chem.ChiralType.CHI_TETRAHEDRAL_CW)
+            Chem.SanitizeMol(inv)
+            enant_ik = Chem.MolToInchiKey(inv) or ""
+        except Exception:
+            enant_ik = ""
+    return enant_ik, allow_flat
+
+
+def _orca_geometry_matches_key(geom_smiles: str, key_mol: Chem.Mol) -> bool:
+    """Verify an uploaded .orcacosmo 3D geometry matches the declared solute SMILES (allowing stereo-unspecified keys)."""
+    from vcw.stage1_curation import normalize_dipolar_sulfoxides
+
+    geom_mol = Chem.MolFromSmiles(geom_smiles)
+    if geom_mol is None:
+        return False
+    norm_key = normalize_dipolar_sulfoxides(Chem.Mol(key_mol))
+    norm_geom = normalize_dipolar_sulfoxides(geom_mol)
+    key_iso = Chem.MolToSmiles(norm_key, canonical=True, isomericSmiles=True)
+    geom_iso = Chem.MolToSmiles(norm_geom, canonical=True, isomericSmiles=True)
+    if key_iso == geom_iso:
+        return True
+    key_flat = Chem.MolToSmiles(norm_key, canonical=True, isomericSmiles=False)
+    geom_flat = Chem.MolToSmiles(norm_geom, canonical=True, isomericSmiles=False)
+    if key_iso == key_flat and key_flat == geom_flat:
+        return True
+    enant_ik, _ = _ud_stereo_lookup_flags(norm_key)
+    geom_ik = Chem.MolToInchiKey(norm_geom) or ""
+    if enant_ik and geom_ik and enant_ik == geom_ik:
+        return True
+    return False
+
+
+def _normalize_orcacosmo_header_for_opencosmors(text: str, fallback_name: str, qc_level: str) -> str:
+    """Ensure line 1 has exactly one ':' delimiter as required by opencosmorspy._read_orcasp."""
+    lines = text.splitlines()
+    if not lines:
+        return text
+    first = lines[0]
+    if first.count(":") == 1:
+        left, right = first.split(":", 1)
+        if left.strip() and right.strip():
+            return text
+    if ":" in first:
+        left, right = first.split(":", 1)
+        safe_left = left.strip() or fallback_name
+        safe_right = right.replace(":", "_").strip() or f"DFT_{qc_level}"
+    else:
+        safe_left = first.strip().replace(":", "_") or fallback_name
+        safe_right = f"DFT_{qc_level}"
+    lines[0] = f"{safe_left} : {safe_right}"
+    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
 
 
 def _averaged_sigma(seg_pos_a: np.ndarray, seg_area_a2: np.ndarray, sigma_raw: np.ndarray, r_av_a: float = 0.5) -> np.ndarray:
@@ -187,13 +287,16 @@ def _surface_area_split(sigma: np.ndarray, area_a2: np.ndarray) -> tuple[float, 
 _ORCACOSMO_DIR_CACHE: dict[str, tuple[tuple[tuple[str, int], ...], dict[str, list[dict[str, Any]]]]] = {}
 
 
-def _extract_qc_level(method: str) -> str:
-    """Classify the solvation QC level token from line 1 of an .orcacosmo file (CPCM vs COSMO)."""
+def _extract_qc_level(method: str, body_qc_level: str = "") -> str:
+    """Classify the solvation QC level token from line 1 or body markers of an .orcacosmo file (CPCM vs COSMO)."""
     upper = str(method or "").upper()
     if "CPCM" in upper:
         return "CPCM"
     if "COSMO" in upper:
         return "COSMO"
+    body_up = str(body_qc_level or "").upper()
+    if body_up in {"CPCM", "COSMO"}:
+        return body_up
     return "UNKNOWN"
 
 
@@ -220,7 +323,7 @@ def _select_matching_orca_pair(
     matched: list[tuple[tuple[Any, ...], dict[str, Any], dict[str, Any]]] = []
     for sol in solute_entries:
         for wat in water_entries:
-            if sol["qc_level"] == wat["qc_level"]:
+            if sol["qc_level"] != "UNKNOWN" and sol["qc_level"] == wat["qc_level"]:
                 pair_rank = (
                     0 if (sol.get("uploaded") or wat.get("uploaded")) else 1,
                     0 if (sol.get("charge_set") == "corrected" and wat.get("charge_set") == "corrected") else 1,
@@ -251,7 +354,7 @@ def _select_matching_orca_ternary(
     matched: list[tuple[tuple[Any, ...], dict[str, Any], dict[str, Any], dict[str, Any]]] = []
     for cpa in cpa_entries:
         for am in amide_entries:
-            if cpa["qc_level"] != am["qc_level"]:
+            if cpa["qc_level"] == "UNKNOWN" or cpa["qc_level"] != am["qc_level"]:
                 continue
             for wat in water_entries:
                 if wat["qc_level"] != cpa["qc_level"]:
@@ -311,7 +414,7 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
         smiles = _smiles_from_orcacosmo_atoms(parsed["atoms"])
         if not smiles:
             continue
-        qc_level = _extract_qc_level(parsed.get("method", ""))
+        qc_level = _extract_qc_level(parsed.get("method", ""), parsed.get("body_qc_level", ""))
         entry = {
             "path": path,
             "label": path.name,
@@ -321,16 +424,23 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
             "depth": depth,
             "uploaded": False,
         }
-        bucket = found.setdefault(smiles, [])
-        # Keep the best entry per (smiles, qc_level, charge_set)
-        existing_idx = next(
-            (i for i, e in enumerate(bucket) if e["qc_level"] == qc_level and e["charge_set"] == entry["charge_set"]),
-            None,
-        )
-        if existing_idx is None:
-            bucket.append(entry)
-        elif _orca_entry_sort_key(entry) < _orca_entry_sort_key(bucket[existing_idx]):
-            bucket[existing_idx] = entry
+        keys_to_index = [smiles]
+        parsed_mol = Chem.MolFromSmiles(smiles)
+        if parsed_mol is not None:
+            _, allow_flat = _ud_stereo_lookup_flags(parsed_mol)
+            flat_smi = Chem.MolToSmiles(parsed_mol, canonical=True, isomericSmiles=False)
+            if allow_flat and flat_smi != smiles:
+                keys_to_index.append(flat_smi)
+        for idx_smi in keys_to_index:
+            bucket = found.setdefault(idx_smi, [])
+            existing_idx = next(
+                (i for i, e in enumerate(bucket) if e["qc_level"] == qc_level and e["charge_set"] == entry["charge_set"]),
+                None,
+            )
+            if existing_idx is None:
+                bucket.append(dict(entry))
+            elif _orca_entry_sort_key(entry) < _orca_entry_sort_key(bucket[existing_idx]):
+                bucket[existing_idx] = dict(entry)
 
     for smi in found:
         found[smi].sort(key=_orca_entry_sort_key)
@@ -751,17 +861,20 @@ def _parse_uploaded_vt2005_map(
         except Exception:
             vt_index = {}
 
-    cas_re = re.compile(r"^\d{2,7}-\d{2}-\d$")
+    from vcw.schemas import is_valid_cas_number
+    from vcw.stage1_curation import normalize_dipolar_sulfoxides
+
     for idx, (raw_key, file_text) in enumerate(raw_uploads.items()):
         key_str = str(raw_key or "").strip()
         can_smi: str | None = None
         cas_val = ""
-        if cas_re.match(key_str):
+        if is_valid_cas_number(key_str):
             cas_val = key_str
             can_smi = cosmo_sac.CAS_TO_SMILES.get(cas_val)
-        else:
+        elif not any(ch.isspace() for ch in key_str):
             mol = Chem.MolFromSmiles(key_str)
-            if mol is not None:
+            if mol is not None and mol.GetNumAtoms() > 0:
+                mol = normalize_dipolar_sulfoxides(mol)
                 can_smi = Chem.MolToSmiles(mol, canonical=True)
                 cas_val = cosmo_sac.SMILES_TO_CAS.get(can_smi, "")
         if not can_smi:
@@ -781,6 +894,10 @@ def _parse_uploaded_vt2005_map(
             v_cosmo = float(vt_index[cas_val]["v_cosmo_a3"])
         else:
             v_cosmo = _compute_rdkit_cavity_volume_a3(can_smi)
+            warnings_out.append(
+                f"Uploaded sigma profile for {can_smi} had no Vcosmo header; "
+                f"approximated cavity volume as 1.25 x RDKit vdW volume ({v_cosmo:.2f} A^3)."
+            )
 
         out[can_smi] = cosmo_sac.SigmaProfile(
             name=can_smi,
@@ -808,12 +925,25 @@ def evaluate_solvation_stage(
     ternary_amide_wt_pct: float = 20.0,
 ) -> dict[str, Any]:
     """Sigma profiles and ln(gamma) of each candidate in water from real surface data only."""
-    temps_list = [float(t) for t in (temps_k or [298.15, 253.15])]
-    for temp in temps_list:
+    raw_temps = [float(t) for t in (temps_k or [298.15, 253.15])]
+    for temp in raw_temps:
         if not math.isfinite(temp) or not (150.0 <= temp <= 450.0):
             raise ValueError(f"Temperature {temp} K is outside 150..450 K.")
+    temps_list = list(dict.fromkeys(round(temp, 2) for temp in raw_temps))
     if not (0.0 < float(solute_mole_fraction) < 1.0):
         raise ValueError("solute_mole_fraction must lie strictly between 0 and 1.")
+    cpa_wt_val = float(ternary_cpa_wt_pct)
+    am_wt_val = float(ternary_amide_wt_pct)
+    if (
+        not math.isfinite(cpa_wt_val)
+        or not math.isfinite(am_wt_val)
+        or cpa_wt_val <= 0.0
+        or am_wt_val <= 0.0
+        or (cpa_wt_val + am_wt_val) > 100.0
+    ):
+        raise ValueError(
+            "ternary_cpa_wt_pct and ternary_amide_wt_pct must be positive and sum to at most 100.0 wt%."
+        )
     x_solute = float(solute_mole_fraction)
     eval_temps = list(dict.fromkeys([*temps_list, 298.15, 253.15]))
 
@@ -837,17 +967,21 @@ def evaluate_solvation_stage(
     if env_dir is not None:
         orca_profiles = _scan_orcacosmo_dir_entries(env_dir)
 
+    from vcw.stage1_curation import _ALLOWED_ATOMIC_NUMS, normalize_dipolar_sulfoxides
+
     uploaded_orca_smiles: set[str] = set()
     for idx, (key_smiles, file_text) in enumerate((uploaded_orcacosmo or {}).items()):
-        key_mol = Chem.MolFromSmiles(str(key_smiles))
-        if key_mol is None:
+        raw_key_smi = str(key_smiles or "").strip()
+        key_mol = None if any(ch.isspace() for ch in raw_key_smi) else Chem.MolFromSmiles(raw_key_smi)
+        if key_mol is None or key_mol.GetNumAtoms() == 0:
             warnings_out.append(f"Uploaded profile {idx + 1}: key {key_smiles!r} is not valid SMILES; ignored.")
             continue
+        key_mol = normalize_dipolar_sulfoxides(key_mol)
         key_can = Chem.MolToSmiles(key_mol, canonical=True)
         text_str = str(file_text)
         if "#XYZ_FILE" not in text_str and "SURFACE POINTS" not in text_str:
             try:
-                extra_vt = _parse_uploaded_vt2005_map({key_can: text_str}, vt2005_dir, [])
+                extra_vt = _parse_uploaded_vt2005_map({key_can: text_str}, vt2005_dir, warnings_out)
                 if key_can in extra_vt:
                     vt_uploaded_profiles[key_can] = extra_vt[key_can]
                     continue
@@ -859,17 +993,19 @@ def evaluate_solvation_stage(
             warnings_out.append(f"Uploaded profile for {key_can}: could not be parsed ({exc}); ignored.")
             continue
         geom_smiles = _smiles_from_orcacosmo_atoms(parsed_up["atoms"])
-        if geom_smiles is not None and geom_smiles != key_can:
+        if geom_smiles is not None and not _orca_geometry_matches_key(geom_smiles, key_mol):
             warnings_out.append(
                 f"Uploaded profile for {key_can}: geometry in the file is {geom_smiles}; ignored."
             )
             continue
+        up_qc = _extract_qc_level(parsed_up.get("method", ""), parsed_up.get("body_qc_level", ""))
         target = work_dir / f"upload_{idx:02d}.orcacosmo"
-        target.write_text(text_str, encoding="utf-8")
+        norm_text = _normalize_orcacosmo_header_for_opencosmors(text_str, f"solute_{idx:02d}", up_qc)
+        target.write_text(norm_text, encoding="utf-8")
         up_entry = {
             "path": target,
             "label": "uploaded",
-            "qc_level": _extract_qc_level(parsed_up.get("method", "")),
+            "qc_level": up_qc,
             "method": parsed_up.get("method", ""),
             "charge_set": parsed_up.get("charge_set", "uncorrected"),
             "depth": 0,
@@ -922,22 +1058,36 @@ def evaluate_solvation_stage(
         "opencosmors_orca": 0,
         "pending_external_qc": 0,
     }
+    used_orca_sigma_histogram = False
     try:
         for idx, cand in enumerate(candidates):
             cat_id = str(cand.get("catalog_id") or f"CAND_{idx + 1:03d}")
-            chem_name = str(cand.get("chemical_name") or cat_id)
+            chem_name = re.sub(r"[\r\n]+", " ", str(cand.get("chemical_name") or cat_id)).strip()
             raw_smi = str(cand.get("canonical_smiles") or cand.get("smiles") or "").strip()
             if len(raw_smi) > 500:
                 raise ValueError(f"SMILES length exceeds 500 characters for {cat_id}.")
+            if any(ch.isspace() for ch in raw_smi):
+                raise ValueError(f"SMILES for {cat_id} contains internal whitespace or multiple tokens.")
             cas_hint = str(cand.get("cas_number") or cand.get("cas") or "").strip() or None
             role = str(cand.get("cryo_role") or "penetrating_solute")
             mol = Chem.MolFromSmiles(raw_smi) if raw_smi else None
             if mol is None or mol.GetNumAtoms() == 0:
                 raise ValueError(f"Cannot evaluate solvation for invalid SMILES '{raw_smi}' ({cat_id}).")
-            if int(mol.GetNumHeavyAtoms()) > 100:
-                raise ValueError(f"Molecule {cat_id} has {mol.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
+            heavy_atoms = int(mol.GetNumHeavyAtoms())
+            if heavy_atoms < 1:
+                raise ValueError(f"Molecule {cat_id} contains no heavy atoms.")
+            if heavy_atoms > 100:
+                raise ValueError(f"Molecule {cat_id} has {heavy_atoms} heavy atoms (limit is 100).")
+            mol = normalize_dipolar_sulfoxides(mol)
+            if len(Chem.GetMolFrags(mol)) > 1:
+                raise ValueError(f"Molecule {cat_id} is a disconnected salt or mixture; submit single neutral solutes.")
+            if Chem.GetFormalCharge(mol) != 0 or any(a.GetNumRadicalElectrons() > 0 for a in mol.GetAtoms()):
+                raise ValueError(f"Molecule {cat_id} carries a net ionic charge or radical electron; submit neutral closed-shell solutes.")
+            if any(int(a.GetAtomicNum()) not in _ALLOWED_ATOMIC_NUMS for a in mol.GetAtoms()):
+                raise ValueError(f"Molecule {cat_id} contains disallowed inorganic/metal elements outside {{H,C,N,O,S,P,F,Cl,Br,I}}.")
             canonical_smiles = Chem.MolToSmiles(mol, canonical=True)
             mol_ik = Chem.MolToInchiKey(mol) or ""
+            enant_ik, allow_flat_ud = _ud_stereo_lookup_flags(mol)
             orca_filename, orca_deck = _build_orca6_cpcm_input(cat_id, chem_name, canonical_smiles)
 
             # Resolution order: (1) uploaded profile, (2) exact SMILES -> VT-2005, (3) structure-exact UD-2017 InChIKey,
@@ -952,6 +1102,8 @@ def evaluate_solvation_stage(
                     name_hint=chem_name,
                     cas_hint=cas_hint or "",
                     formula_hint=rdMolDescriptors.CalcMolFormula(mol),
+                    enantiomer_inchikey=enant_ik,
+                    allow_flat_fallback=allow_flat_ud,
                 )
             if vt_prof is None and cas_hint:
                 cleaned_cas = cosmo_sac.CAS_SYNONYM_TO_VT2005.get(cas_hint.strip(), cas_hint.strip())
@@ -1076,7 +1228,9 @@ def evaluate_solvation_stage(
                 sigma_profile = _profile_on_vt2005_grid(sig_avg, parsed["seg_area_a2"])
                 areas = _surface_area_split(sig_avg, parsed["seg_area_a2"])
                 total_area = float(parsed["seg_area_a2"].sum())
-                sigma_source = matched_sol["label"]
+                sigma_source = f"{matched_sol['label']} (ORCA Klamt r_av=0.50 A)"
+                if crs_block["available"]:
+                    used_orca_sigma_histogram = True
 
             # Use COSMO-SAC as consistent primary headline when available; otherwise openCOSMO-RS.
             if sac_block["available"]:
@@ -1108,7 +1262,7 @@ def evaluate_solvation_stage(
                 headline_engine=headline_engine,  # type: ignore[arg-type]
                 ln_gamma_engine=headline["model"] if headline else None,
                 profile_source=headline["profile_source"] if headline else None,
-                sigma_profile_source=sigma_source,
+                sigma_profile_source=sigma_source if status != "pending_external_qc" else None,
                 license_note=rec_license_note,
                 reason=rec_reason,
                 total_area_a2=round(total_area, 3) if (total_area is not None and status != "pending_external_qc") else None,
@@ -1189,6 +1343,10 @@ def evaluate_solvation_stage(
         "Activity coefficients at 253.15 K use a supercooled-liquid pure-component reference state: "
         "water activity a_w is relative to supercooled liquid water (not ice), and solutes that are solid at 253.15 K use a hypothetical subcooled liquid state."
     ]
+    if water_vt is not None and used_orca_sigma_histogram:
+        stage2_notes.append(
+            "ORCA-only solutes display Klamt-averaged P(sigma) (r_av = 0.50 A), whereas VT-2005 and UD-2017 profiles use Mullins averaging (r_av = 0.8176 A)."
+        )
 
     def _safe_src(raw_src: Any) -> str:
         s = str(raw_src or "").strip()

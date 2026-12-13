@@ -2021,9 +2021,10 @@
   }
 
   function currentStage1Params() {
-    const curCsv = ($("stage1-csv-input") && $("stage1-csv-input").value.trim()) || "";
-    const demo1 = String(state.demoData.vendorCatalogCsv || "").trim();
-    const demo2 = String(state.demoData.pubchemBenchmarkCsv || "").trim();
+    const rawText = ($("stage1-csv-input") && $("stage1-csv-input").value.trim()) || "";
+    const curCsv = normCsv(rawText);
+    const demo1 = normCsv(state.demoData.vendorCatalogCsv);
+    const demo2 = normCsv(state.demoData.pubchemBenchmarkCsv);
     let catalogLabel = "22-compound demo catalog";
     let catalogFile = "demo_vendor_catalog.csv";
     if (state.userCatalogUploaded || (curCsv && curCsv !== demo1 && curCsv !== demo2)) {
@@ -2036,7 +2037,7 @@
     return {
       catalogLabel: catalogLabel,
       catalogFile: catalogFile,
-      csvText: curCsv,
+      csvText: rawText,
       maxPenMw: parseNumericField("s1-max-pen-mw", 180.0, false),
       maxLogp: parseNumericField("s1-max-logp", 0.5, false),
       minHbonds: parseNumericField("s1-min-hbonds", 1, true),
@@ -2372,7 +2373,7 @@
     if ($("s3-m-box")) $("s3-m-box").textContent = "3.0 x 3.0 x 3.0 nm";
     if ($("stage3-table-body")) {
       $("stage3-table-body").innerHTML =
-        '<tr><td colspan="9" class="empty-cell">Click <strong>Run Stage 3 GROMACS &amp; viscosity</strong> to compare chemical viscosities, Gordon-Taylor Tg, and live GROMACS hydration energies.</td></tr>';
+        '<tr><td colspan="9" class="empty-cell">Click <strong>Run Stage 3 GROMACS &amp; viscosity</strong> to compare chemical viscosities, Gordon-Taylor Tg estimates, and live GROMACS EM-snapshot energies.</td></tr>';
     }
     if ($("s3-cocktail-preset")) $("s3-cocktail-preset").value = "trehalose_glass";
     applyCocktailPreset("trehalose_glass");
@@ -3634,7 +3635,7 @@
           "Multi-solute periodic box: slate carbons = penetrating CPA, gold-amber carbons = amide modulator, violet carbons = extracellular sugar, teal = TIP4P/Ice waters.";
       }
       const emWarnHtml = ck.em_converged === false
-        ? ' <span class="badge badge-warn" title="Steepest-descent energy minimization did not reach Fmax tolerance before NPT.">EM not converged (Fmax ' + esc(fmtNum(ck.em_fmax_kj_mol_nm, 0)) + ")</span>"
+        ? ' <span class="prov-badge prov-alert" title="Steepest-descent energy minimization did not reach Fmax tolerance before NPT.">EM not converged (Fmax ' + esc(fmtNum(ck.em_fmax_kj_mol_nm, 0)) + ")</span>"
         : "";
       provRow.innerHTML =
         '<span class="muted-meta">Cocktail:</span>' + provBadge(ck.gmx_md_executed ? "gromacs_solvate" : "display_placement_not_md",
@@ -3820,9 +3821,17 @@
 
   function syncCocktailSoluteOptions() {
     const palettes = buildCustomPourPalettes();
-    populateSoluteSelect("s3-ck-cpa-select", palettes.cpa, ($("s3-ck-cpa-select") && $("s3-ck-cpa-select").value) || "Dimethyl sulfoxide");
-    populateSoluteSelect("s3-ck-amide-select", palettes.amide, ($("s3-ck-amide-select") && $("s3-ck-amide-select").value) || "Formamide");
-    populateSoluteSelect("s3-ck-sugar-select", palettes.sugar, ($("s3-ck-sugar-select") && $("s3-ck-sugar-select").value) || "D-(+)-Trehalose");
+    const pickInList = function (list, curVal, fallbackName) {
+      if (curVal && list.some(function (it) { return it.name === curVal; })) return curVal;
+      if (fallbackName && list.some(function (it) { return it.name === fallbackName; })) return fallbackName;
+      return list[0] ? list[0].name : "None";
+    };
+    populateSoluteSelect("s3-ck-cpa-select", palettes.cpa, pickInList(palettes.cpa, $("s3-ck-cpa-select") && $("s3-ck-cpa-select").value, "Dimethyl sulfoxide"));
+    populateSoluteSelect("s3-ck-amide-select", palettes.amide, pickInList(palettes.amide, $("s3-ck-amide-select") && $("s3-ck-amide-select").value, "Formamide"));
+    populateSoluteSelect("s3-ck-sugar-select", palettes.sugar, pickInList(palettes.sugar, $("s3-ck-sugar-select") && $("s3-ck-sugar-select").value, "D-(+)-Trehalose"));
+    if ($("s3-ck-cpa-select") && $("s3-ck-cpa-select").value === "None" && $("s3-ck-cpa-pct")) $("s3-ck-cpa-pct").value = "0.0";
+    if ($("s3-ck-amide-select") && $("s3-ck-amide-select").value === "None" && $("s3-ck-amide-pct")) $("s3-ck-amide-pct").value = "0.0";
+    if ($("s3-ck-sugar-select") && $("s3-ck-sugar-select").value === "None" && $("s3-ck-sugar-pct")) $("s3-ck-sugar-pct").value = "0.0";
     syncCocktailWaterLabel();
   }
 
@@ -3855,12 +3864,21 @@
       const sugPct = parseFloat(($("pour-sugar") && $("pour-sugar").value) || "0") || 0;
       const activeWell = getWellById(state.selectedWellId);
       if (cpaPct + amPct + sugPct > 0.5) {
+        let s3Cpa = cpaPct;
+        let s3Am = amPct;
+        let s3Sug = sugPct;
+        if (s3Cpa + s3Am + s3Sug > 95.0) {
+          const scale = 95.0 / (s3Cpa + s3Am + s3Sug);
+          s3Cpa = Number((s3Cpa * scale).toFixed(1));
+          s3Am = Number((s3Am * scale).toFixed(1));
+          s3Sug = Math.max(0, Number((95.0 - s3Cpa - s3Am).toFixed(1)));
+        }
         populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, ($("pour-cpa-select") && $("pour-cpa-select").value) || "None");
         populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, ($("pour-amide-select") && $("pour-amide-select").value) || "None");
         populateSoluteSelect("s3-ck-sugar-select", buildCustomPourPalettes().sugar, ($("pour-sugar-select") && $("pour-sugar-select").value) || "None");
-        $("s3-ck-cpa-pct").value = cpaPct.toFixed(1);
-        $("s3-ck-amide-pct").value = amPct.toFixed(1);
-        $("s3-ck-sugar-pct").value = sugPct.toFixed(1);
+        $("s3-ck-cpa-pct").value = s3Cpa.toFixed(1);
+        $("s3-ck-amide-pct").value = s3Am.toFixed(1);
+        $("s3-ck-sugar-pct").value = s3Sug.toFixed(1);
       } else if (activeWell) {
         populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, activeWell.penetrating_cpa_name || "None");
         populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, activeWell.amide_modulator_name || "None");
@@ -3924,7 +3942,7 @@
       : (isNum(ck.em_potential_kj_mol) ? (fmtNum(ck.em_potential_kj_mol, 0) + " kJ/mol (EM)") : "Pre-MD");
     if (ck.em_converged === false) {
       $("s3-ck-epot").innerHTML =
-        esc(epotBase) + ' <span class="badge badge-warn">EM not converged (Fmax ' + esc(fmtNum(ck.em_fmax_kj_mol_nm, 0)) + ")</span>";
+        esc(epotBase) + ' <span class="prov-badge prov-alert">EM not converged (Fmax ' + esc(fmtNum(ck.em_fmax_kj_mol_nm, 0)) + ")</span>";
     } else {
       $("s3-ck-epot").textContent = epotBase;
     }
@@ -5522,7 +5540,7 @@
         "</span>"
       : missingHtml("Osmolality not available.");
     $("pred-cellvol").innerHTML = isNum(well.cell_vmin_protocol_ratio)
-      ? '<span title="Illustrative reference-cell parameters (uncited); permeability decided by slot. 1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
+      ? '<span title="Illustrative reference-cell parameters (uncited); permeability determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2). 1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
         ' V0; protocol Vmin = ' + esc(fmtNum(well.cell_vmin_protocol_ratio, 2)) +
         ' V0; washout Vmax = ' + esc(fmtNum(well.cell_vmax_washout_ratio, 2)) + ' V0">' +
         esc(Number(well.cell_vmin_protocol_ratio).toFixed(2) + " / " + fmtNum(well.cell_vmax_washout_ratio, 2) + " V0 (" + (well.osmotic_safety_verdict || "safe") + ")") +
@@ -5579,16 +5597,25 @@
     let cpa = parseFloat($("pour-cpa").value) || 0;
     let amide = parseFloat($("pour-amide").value) || 0;
     let sugar = parseFloat($("pour-sugar").value) || 0;
-    if (changedId === "pour-cpa" && cpa > 0) ensureNonEmptySoluteSelected("pour-cpa-select");
-    if (changedId === "pour-amide" && amide > 0) ensureNonEmptySoluteSelected("pour-amide-select");
-    if (changedId === "pour-sugar" && sugar > 0) ensureNonEmptySoluteSelected("pour-sugar-select");
+    if (changedId === "pour-cpa" && cpa > 0) {
+      ensureNonEmptySoluteSelected("pour-cpa-select");
+      if ($("pour-cpa-select") && $("pour-cpa-select").value === "None") { cpa = 0; $("pour-cpa").value = "0"; }
+    }
+    if (changedId === "pour-amide" && amide > 0) {
+      ensureNonEmptySoluteSelected("pour-amide-select");
+      if ($("pour-amide-select") && $("pour-amide-select").value === "None") { amide = 0; $("pour-amide").value = "0"; }
+    }
+    if (changedId === "pour-sugar" && sugar > 0) {
+      ensureNonEmptySoluteSelected("pour-sugar-select");
+      if ($("pour-sugar-select") && $("pour-sugar-select").value === "None") { sugar = 0; $("pour-sugar").value = "0"; }
+    }
 
     if (changedId === "pour-cpa-select" && $("pour-cpa-select")) {
       if ($("pour-cpa-select").value === "None") {
         cpa = 0;
         $("pour-cpa").value = "0";
       } else if (cpa <= 0) {
-        const room = 100.0 - amide - sugar;
+        const room = Math.max(0, 95.0 - amide - sugar);
         if (room >= 0.5) cpa = Math.min(20.0, room);
         else if (amide >= sugar && amide >= 5.0) { amide -= 5.0; $("pour-amide").value = String(amide); cpa = 5.0; }
         else if (sugar >= 5.0) { sugar -= 5.0; $("pour-sugar").value = String(sugar); cpa = 5.0; }
@@ -5600,7 +5627,7 @@
         amide = 0;
         $("pour-amide").value = "0";
       } else if (amide <= 0) {
-        const room = 100.0 - cpa - sugar;
+        const room = Math.max(0, 95.0 - cpa - sugar);
         if (room >= 0.5) amide = Math.min(10.0, room);
         else if (cpa >= sugar && cpa >= 5.0) { cpa -= 5.0; $("pour-cpa").value = String(cpa); amide = 5.0; }
         else if (sugar >= 5.0) { sugar -= 5.0; $("pour-sugar").value = String(sugar); amide = 5.0; }
@@ -5612,22 +5639,22 @@
         sugar = 0;
         $("pour-sugar").value = "0";
       } else if (sugar <= 0) {
-        const room = 100.0 - cpa - amide;
+        const room = Math.max(0, 95.0 - cpa - amide);
         if (room >= 0.5) sugar = Math.min(5.0, room);
         else if (cpa >= amide && cpa >= 5.0) { cpa -= 5.0; $("pour-cpa").value = String(cpa); sugar = 5.0; }
         else if (amide >= 5.0) { amide -= 5.0; $("pour-amide").value = String(amide); sugar = 5.0; }
         $("pour-sugar").value = String(sugar);
       }
     }
-    if (cpa + amide + sugar > 100.0) {
+    if (cpa + amide + sugar > 95.0) {
       if (changedId === "pour-cpa" || changedId === "pour-cpa-select") {
-        cpa = Math.max(0, 100.0 - amide - sugar);
+        cpa = Math.max(0, 95.0 - amide - sugar);
         $("pour-cpa").value = String(cpa);
       } else if (changedId === "pour-amide" || changedId === "pour-amide-select") {
-        amide = Math.max(0, 100.0 - cpa - sugar);
+        amide = Math.max(0, 95.0 - cpa - sugar);
         $("pour-amide").value = String(amide);
       } else {
-        sugar = Math.max(0, 100.0 - cpa - amide);
+        sugar = Math.max(0, 95.0 - cpa - amide);
         $("pour-sugar").value = String(sugar);
       }
     }
@@ -5668,6 +5695,10 @@
     const sugarPct = parseFloat($("pour-sugar").value) || 0;
     const waterPct = Math.max(0, Number((100.0 - cpaPct - amidePct - sugarPct).toFixed(1)));
 
+    if (waterPct < 5.0) {
+      showBanner("Keep at least 5.0 wt% water so total solute + water balances cleanly.", "error");
+      return;
+    }
     let cpaName = ($("pour-cpa-select") && $("pour-cpa-select").value) || "None";
     let amideName = ($("pour-amide-select") && $("pour-amide-select").value) || "None";
     let sugarName = ($("pour-sugar-select") && $("pour-sugar-select").value) || "None";
@@ -5930,6 +5961,10 @@
       if (ckPcts.cpa <= 0) ckCpaName = "None";
       if (ckPcts.am <= 0) ckAmName = "None";
       if (ckPcts.sug <= 0) ckSugName = "None";
+      const effCkCpaPct = ckCpaName === "None" ? 0.0 : ckPcts.cpa;
+      const effCkAmPct = ckAmName === "None" ? 0.0 : ckPcts.am;
+      const effCkSugPct = ckSugName === "None" ? 0.0 : ckPcts.sug;
+      const effCkWatPct = Math.max(0, Number((100.0 - effCkCpaPct - effCkAmPct - effCkSugPct).toFixed(1)));
       const ckCpaSmiles = ckCpaName !== "None" ? selectedOptionSmiles("s3-ck-cpa-select", ckCpaName) : "";
       const ckAmSmiles = ckAmName !== "None" ? selectedOptionSmiles("s3-ck-amide-select", ckAmName) : "";
       const ckSugSmiles = ckSugName !== "None" ? selectedOptionSmiles("s3-ck-sugar-select", ckSugName) : "";
@@ -5943,14 +5978,14 @@
         "RUN_GMX_LOCAL = " + (gmxOk ? "True" : "False"),
         "COCKTAIL_CPA_NAME = " + pyJsonLiteral(ckCpaName),
         "COCKTAIL_CPA_SMILES = " + pyJsonLiteral(ckCpaSmiles),
-        "COCKTAIL_CPA_WT_PCT = " + Number(ckPcts.cpa).toFixed(1),
+        "COCKTAIL_CPA_WT_PCT = " + Number(effCkCpaPct).toFixed(1),
         "COCKTAIL_AMIDE_NAME = " + pyJsonLiteral(ckAmName),
         "COCKTAIL_AMIDE_SMILES = " + pyJsonLiteral(ckAmSmiles),
-        "COCKTAIL_AMIDE_WT_PCT = " + Number(ckPcts.am).toFixed(1),
+        "COCKTAIL_AMIDE_WT_PCT = " + Number(effCkAmPct).toFixed(1),
         "COCKTAIL_SUGAR_NAME = " + pyJsonLiteral(ckSugName),
         "COCKTAIL_SUGAR_SMILES = " + pyJsonLiteral(ckSugSmiles),
-        "COCKTAIL_SUGAR_WT_PCT = " + Number(ckPcts.sug).toFixed(1),
-        "COCKTAIL_WATER_WT_PCT = " + Number(ckPcts.wat).toFixed(1),
+        "COCKTAIL_SUGAR_WT_PCT = " + Number(effCkSugPct).toFixed(1),
+        "COCKTAIL_WATER_WT_PCT = " + Number(effCkWatPct).toFixed(1),
         "",
         "stage1_out = curate_catalog_csv(",
         "    csv_text=CATALOG_CSV_TEXT,",
@@ -6007,19 +6042,22 @@
       plateLines.push("UPLOADED_PLATE_CSV = " + pyJsonLiteral(rawPlateTxt));
     }
 
-    const pourCpaPct = parseFloat(($("pour-cpa") && $("pour-cpa").value) || "0") || 0;
-    const pourAmPct = parseFloat(($("pour-amide") && $("pour-amide").value) || "0") || 0;
-    const pourSugPct = parseFloat(($("pour-sugar") && $("pour-sugar").value) || "0") || 0;
-    const pourWaterPct = Math.max(0, Number((100.0 - pourCpaPct - pourAmPct - pourSugPct).toFixed(1)));
+    let pourCpaPct = parseFloat(($("pour-cpa") && $("pour-cpa").value) || "0") || 0;
+    let pourAmPct = parseFloat(($("pour-amide") && $("pour-amide").value) || "0") || 0;
+    let pourSugPct = parseFloat(($("pour-sugar") && $("pour-sugar").value) || "0") || 0;
     let pourCpaName = ($("pour-cpa-select") && $("pour-cpa-select").value) || "None";
     let pourAmName = ($("pour-amide-select") && $("pour-amide-select").value) || "None";
     let pourSugName = ($("pour-sugar-select") && $("pour-sugar-select").value) || "None";
-    if (pourCpaPct <= 0) pourCpaName = "None";
-    if (pourAmPct <= 0) pourAmName = "None";
-    if (pourSugPct <= 0) pourSugName = "None";
+    if (pourCpaPct <= 0 || pourCpaName === "None") { pourCpaName = "None"; pourCpaPct = 0; }
+    if (pourAmPct <= 0 || pourAmName === "None") { pourAmName = "None"; pourAmPct = 0; }
+    if (pourSugPct <= 0 || pourSugName === "None") { pourSugName = "None"; pourSugPct = 0; }
+    const pourWaterPct = Math.max(0, Number((100.0 - pourCpaPct - pourAmPct - pourSugPct).toFixed(1)));
     const pourCpaSmi = pourCpaName !== "None" ? selectedOptionSmiles("pour-cpa-select", pourCpaName) : "";
     const pourAmSmi = pourAmName !== "None" ? selectedOptionSmiles("pour-amide-select", pourAmName) : "";
     const pourSugSmi = pourSugName !== "None" ? selectedOptionSmiles("pour-sugar-select", pourSugName) : "";
+    const s4Uploads = buildUploadedProfiles();
+    const s4HasUploads = Object.keys(s4Uploads.profiles).length > 0;
+    const s4RunOrca = Boolean(state.systemStatus.orcaAvailable && $("stage2-run-orca") && $("stage2-run-orca").checked);
 
     return header.concat([
       "from vcw.pipeline_al import run_active_learning_plate, score_custom_formulation",
@@ -6030,6 +6068,8 @@
     ], pyStage1LoaderBlock(p), [
       "",
       "INCLUDE_STAGE2_SOLVATION = " + (state.stage2Result ? "True" : "False"),
+      "RUN_ORCA_LOCALLY = " + (s4RunOrca ? "True" : "False"),
+      "UPLOADED_ORCACOSMO = " + (s4HasUploads ? pyJsonLiteral(s4Uploads.profiles) : "None"),
       "EXPLORATION_BETA = " + Number(betaVal).toFixed(2),
       "VIABILITY_FLOOR_PCT = " + Number(viabVal).toFixed(1)
     ], plateLines, [
@@ -6041,7 +6081,15 @@
       "    min_h_bonds=MIN_H_BONDS,",
       "    max_extracellular_mw=MAX_EXTRACELLULAR_MW,",
       ")",
-      'solvation_records = evaluate_solvation_stage(stage1_out["candidates"])["records"] if INCLUDE_STAGE2_SOLVATION else None',
+      "solvation_records = (",
+      "    evaluate_solvation_stage(",
+      '        stage1_out["candidates"],',
+      "        uploaded_orcacosmo=UPLOADED_ORCACOSMO,",
+      "        run_orca=RUN_ORCA_LOCALLY,",
+      '    )["records"]',
+      "    if INCLUDE_STAGE2_SOLVATION",
+      "    else None",
+      ")",
       "stage4_out = run_active_learning_plate(",
       '    candidates=stage1_out["candidates"],',
       "    solvation_records=solvation_records,",
@@ -6050,15 +6098,16 @@
       "    viability_floor_pct=VIABILITY_FLOOR_PCT,",
       ")",
       'top_well = stage4_out["wells"][0]',
+      'top_cwr = f"{top_well[\'est_cwr_c_min\']} C/min" if top_well.get("est_cwr_c_min") is not None else "out of range"',
       "print(",
       '    f"Stage 4 generated {len(stage4_out[\'wells\'])} recipes (top well {top_well[\'well_id\']}: "',
-      '    f"glass_score={top_well[\'pred_glass_prob\']:.3f}, CWR={top_well[\'est_cwr_c_min\']} C/min)."',
+      '    f"glass_score={top_well[\'pred_glass_prob\']:.3f}, CWR={top_cwr})."',
       ")",
       "CUSTOM_CPA_WT_PCT = " + Number(pourCpaPct).toFixed(1),
       "CUSTOM_AMIDE_WT_PCT = " + Number(pourAmPct).toFixed(1),
       "CUSTOM_SUGAR_WT_PCT = " + Number(pourSugPct).toFixed(1),
       "CUSTOM_WATER_WT_PCT = " + Number(pourWaterPct).toFixed(1),
-      "if CUSTOM_CPA_WT_PCT + CUSTOM_AMIDE_WT_PCT + CUSTOM_SUGAR_WT_PCT > 0.0:",
+      "if CUSTOM_CPA_WT_PCT + CUSTOM_AMIDE_WT_PCT + CUSTOM_SUGAR_WT_PCT > 0.0 and CUSTOM_WATER_WT_PCT >= 5.0:",
       "    custom_out = score_custom_formulation(",
       "        penetrating_cpa_name=" + pyJsonLiteral(pourCpaName) + ",",
       "        penetrating_cpa_smiles=" + pyJsonLiteral(pourCpaSmi) + ",",
@@ -6391,9 +6440,9 @@
       }
     });
     $("stage1-csv-input").addEventListener("input", function () {
-      const cur = $("stage1-csv-input").value.trim();
-      const demo1 = String(state.demoData.vendorCatalogCsv || "").trim();
-      const demo2 = String(state.demoData.pubchemBenchmarkCsv || "").trim();
+      const cur = normCsv($("stage1-csv-input").value);
+      const demo1 = normCsv(state.demoData.vendorCatalogCsv);
+      const demo2 = normCsv(state.demoData.pubchemBenchmarkCsv);
       if (!cur || (demo1 && cur === demo1) || (demo2 && cur === demo2)) {
         state.userCatalogUploaded = false;
       }

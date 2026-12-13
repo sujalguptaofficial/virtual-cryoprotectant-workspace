@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, Mapping, Sequence
@@ -115,6 +116,22 @@ def validate_mass_balance_wt_pct(
     return round(total, 4)
 
 
+_CAS_CHECKSUM_RE = re.compile(r"^([1-9]\d{1,6})-(\d{2})-(\d)$")
+
+
+def is_valid_cas_number(cas: str | None) -> bool:
+    """Validate CAS Registry Number syntax and modulo-10 check digit."""
+    if not cas:
+        return False
+    m = _CAS_CHECKSUM_RE.match(str(cas).strip())
+    if not m:
+        return False
+    digits = m.group(1) + m.group(2)
+    expected_check = int(m.group(3))
+    checksum = sum(int(ch) * (idx + 1) for idx, ch in enumerate(reversed(digits))) % 10
+    return checksum == expected_check
+
+
 class Stage1FilterRequest(BaseModel):
     """Parameters for Stage 1 RDKit catalog curation."""
 
@@ -125,6 +142,14 @@ class Stage1FilterRequest(BaseModel):
     max_penetrating_logp: float = Field(default=0.5, ge=-10.0, le=5.0)
     min_h_bonds: int = Field(default=1, ge=0, le=20)
     max_extracellular_mw: float = Field(default=600.0, gt=100.0, le=2000.0)
+
+    @model_validator(mode="after")
+    def _check_mw_bounds(self) -> Stage1FilterRequest:
+        if self.max_penetrating_mw > self.max_extracellular_mw:
+            raise ValueError(
+                f"max_penetrating_mw ({self.max_penetrating_mw}) must not exceed max_extracellular_mw ({self.max_extracellular_mw})."
+            )
+        return self
 
 
 def _validate_candidate_smiles_lengths(candidates: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
@@ -207,10 +232,24 @@ class Stage2SolvationRequest(BaseModel):
     def _check_temps(cls, value: list[float]) -> list[float]:
         if not value:
             raise ValueError("At least one temperature in Kelvin is required.")
+        cleaned: list[float] = []
+        seen: set[float] = set()
         for temp in value:
             if not math.isfinite(temp) or temp < 150.0 or temp > 450.0:
                 raise ValueError(f"Temperature {temp} K is outside physical liquid range.")
-        return value
+            rounded = round(float(temp), 2)
+            if rounded not in seen:
+                seen.add(rounded)
+                cleaned.append(rounded)
+        return cleaned
+
+    @model_validator(mode="after")
+    def _check_ternary_sum(self) -> Stage2SolvationRequest:
+        if self.ternary_cpa_wt_pct + self.ternary_amide_wt_pct > 95.0:
+            raise ValueError(
+                "ternary_cpa_wt_pct + ternary_amide_wt_pct must not exceed 95.0 wt% (at least 5.0 wt% water is required)."
+            )
+        return self
 
 
 class SolvationRecord(BaseModel):
@@ -537,7 +576,7 @@ class PlateWellRecommendation(BaseModel):
     viscosity_tier: Literal["low", "moderate", "high", "very_high"] = "low"
     cell_vmin_1step_ratio: float | None = Field(default=None, gt=0.0, le=1.5)
     cell_vmin_protocol_ratio: float | None = Field(default=None, gt=0.0, le=1.5)
-    cell_vmax_washout_ratio: float | None = Field(default=None, gt=0.0, le=3.5)
+    cell_vmax_washout_ratio: float | None = Field(default=None, gt=0.0, le=100.0)
     osmotic_safety_verdict: Literal["safe", "ramp_protects", "osmotic_stress_risk"] = "safe"
     acquisition_score: float
     active_learning_score: float

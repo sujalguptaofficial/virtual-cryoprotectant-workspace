@@ -451,3 +451,245 @@ def test_stage4_hopkins_ranges_baseline_cv_validation_and_2p_accuracy(
     assert mixed_val is None and mixed_src is None
 
 
+def test_final_adversarial_audit_regressions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import numpy as np
+    from fastapi.testclient import TestClient
+    from tests.conftest import make_isolated_app
+    from vcw.cosmo_sac import (
+        SIGMA_GRID,
+        extract_header_vcosmo_a3,
+        ud_profile_for_inchikey,
+    )
+    from vcw.schemas import is_valid_cas_number
+    from vcw.pipeline_al import (
+        parse_formulation_csv,
+        run_active_learning_plate,
+        score_custom_formulation,
+        simulate_cell_osmotic_excursion,
+    )
+    from vcw.stage1_curation import curate_catalog_csv
+    from rdkit import Chem
+    from vcw.stage2_solvation import (
+        _build_orca6_cpcm_input,
+        _orca_geometry_matches_key,
+        _parse_orcacosmo_text,
+        _smiles_from_orcacosmo_atoms,
+    )
+    from vcw.stage3_gromacs import (
+        _sanitize_gmx_log,
+        _subzero_vft_viscosity,
+        _unwrap_molecule_pbc_nm,
+        compute_mixture_rheology_and_tg,
+        simulate_cocktail_md_box,
+    )
+
+    # 1. ORCA parser rejects negative atom counts immediately without hanging, and matches DMSO + 1-center chiral geometry
+    with pytest.raises(ValueError, match="XYZ_FILE"):
+        _parse_orcacosmo_text("x : DFT_CPCM\n#XYZ_FILE\n-3\ncomment\n")
+
+    for label, smi in (("DMSO", "CS(C)=O"), ("MPD", "COCC(O)CO")):
+        _, deck = _build_orca6_cpcm_input(label, label, smi)
+        atoms: list[tuple[str, float, float, float]] = []
+        in_xyz = False
+        for line in deck.splitlines():
+            s = line.strip()
+            if s.startswith("* xyz"):
+                in_xyz = True
+                continue
+            if in_xyz:
+                if s == "*":
+                    break
+                parts = s.split()
+                atoms.append((parts[0], float(parts[1]), float(parts[2]), float(parts[3])))
+        geom_smi = _smiles_from_orcacosmo_atoms(atoms)
+        assert geom_smi is not None
+        assert _orca_geometry_matches_key(geom_smi, Chem.MolFromSmiles(smi))
+
+    # 2. UD-2017 header volume parser, CAS checksum, and protonation/diastereomer-safe InChIKey resolution
+    assert is_valid_cas_number("67-68-5")
+    assert not is_valid_cas_number("107-21-2")
+    assert extract_header_vcosmo_a3('# meta: {"volume [A^3]": 123.45, "area [A^2]": 150.0}\n0.0 1.0\n') == pytest.approx(123.45)
+
+    vt_dir = tmp_path / "profiles" / "VT2005"
+    vt_dir.mkdir(parents=True)
+    (vt_dir / "Sigma_Profile_Database_Index_v2.txt").write_text(
+        "Index no.\tFormula\tCompound Name\tCAS-Number\tVcosmo, A3\n1\tH2O\tWATER\t7732-18-5\t25.7\n",
+        encoding="utf-8",
+    )
+    ud_dir = tmp_path / "profiles" / "UD" / "sigma"
+    ud_dir.mkdir(parents=True)
+    grid_body = "\n".join(
+        f"{s:.3f} {100.0 if abs(float(s)) < 1e-6 else 0.0:.4f}" for s in SIGMA_GRID
+    )
+    (vt_dir / "VT2005-0001-PROF.txt").write_text(grid_body, encoding="utf-8")
+    sample_sigma = f'# meta: {{"volume [A^3]": 90.0}}\n{grid_body}\n'
+    (ud_dir / "QGZKDVFQNNGYKY-UHFFFAOYSA-N.sigma").write_text(sample_sigma, encoding="utf-8")
+    (ud_dir / "FBPFZTCFMRRESA-JGWLITMVSA-N.sigma").write_text(sample_sigma, encoding="utf-8")
+    (ud_dir / "PUPZLCDOIYMWBV-BYPYZUCNSA-N.sigma").write_text(sample_sigma, encoding="utf-8")
+    # Confirm neutral NH3 (-N) resolves, while [NH4+] (-O) is rejected
+    assert ud_profile_for_inchikey("QGZKDVFQNNGYKY-UHFFFAOYSA-N", vt_dir) is not None
+    assert ud_profile_for_inchikey("QGZKDVFQNNGYKY-UHFFFAOYSA-O", vt_dir) is None
+    # D-Mannitol must NOT cross-match diastereomeric D-Sorbitol
+    assert (
+        ud_profile_for_inchikey(
+            "FBPFZTCFMRRESA-KVTDHHQDSA-N",
+            vt_dir,
+            enantiomer_inchikey="FBPFZTCFMRRESA-NQXXGFSBSA-N",
+            allow_flat_fallback=False,
+        )
+        is None
+    )
+    # Enantiomeric (S)-1,3-butanediol matches (R)-1,3-butanediol cleanly
+    enan_match = ud_profile_for_inchikey(
+        "PUPZLCDOIYMWBV-SCSAIBSYSA-N",
+        vt_dir,
+        enantiomer_inchikey="PUPZLCDOIYMWBV-BYPYZUCNSA-N",
+        allow_flat_fallback=True,
+    )
+    assert enan_match is not None
+
+    # 3. Stage 1 curation edge cases + bundled catalog invariants
+    edge_csv = (
+        "catalog_id,chemical_name,smiles,cas_number\n"
+        "C1,=CMD|'/C calc'!A0,OCCO,107-21-2\n"
+        "C1,Imidic formamide,OC=N,\n"
+        "C2,Multi-token leak,OCCO C1OC1,\n"
+        "C3,Molecular hydrogen,[H][H],\n"
+        "C4,Enol glyceraldehyde,OC=C(O)CO,\n"
+        "C5,DL-Glyceraldehyde,O=CC(O)CO,\n"
+        "C6,Deuterated formamide,[2H]C(=O)N,\n"
+    )
+    s1 = curate_catalog_csv(edge_csv, min_h_bonds=0)
+    retained_names = {r["chemical_name"]: r for r in s1["candidates"]}
+    quarantined_by_name = {r["chemical_name"]: r for r in s1["quarantined"]}
+    assert "OC=N" not in {r["canonical_smiles"] for r in s1["candidates"]}
+    assert retained_names["Imidic formamide"]["canonical_smiles"] == "NC=O"
+    assert retained_names["Imidic formamide"]["catalog_id"] != retained_names["=CMD|'/C calc'!A0"]["catalog_id"]
+    assert retained_names["=CMD|'/C calc'!A0"]["cas_number"] is None
+    assert "\nC1,'=CMD" in s1["clean_csv"] or ",'=CMD" in s1["clean_csv"]
+    assert "Deuterated formamide" in retained_names
+    assert quarantined_by_name["Multi-token leak"]["reason_code"] == "INVALID_SMILES"
+    assert quarantined_by_name["Multi-token leak"]["matched_rule"] == "VCW:SingleTokenSmiles"
+    assert quarantined_by_name["Molecular hydrogen"]["reason_code"] == "INVALID_SMILES"
+    assert quarantined_by_name["Molecular hydrogen"]["matched_rule"] == "VCW:MinHeavyAtoms"
+    assert quarantined_by_name["Enol glyceraldehyde"]["reason_code"] == "REACTIVE_ALDEHYDE"
+    assert quarantined_by_name["DL-Glyceraldehyde"]["reason_code"] == "REACTIVE_ALDEHYDE"
+    with pytest.raises(ValueError, match="max_penetrating_mw"):
+        curate_catalog_csv("chemical_name,smiles\nEG,OCCO\n", max_penetrating_mw=300.0, max_extracellular_mw=200.0)
+
+    s1_demo = curate_catalog_csv((REPO_ROOT / "data" / "demo_vendor_catalog.csv").read_text(encoding="utf-8"))
+    assert len(s1_demo["candidates"]) == 11 and len(s1_demo["quarantined"]) == 11
+    s1_pub = curate_catalog_csv((REPO_ROOT / "data" / "pubchem_cryo_benchmark.csv").read_text(encoding="utf-8"))
+    assert len(s1_pub["candidates"]) == 25 and len(s1_pub["quarantined"]) == 7
+
+    # 4. Stage 2 API rejects salts/ions and ternary mass > 95% with clean 422
+    ctx = make_isolated_app(tmp_path, monkeypatch)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+    for bad_smi in ["[Na+].[Cl-]", "[NH4+]", "OCCO C1OC1"]:
+        res_bad = client.post(
+            "/api/pipeline/stage2",
+            json={"candidates": [{"catalog_id": "X1", "chemical_name": "Bad", "canonical_smiles": bad_smi}]},
+        )
+        assert res_bad.status_code == 422
+    res_tern = client.post(
+        "/api/pipeline/stage2",
+        json={
+            "candidates": [{"catalog_id": "C1", "chemical_name": "DMSO", "canonical_smiles": "CS(C)=O"}],
+            "ternary_cpa_wt_pct": 60.0,
+            "ternary_amide_wt_pct": 50.0,
+        },
+    )
+    assert res_tern.status_code == 422
+
+    # 5. Stage 3 VFT sub-zero monotonicity & pole guard, dilute water cap, PBC bond unwrap, and log scrubbing
+    assert _subzero_vft_viscosity(100.0, 298.15 / 0.77, 253.15) >= 100.0
+    prev_eta253 = 0.0
+    for wt in (40.0, 60.0, 75.0, 85.0, 92.0, 95.0):
+        rheo = compute_mixture_rheology_and_tg(
+            [("OCC1OC(OC2C(O)C(O)C(O)OC2CO)C(O)C(O)C1O", wt)],
+            round(100.0 - wt, 2),
+        )
+        eta25 = float(rheo["est_viscosity_298k_mpas"])
+        eta_m20 = float(rheo["est_viscosity_253k_mpas"])
+        assert eta_m20 >= eta25
+        assert eta_m20 >= prev_eta253
+        prev_eta253 = eta_m20
+
+    dilute_box = simulate_cocktail_md_box(
+        penetrating_cpa_name="None",
+        penetrating_cpa_pct=0.0,
+        extracellular_sugar_name="D-Raffinose",
+        extracellular_sugar_smiles="OCC1OC(OCC2OC(OC3(CO)OC(CO)C(O)C3O)C(O)C(O)C2O)C(O)C(O)C1O",
+        extracellular_sugar_pct=0.1,
+        run_gmx_md=False,
+    )
+    assert dilute_box["box_nm"] <= 4.5
+    assert dilute_box["target_molecule_counts"]["TIP4P/Ice H2O"] <= 4000
+
+    wrapped_coords = np.array([[0.05, 1.0, 1.0], [2.93, 1.0, 1.0]], dtype=float)
+    unwrapped = _unwrap_molecule_pbc_nm(wrapped_coords, [(0, 1)], 3.0)
+    assert float(np.linalg.norm(unwrapped[1] - unwrapped[0])) == pytest.approx(0.12, abs=1e-6)
+
+    scrubbed = _sanitize_gmx_log("Error in /private/tmp/gmx_xyz/topol.top\nHardware detected on host SecretMac.local:\n")
+    assert "/private/tmp" not in scrubbed and "SecretMac" not in scrubbed
+
+    # 6. Stage 4 high-wt% washout schema, pre-round mass balance, structure-based 2P Ps, and grouped CV anti-leakage
+    high_gly = score_custom_formulation(
+        penetrating_cpa_name="Glycerol",
+        penetrating_cpa_smiles="OCC(O)CO",
+        penetrating_cpa_pct=80.0,
+        water_pct=20.0,
+    )
+    assert high_gly["well"]["cell_vmax_washout_ratio"] > 3.5
+
+    quarter_pct = score_custom_formulation(
+        penetrating_cpa_name="Dimethyl sulfoxide",
+        penetrating_cpa_smiles="CS(C)=O",
+        penetrating_cpa_pct=20.25,
+        amide_modulator_name="Formamide",
+        amide_modulator_smiles="NC=O",
+        amide_modulator_pct=15.25,
+        extracellular_sugar_name="D-(+)-Trehalose",
+        extracellular_sugar_smiles="OCC1OC(OC2C(O)C(O)C(O)OC2CO)C(O)C(O)C1O",
+        extracellular_sugar_pct=10.25,
+        water_pct=54.25,
+    )
+    qw = quarter_pct["well"]
+    assert (
+        qw["penetrating_cpa_pct"] + qw["amide_modulator_pct"] + qw["extracellular_sugar_pct"] + qw["water_pct"]
+    ) == pytest.approx(100.0, abs=0.05)
+
+    ex_pen_slot = simulate_cell_osmotic_excursion({"penetrating_cpa_smiles": "CS(C)=O", "penetrating_cpa_pct": 40.0, "water_pct": 60.0})
+    ex_sug_slot = simulate_cell_osmotic_excursion({"extracellular_sugar_smiles": "CS(C)=O", "extracellular_sugar_pct": 40.0, "water_pct": 60.0})
+    assert ex_pen_slot["cell_vmin_1step_ratio"] == pytest.approx(ex_sug_slot["cell_vmin_1step_ratio"], abs=1e-6)
+    assert ex_pen_slot["penetrating_molality_mol_kg"] == pytest.approx(ex_sug_slot["penetrating_molality_mol_kg"], abs=1e-6)
+
+    tre_in_pen = simulate_cell_osmotic_excursion(
+        {
+            "penetrating_cpa_smiles": "OCC1OC(OC2C(O)C(O)C(O)OC2CO)C(O)C(O)C1O",
+            "penetrating_cpa_pct": 40.0,
+            "water_pct": 60.0,
+        }
+    )
+    assert tre_in_pen["penetrating_molality_mol_kg"] == 0.0
+
+    # Replicate-well pure-noise compositions must be grouped together in CV so out-of-fold AUC cannot leak to ~0.99
+    rep_lines = ["well_id,penetrating_cpa_name,penetrating_cpa_smiles,penetrating_cpa_pct,water_pct,state"]
+    w_idx = 1
+    for c_idx in range(12):
+        pct = 15.0 + 3.0 * c_idx
+        state = "glass" if (c_idx % 2 == 0) else "ice"
+        for _ in range(4):
+            rep_lines.append(f"W{w_idx},Dimethyl sulfoxide,CS(C)=O,{pct:.1f},{100.0 - pct:.1f},{state}")
+            w_idx += 1
+    rep_res = run_active_learning_plate(
+        uploaded_plate_csv="\n".join(rep_lines) + "\n",
+    )
+    assert rep_res["cv_metrics"]["n_unique_compositions"] == 12
+    assert float(rep_res["cv_metrics"]["oof_roc_auc"]) < 0.85
+
+
+

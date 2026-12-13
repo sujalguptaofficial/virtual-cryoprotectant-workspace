@@ -86,8 +86,7 @@ SMILES_TO_CAS: dict[str, str] = {
     "CN1CCCC1=O": "872-50-4",
     "O=S1(=O)CCCC1": "126-33-0",
     "OC[C@@H](O)[C@@H](O)[C@H](O)[C@@H](O)CO": "50-70-4",
-    "OC[C@H](O)[C@@H](O)[C@H](O)[C@H](O)CO": "50-70-4",
-    "OCC(O)C(O)C(O)C(O)CO": "50-70-4",
+    "OC[C@@H](O)[C@H](O)[C@@H](O)[C@@H](O)CO": "50-70-4",
     "OCC(CO)(CO)CO": "115-77-5",
     "NCCO": "141-43-5",
     "OCCNCCO": "111-42-2",
@@ -251,9 +250,19 @@ def load_vt2005_index(vt2005_dir: Path | str | None = None) -> dict[str, dict[st
 
 
 def extract_header_vcosmo_a3(text: str) -> float | None:
-    """Read an optional '# v_cosmo_a3: <float>' comment header from an uploaded profile."""
-    for line in text.splitlines():
-        match = _VCOSMO_COMMENT_RE.match(line.strip())
+    """Read an optional '# v_cosmo_a3: <float>' or UD-2017 '# meta: {\"volume [A^3]\": ...}' comment header."""
+    for line in text.splitlines()[:16]:
+        stripped = line.strip()
+        if stripped.startswith("# meta:"):
+            try:
+                meta_obj = json.loads(stripped.split("# meta:", 1)[1].strip())
+                if isinstance(meta_obj, dict) and meta_obj.get("volume [A^3]") is not None:
+                    vol_val = float(meta_obj["volume [A^3]"])
+                    if math.isfinite(vol_val) and vol_val > 0.0:
+                        return vol_val
+            except (ValueError, TypeError, json.JSONDecodeError):
+                pass
+        match = _VCOSMO_COMMENT_RE.match(stripped)
         if match:
             val = float(match.group(1))
             if math.isfinite(val) and val > 0.0:
@@ -347,10 +356,12 @@ def profile_for_smiles(
     cas_hint: str | None = None,
 ) -> SigmaProfile | None:
     """Return the external VT-2005 profile for a canonical SMILES (or validated CAS hint), or None when unavailable."""
+    from vcw.schemas import is_valid_cas_number
+
     cas = SMILES_TO_CAS.get(canonical_smiles)
     if not cas and cas_hint:
         cleaned_cas = str(cas_hint).strip()
-        if re.match(r"^\d{2,7}-\d{2}-\d$", cleaned_cas):
+        if is_valid_cas_number(cleaned_cas):
             cas = CAS_SYNONYM_TO_VT2005.get(cleaned_cas, cleaned_cas)
     if not cas:
         return None
@@ -452,6 +463,8 @@ def ud_profile_for_inchikey(
     name_hint: str = "",
     cas_hint: str = "",
     formula_hint: str = "",
+    enantiomer_inchikey: str = "",
+    allow_flat_fallback: bool | None = None,
 ) -> SigmaProfile | None:
     """Resolve a Mullins-averaged 51-point DMol3 sigma profile by InChIKey from sibling profiles/UD/sigma."""
     clean_ik = str(inchikey or "").strip().upper()
@@ -460,16 +473,37 @@ def ud_profile_for_inchikey(
     ud_dir = resolve_ud_sigma_dir(vt2005_dir)
     if ud_dir is None:
         return None
+    ik_parts = clean_ik.split("-")
+    block, mid_block, prot_flag = ik_parts[0], ik_parts[1], ik_parts[2]
     target = ud_dir / f"{clean_ik}.sigma"
     stereo_agnostic = False
     if not target.is_file():
-        block = clean_ik.split("-", 1)[0]
-        block_matches = _ud_first_block_index(str(ud_dir)).get(block, ())
-        if len(block_matches) == 1:
-            target = ud_dir / block_matches[0]
+        clean_enant = str(enantiomer_inchikey or "").strip().upper()
+        if (
+            clean_enant
+            and clean_enant != clean_ik
+            and re.match(r"^[A-Z]{14}-[A-Z]{10}-[A-Z]$", clean_enant)
+            and clean_enant.endswith(f"-{prot_flag}")
+            and (ud_dir / f"{clean_enant}.sigma").is_file()
+        ):
+            target = ud_dir / f"{clean_enant}.sigma"
             stereo_agnostic = True
         else:
-            return None
+            flat_permitted = (mid_block == "UHFFFAOYSA") if allow_flat_fallback is None else (
+                bool(allow_flat_fallback) and mid_block == "UHFFFAOYSA"
+            )
+            if not flat_permitted:
+                return None
+            block_matches = [
+                fname
+                for fname in _ud_first_block_index(str(ud_dir)).get(block, ())
+                if Path(fname).stem.upper().endswith(f"-{prot_flag}")
+            ]
+            if len(block_matches) == 1:
+                target = ud_dir / block_matches[0]
+                stereo_agnostic = True
+            else:
+                return None
     try:
         st = target.stat()
         return _parse_ud_sigma_file_cached(

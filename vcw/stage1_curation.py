@@ -16,11 +16,13 @@ import rdkit
 from rdkit import Chem, RDLogger
 from rdkit.Chem import AllChem, Descriptors, FilterCatalog, rdDepictor, rdMolDescriptors
 from rdkit.Chem.Draw import rdMolDraw2D
+from rdkit.Chem.MolStandardize import rdMolStandardize
 
 from vcw.schemas import (
     CuratedCandidate,
     DataOrigin,
     QuarantinedCompound,
+    is_valid_cas_number,
     sha256_text,
 )
 from vcw.system_preflight import resolve_data_dir
@@ -36,17 +38,65 @@ _PEROXIDE_SMARTS = Chem.MolFromSmarts("[OX2][OX2]")
 _EPOXIDE_SMARTS = Chem.MolFromSmarts("C1OC1")
 _AZIRIDINE_SMARTS = Chem.MolFromSmarts("[NX3]1[CX4][CX4]1")
 _ACYL_HALIDE_SMARTS = Chem.MolFromSmarts("[CX3](=O)[F,Cl,Br,I]")
-_ALDEHYDE_SMARTS = Chem.MolFromSmarts("[CX3H1](=O)[#6,#1]")
-_FORMALDEHYDE_SMARTS = Chem.MolFromSmarts("[CH2X3]=[OX1]")
+_ALDEHYDE_SMARTS = Chem.MolFromSmarts("[CX3;$([CX3]=[OX1]);!$([CX3](=[OX1])([#6])[#6]);!$([CX3](=[OX1])[!#6;!#1])]")
+_TERMINAL_ENOL_SMARTS = Chem.MolFromSmarts("[CX3;!a]=[CX3;!a;H1,H2][OX2H1]")
 _MICHAEL_ACCEPTOR_SMARTS = Chem.MolFromSmarts("[CX3]=[CX3][CX3]=[OX1]")
 _ANHYDRIDE_SMARTS = Chem.MolFromSmarts("[CX3](=O)[OX2][CX3](=O)")
 _ISOCYANATE_SMARTS = Chem.MolFromSmarts("[NX2]=[CX2]=[OX1,SX1]")
 _ALLOWED_ATOMIC_NUMS = frozenset({1, 6, 7, 8, 9, 15, 16, 17, 35, 53})
 _DIPOLAR_SULFOXIDE_RXN = AllChem.ReactionFromSmarts("[#16+1;X3:1]([#8-1;X1:2])>>[#16+0:1]=[#8+0:2]")
-_CAS_RE = re.compile(r"^\d{2,7}-\d{2}-\d$")
+_DIPOLAR_SULFOXIDE_QUERY = Chem.MolFromSmarts("[#16+1;X3]([#8-1;X1])")
 _SMILES_COLUMN_NAMES = frozenset({"smiles", "canonical_smiles", "raw_smiles"})
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 _PAINS_CATALOG: FilterCatalog.FilterCatalog | None = None
+_TAUTOMER_ENUMERATOR: rdMolStandardize.TautomerEnumerator | None = None
+
+
+def _get_tautomer_enumerator() -> rdMolStandardize.TautomerEnumerator:
+    """Build and cache a stereo-preserving RDKit tautomer canonicalizer once per process."""
+    global _TAUTOMER_ENUMERATOR
+    if _TAUTOMER_ENUMERATOR is None:
+        te = rdMolStandardize.TautomerEnumerator()
+        te.SetRemoveSp3Stereo(False)
+        te.SetRemoveBondStereo(False)
+        te.SetMaxTautomers(64)
+        te.SetMaxTransforms(64)
+        _TAUTOMER_ENUMERATOR = te
+    return _TAUTOMER_ENUMERATOR
+
+
+def normalize_dipolar_sulfoxides(mol: Chem.Mol) -> Chem.Mol:
+    """Convert dipolar [S+][O-] sulfoxide representations to neutral S=O across all groups."""
+    if _DIPOLAR_SULFOXIDE_RXN is None or _DIPOLAR_SULFOXIDE_QUERY is None:
+        return mol
+    cur = mol
+    max_iters = max(1, int(cur.GetNumHeavyAtoms()))
+    for _ in range(max_iters):
+        if not cur.HasSubstructMatch(_DIPOLAR_SULFOXIDE_QUERY):
+            break
+        try:
+            prods = _DIPOLAR_SULFOXIDE_RXN.RunReactants((cur,))
+            if not prods or not prods[0]:
+                break
+            nxt = prods[0][0]
+            Chem.SanitizeMol(nxt)
+            cur = nxt
+        except Exception:
+            break
+    return cur
+
+
+def _sanitize_csv_cell(val: Any) -> Any:
+    """Neutralize spreadsheet formula/DDE prefixes on string cells while preserving numbers."""
+    if val is None:
+        return ""
+    if isinstance(val, (int, float)):
+        return val
+    s = str(val)
+    if s.lstrip(" ").startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + s
+    return s
 
 
 def _get_pains_catalog() -> FilterCatalog.FilterCatalog:
@@ -94,9 +144,21 @@ def curate_catalog_csv(
     """Stream and curate a chemical catalog CSV into penetrating and extracellular protectants."""
     if not isinstance(csv_text, str) or not csv_text.strip():
         raise ValueError("Catalog CSV text is empty.")
+    if (
+        not math.isfinite(float(max_penetrating_mw))
+        or not math.isfinite(float(max_penetrating_logp))
+        or not math.isfinite(float(max_extracellular_mw))
+        or float(max_penetrating_mw) <= 0.0
+        or int(min_h_bonds) < 0
+    ):
+        raise ValueError("Stage 1 physicochemical bounds must be finite positive numbers.")
+    if float(max_penetrating_mw) > float(max_extracellular_mw):
+        raise ValueError(
+            f"max_penetrating_mw ({max_penetrating_mw}) must not exceed max_extracellular_mw ({max_extracellular_mw})."
+        )
 
     input_sha256 = sha256_text(csv_text)
-    normalized_text = csv_text.lstrip("\ufeff")
+    normalized_text = csv_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     delimiter = ","
     sample = normalized_text[:4096]
     if sample.strip():
@@ -122,9 +184,12 @@ def curate_catalog_csv(
         raise ValueError("CSV needs a 'smiles' column.")
 
     pains_catalog = _get_pains_catalog()
+    tautomer_enum = _get_tautomer_enumerator()
     seen_smiles: dict[str, str] = {}
     seen_inchikeys: dict[str, str] = {}
-    quarantined_by_id: dict[str, str] = {}
+    quarantined_by_smiles: dict[str, str] = {}
+    quarantined_by_ik: dict[str, str] = {}
+    used_catalog_ids: set[str] = set()
 
     candidates: list[dict[str, Any]] = []
     quarantined: list[dict[str, Any]] = []
@@ -142,6 +207,8 @@ def curate_catalog_csv(
             "LogP <= -1.00, TPSA >= 90.0 A^2"
         ),
     ]
+
+    cur_inchikey: str | None = None
 
     def record_quarantine(
         row_num: int,
@@ -164,7 +231,10 @@ def curate_catalog_csv(
             matched_rule=rule,
         )
         quarantined.append(item.model_dump(mode="json"))
-        quarantined_by_id.setdefault(cat_id, code)
+        if can_smi:
+            quarantined_by_smiles.setdefault(can_smi, code)
+        if cur_inchikey:
+            quarantined_by_ik.setdefault(cur_inchikey, code)
         reason_counts[code] = reason_counts.get(code, 0) + 1
         console_lines.append(
             f"[QUARANTINED] row {row_num:03d} | {cat_id} ({chem_name}) -> {code} [{rule}] | {detail}"
@@ -176,15 +246,20 @@ def curate_catalog_csv(
         raise ValueError(f"Malformed or oversized CSV field: {exc}") from exc
 
     for idx, row in enumerate(rows_list, start=1):
+        cur_inchikey = None
         if not any(v is not None and str(v).strip() for v in row.values()):
             continue
         total_rows += 1
 
-        cat_id = _pick_column(row, ("catalog_id", "compound_id", "id"), default=f"ROW_{idx:04d}")
-        chem_name = _pick_column(row, ("chemical_name", "name", "compound_name"), default=f"Compound {idx}")
+        raw_cat_id = _pick_column(row, ("catalog_id", "compound_id", "id"), default=f"ROW_{idx:04d}")
+        cat_id = raw_cat_id
+        if cat_id in used_catalog_ids:
+            cat_id = f"{raw_cat_id}_R{idx:03d}"
+        used_catalog_ids.add(cat_id)
+        chem_name = re.sub(r"[\r\n]+", " ", _pick_column(row, ("chemical_name", "name", "compound_name"), default=f"Compound {idx}")).strip()
         raw_smiles = _pick_column(row, ("smiles", "canonical_smiles", "raw_smiles"), default="")
         raw_cas = _pick_column(row, ("cas_number", "cas", "cas_rn"), default="")
-        cas_val = raw_cas if (raw_cas and _CAS_RE.match(raw_cas)) else None
+        cas_val = raw_cas if (raw_cas and is_valid_cas_number(raw_cas)) else None
         raw_price = _pick_column(row, ("price_usd_per_100g", "price_usd", "price"), default="")
 
         price_val: float | None = None
@@ -222,6 +297,19 @@ def curate_catalog_csv(
             )
             continue
 
+        if any(ch.isspace() for ch in raw_smiles):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                None,
+                "INVALID_SMILES",
+                "SMILES contains internal whitespace or multiple space-separated tokens.",
+                "VCW:SingleTokenSmiles",
+            )
+            continue
+
         mol = Chem.MolFromSmiles(raw_smiles)
         if mol is None or mol.GetNumAtoms() == 0:
             record_quarantine(
@@ -237,6 +325,18 @@ def curate_catalog_csv(
             continue
 
         heavy_count = int(mol.GetNumHeavyAtoms())
+        if heavy_count < 1:
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                None,
+                "INVALID_SMILES",
+                "Contains no heavy atoms; submit organic solutes with at least 1 heavy atom.",
+                "VCW:MinHeavyAtoms",
+            )
+            continue
         if heavy_count > 100:
             record_quarantine(
                 idx,
@@ -250,13 +350,20 @@ def curate_catalog_csv(
             )
             continue
 
-        if _DIPOLAR_SULFOXIDE_RXN is not None:
+        mol = normalize_dipolar_sulfoxides(mol)
+        input_has_aldehyde_or_enol = bool(
+            (_ALDEHYDE_SMARTS is not None and mol.HasSubstructMatch(_ALDEHYDE_SMARTS))
+            or (_TERMINAL_ENOL_SMARTS is not None and mol.HasSubstructMatch(_TERMINAL_ENOL_SMARTS))
+        )
+        if (
+            not input_has_aldehyde_or_enol
+            and len(Chem.GetMolFrags(mol)) == 1
+            and Chem.GetFormalCharge(mol) == 0
+            and not any(a.GetNumRadicalElectrons() > 0 for a in mol.GetAtoms())
+            and all(int(a.GetAtomicNum()) in _ALLOWED_ATOMIC_NUMS for a in mol.GetAtoms())
+        ):
             try:
-                prods = _DIPOLAR_SULFOXIDE_RXN.RunReactants((mol,))
-                if prods and prods[0]:
-                    norm_mol = prods[0][0]
-                    Chem.SanitizeMol(norm_mol)
-                    mol = norm_mol
+                mol = tautomer_enum.Canonicalize(mol)
             except Exception:
                 pass
 
@@ -265,11 +372,12 @@ def curate_catalog_csv(
             inchikey = Chem.MolToInchiKey(mol) or f"SMI-{sha256_text(canonical_smiles)[:20]}"
         except Exception:
             inchikey = f"SMI-{sha256_text(canonical_smiles)[:20]}"
+        cur_inchikey = inchikey
 
         # Step 1: Deduplicate identical molecular graphs across vendor synonyms
         if canonical_smiles in seen_smiles or inchikey in seen_inchikeys:
             first_id = seen_smiles.get(canonical_smiles) or seen_inchikeys.get(inchikey, "earlier_row")
-            prior_quarantine = quarantined_by_id.get(first_id)
+            prior_quarantine = quarantined_by_smiles.get(canonical_smiles) or quarantined_by_ik.get(inchikey)
             dup_detail = (
                 f"Identical canonical structure already quarantined under {first_id} ({prior_quarantine})."
                 if prior_quarantine
@@ -285,6 +393,7 @@ def curate_catalog_csv(
                 dup_detail,
                 "CanonicalSMILES+InChIKey",
             )
+            quarantined_by_ik.setdefault(inchikey, "DUPLICATE_STRUCTURE")
             continue
 
         seen_smiles[canonical_smiles] = cat_id
@@ -384,8 +493,10 @@ def curate_catalog_csv(
             )
             continue
 
-        if (_ALDEHYDE_SMARTS is not None and mol.HasSubstructMatch(_ALDEHYDE_SMARTS)) or (
-            _FORMALDEHYDE_SMARTS is not None and mol.HasSubstructMatch(_FORMALDEHYDE_SMARTS)
+        if (
+            input_has_aldehyde_or_enol
+            or (_ALDEHYDE_SMARTS is not None and mol.HasSubstructMatch(_ALDEHYDE_SMARTS))
+            or (_TERMINAL_ENOL_SMARTS is not None and mol.HasSubstructMatch(_TERMINAL_ENOL_SMARTS))
         ):
             record_quarantine(
                 idx,
@@ -395,8 +506,9 @@ def curate_catalog_csv(
                 canonical_smiles,
                 "REACTIVE_ALDEHYDE",
                 "Contains free aldehyde group prone to Schiff-base protein cross-linking in cells.",
-                "SMARTS:[CX3H1](=O)[#6,#1]|[CH2X3]=[OX1]",
+                "SMARTS:[CX3]=[OX1] aldehyde",
             )
+            quarantined_by_ik.setdefault(inchikey, "REACTIVE_ALDEHYDE")
             continue
 
         if _MICHAEL_ACCEPTOR_SMARTS is not None and mol.HasSubstructMatch(_MICHAEL_ACCEPTOR_SMARTS):
@@ -542,7 +654,9 @@ def curate_catalog_csv(
     clean_writer = csv.DictWriter(clean_buf, fieldnames=clean_fields, lineterminator="\n")
     clean_writer.writeheader()
     for cand in candidates:
-        clean_writer.writerow({k: ("" if cand.get(k) is None else cand.get(k, "")) for k in clean_fields})
+        clean_writer.writerow(
+            {k: ("" if cand.get(k) is None else _sanitize_csv_cell(cand.get(k, ""))) for k in clean_fields}
+        )
 
     quar_buf = io.StringIO()
     quar_fields = [
@@ -558,7 +672,7 @@ def curate_catalog_csv(
     quar_writer = csv.DictWriter(quar_buf, fieldnames=quar_fields, lineterminator="\n")
     quar_writer.writeheader()
     for qrow in quarantined:
-        quar_writer.writerow({k: qrow.get(k, "") for k in quar_fields})
+        quar_writer.writerow({k: _sanitize_csv_cell(qrow.get(k, "")) for k in quar_fields})
 
     console_lines.append(
         f"=== Summary: {len(candidates)}/{total_rows} retained "
