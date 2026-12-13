@@ -824,8 +824,15 @@ def test_dynamic_live_stage_scripts_and_manual_tab_carryover_execution(
         if (!scripts[key].includes("MAX_PENETRATING_MW = 200.0")) process.exit(20 + i);
       }}
 
-      // 4. Return to Stage 1, edit MW 200 -> 90 WITHOUT clicking Execute yet, and manually click top Stage 04 tab!
+      // 4. Return to Stage 1 while pubchem_cryo_benchmark.csv is active in Stage 4:
+      //    mutating Stage 1 MW is blocked (reverting to 200.0 and naming 'pubchem_cryo_benchmark.csv' in 'Stage 4') until Start new run is clicked!
       stageTabBtns[0].click();
+      elements["s1-max-pen-mw"].value = "90.0";
+      elements["s1-max-pen-mw"].listeners.change();
+      if (elements["s1-max-pen-mw"].value !== "200.0") process.exit(24);
+      if (!elements["status-banner"].textContent.includes("pubchem_cryo_benchmark.csv")) process.exit(26);
+      elements["btn-new-project-stage1"].click();
+      await elements["btn-load-pubchem-catalog"].click();
       elements["s1-max-pen-mw"].value = "90.0";
       elements["s1-max-pen-mw"].listeners.change();
       stageTabBtns[3].click();

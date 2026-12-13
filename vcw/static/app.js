@@ -80,6 +80,9 @@
       literatureVitrificationCsv: ""
     },
     userCatalogUploaded: false,
+    uploadedCatalogFilename: "",
+    activeDatasetName: "",
+    committedStage1Inputs: null,
     userPlateUploaded: false,
     activeTab: "stage1",
     busyTask: null,
@@ -395,6 +398,109 @@
   function notifyWorkflowBlock(_title, message) {
     hideDemoSampleToast();
     showBanner(message, "error");
+  }
+
+  const STAGE1_LOCK_FIELD_IDS = [
+    "stage1-csv-input",
+    "s1-max-pen-mw",
+    "s1-max-logp",
+    "s1-min-hbonds",
+    "s1-max-extra-mw"
+  ];
+
+  function captureStage1Fields() {
+    const fields = {};
+    STAGE1_LOCK_FIELD_IDS.forEach(function (id) {
+      const el = $(id);
+      if (el) fields[id] = String(el.value ?? "");
+    });
+    return {
+      fields: fields,
+      userCatalogUploaded: Boolean(state.userCatalogUploaded),
+      uploadedCatalogFilename: String(state.uploadedCatalogFilename || "")
+    };
+  }
+
+  function restoreCommittedStage1Fields() {
+    const snap = state.committedStage1Inputs;
+    if (!snap || !snap.fields) return;
+    STAGE1_LOCK_FIELD_IDS.forEach(function (id) {
+      const el = $(id);
+      if (el && Object.prototype.hasOwnProperty.call(snap.fields, id)) {
+        el.value = snap.fields[id];
+      }
+    });
+    state.userCatalogUploaded = Boolean(snap.userCatalogUploaded);
+    state.uploadedCatalogFilename = String(snap.uploadedCatalogFilename || "");
+    syncStage1CatalogButtons();
+  }
+
+  function resolveCurrentStage1DatasetName() {
+    if (state.userCatalogUploaded && state.uploadedCatalogFilename) {
+      return String(state.uploadedCatalogFilename);
+    }
+    const inputEl = $("stage1-csv-input");
+    const cur = normCsv((inputEl && inputEl.value) || "");
+    const demo1 = normCsv(state.demoData.vendorCatalogCsv);
+    const demo2 = normCsv(state.demoData.pubchemBenchmarkCsv);
+    if (!state.userCatalogUploaded && cur && demo2 && cur === demo2) {
+      return "pubchem_cryo_benchmark.csv";
+    }
+    if (!state.userCatalogUploaded && (!cur || (demo1 && cur === demo1))) {
+      return "demo_vendor_catalog.csv";
+    }
+    return "custom Stage 1 catalog CSV";
+  }
+
+  function activeDatasetLabel() {
+    return String(state.activeDatasetName || resolveCurrentStage1DatasetName() || "demo_vendor_catalog.csv");
+  }
+
+  function furthestDownstreamStageNum() {
+    if (state.stage4Result && Array.isArray(state.stage4Result.wells) && state.stage4Result.wells.length > 0) {
+      return 4;
+    }
+    if ((state.stage3Result && getStage3Records().length > 0) || Boolean(state.stage3CocktailResult)) {
+      return 3;
+    }
+    if (state.stage2Result && getStage2Records().length > 0) {
+      return 2;
+    }
+    return 0;
+  }
+
+  function blockIfStageLockedByDownstream(stageNum) {
+    const furthest = furthestDownstreamStageNum();
+    if (stageNum === 1 && furthest >= 2) {
+      restoreCommittedStage1Fields();
+      const dsName = activeDatasetLabel();
+      const stageLbl = "Stage " + furthest;
+      notifyWorkflowBlock(
+        "Dataset active in " + stageLbl,
+        "Dataset '" + dsName + "' is currently active in " + stageLbl +
+          ". You cannot execute or load another dataset in Stage 1 right now; complete the stages or click 'Start new run' above to use a new dataset."
+      );
+      return true;
+    }
+    if (stageNum === 2 && furthest >= 3) {
+      const dsName = activeDatasetLabel();
+      const stageLbl = "Stage " + furthest;
+      notifyWorkflowBlock(
+        "Dataset active in " + stageLbl,
+        "Dataset '" + dsName + "' has already advanced to " + stageLbl +
+          ". Complete the stages or click 'Start new run' in Stage 1 to start a fresh run."
+      );
+      return true;
+    }
+    if (stageNum === 3 && furthest >= 4) {
+      const dsName = activeDatasetLabel();
+      notifyWorkflowBlock(
+        "Dataset active in Stage 4",
+        "Dataset '" + dsName + "' is currently active in Stage 4. Click 'Start new run' to start a fresh run."
+      );
+      return true;
+    }
+    return false;
   }
 
   const LOCKABLE_FIELD_IDS = [
@@ -1069,6 +1175,8 @@
       isCompact: false,
       activeTab: state.activeTab || "stage1",
       userCatalogUploaded: Boolean(state.userCatalogUploaded),
+      uploadedCatalogFilename: String(state.uploadedCatalogFilename || ""),
+      activeDatasetName: String(state.activeDatasetName || ""),
       userPlateUploaded: Boolean(state.userPlateUploaded),
       stage1CsvInput: $("stage1-csv-input") ? $("stage1-csv-input").value : "",
       s1MaxPenMw: $("s1-max-pen-mw") ? $("s1-max-pen-mw").value : "180.0",
@@ -1287,6 +1395,8 @@
 
     persistSeq = Math.max(persistSeq, Number(snap.seq) || 0);
     state.userCatalogUploaded = Boolean(snap.userCatalogUploaded);
+    state.uploadedCatalogFilename = typeof snap.uploadedCatalogFilename === "string" ? snap.uploadedCatalogFilename : "";
+    state.activeDatasetName = typeof snap.activeDatasetName === "string" ? snap.activeDatasetName : "";
     state.userPlateUploaded = Boolean(snap.userPlateUploaded);
 
     if (typeof snap.stage1CsvInput === "string" && $("stage1-csv-input")) {
@@ -1319,6 +1429,10 @@
 
     if (snap.stage1Result && typeof snap.stage1Result === "object") {
       state.stage1Result = snap.stage1Result;
+      if (!state.activeDatasetName) {
+        state.activeDatasetName = resolveCurrentStage1DatasetName();
+      }
+      state.committedStage1Inputs = captureStage1Fields();
       renderStage1Result(state.stage1Result);
       refreshSmilesDatalist();
       syncCustomPourSoluteOptions();
@@ -2311,13 +2425,18 @@
   }
 
   function syncNewProjectButtons() {
-    const visible = areAllFourStagesWorkedOn();
-    ["btn-new-project-stage1", "btn-new-project-stage4"].forEach(function (btnId) {
-      const btn = $(btnId);
-      if (!btn) return;
-      btn.hidden = !visible;
-      btn.disabled = !visible;
-    });
+    const s4Visible = areAllFourStagesWorkedOn();
+    const s1Visible = Boolean(furthestDownstreamStageNum() >= 2 || s4Visible);
+    const btnS1 = $("btn-new-project-stage1");
+    if (btnS1) {
+      btnS1.hidden = !s1Visible;
+      btnS1.disabled = !s1Visible;
+    }
+    const btnS4 = $("btn-new-project-stage4");
+    if (btnS4) {
+      btnS4.hidden = !s4Visible;
+      btnS4.disabled = !s4Visible;
+    }
   }
 
   function pendingStage2OrcaRecords() {
@@ -2746,8 +2865,15 @@
     ["engine-modal", "orca-modal", "code-drawer"].forEach(closeModal);
 
     state.userCatalogUploaded = false;
+    state.uploadedCatalogFilename = "";
+    state.activeDatasetName = "";
+    state.committedStage1Inputs = null;
     state.userPlateUploaded = false;
     state.hasCompletedAllFourOnce = false;
+    state.consumedOrcaJobId = Math.max(
+      Number(state.consumedOrcaJobId || 0),
+      Number((state.initialOrcaJob && state.initialOrcaJob.job_id) || 0)
+    );
     state.activeOrcaJobId = 0;
     state.stage1RunId = 0;
     state.stage2RunId = 0;
@@ -2884,11 +3010,12 @@
 
   /* Stage 1: catalog curation */
   async function executeStage1(opts) {
-    if (blockIfWorkspaceBusy("Stage 1")) return false;
+    if (blockIfWorkspaceBusy("Stage 1") || blockIfStageLockedByDownstream(1)) return false;
     const options = opts && typeof opts === "object" && !opts.target ? opts : {};
     let csvText = $("stage1-csv-input").value.trim();
     if (!csvText) {
       state.userCatalogUploaded = false;
+      state.uploadedCatalogFilename = "";
       if (!state.demoData.vendorCatalogCsv) {
         await loadDemoDataBundle(false);
       }
@@ -2914,6 +3041,8 @@
         state.stage1RunId += 1;
         state.stage1Signature = sig;
         state.stage1ExecutedBounds = currentStage1Params();
+        state.activeDatasetName = resolveCurrentStage1DatasetName();
+        state.committedStage1Inputs = captureStage1Fields();
         clearStage2ResultsDisplay(true);
         clearStage3ResultsDisplay(false);
         clearStage4ResultsDisplay(true);
@@ -3072,7 +3201,7 @@
   }
 
   function addOrcaFiles(fileList) {
-    if (blockIfWorkspaceBusy("Stage 2")) return;
+    if (blockIfWorkspaceBusy("Stage 2") || blockIfStageLockedByDownstream(2)) return;
     const files = Array.from(fileList || []);
     const rejected = [];
     const readers = files.map(function (file) {
@@ -3142,7 +3271,7 @@
   }
 
   async function executeStage2(opts) {
-    if (blockIfWorkspaceBusy("Stage 2")) return false;
+    if (blockIfWorkspaceBusy("Stage 2") || blockIfStageLockedByDownstream(2)) return false;
     if (!requireStagePrerequisites(2)) return false;
     const options = opts && typeof opts === "object" && !opts.target ? opts : {};
     const uploads = buildUploadedProfiles();
@@ -3291,6 +3420,8 @@
       stage1ExecutedBounds: state.stage1ExecutedBounds,
       stage1Result: state.stage1Result,
       userCatalogUploaded: Boolean(state.userCatalogUploaded),
+      uploadedCatalogFilename: String(state.uploadedCatalogFilename || ""),
+      activeDatasetName: String(state.activeDatasetName || ""),
       stage1CsvInput: $("stage1-csv-input") ? $("stage1-csv-input").value : "",
       s1MaxPenMw: $("s1-max-pen-mw") ? $("s1-max-pen-mw").value : "180.0",
       s1MaxLogp: $("s1-max-logp") ? $("s1-max-logp").value : "0.5",
@@ -3302,6 +3433,8 @@
   function restoreStage1FromJobContext(ctx) {
     if (!ctx || typeof ctx !== "object" || !ctx.stage1Result) return;
     state.userCatalogUploaded = Boolean(ctx.userCatalogUploaded);
+    state.uploadedCatalogFilename = typeof ctx.uploadedCatalogFilename === "string" ? ctx.uploadedCatalogFilename : "";
+    state.activeDatasetName = typeof ctx.activeDatasetName === "string" ? ctx.activeDatasetName : "";
     if (typeof ctx.stage1CsvInput === "string" && $("stage1-csv-input")) {
       $("stage1-csv-input").value = ctx.stage1CsvInput;
     }
@@ -3313,6 +3446,10 @@
     state.stage1Signature = typeof ctx.stage1Signature === "string" ? ctx.stage1Signature : currentStage1Signature();
     state.stage1ExecutedBounds = ctx.stage1ExecutedBounds || currentStage1Params();
     state.stage1Result = ctx.stage1Result;
+    if (!state.activeDatasetName) {
+      state.activeDatasetName = resolveCurrentStage1DatasetName();
+    }
+    state.committedStage1Inputs = captureStage1Fields();
     renderStage1Result(state.stage1Result);
     refreshSmilesDatalist();
     syncCustomPourSoluteOptions();
@@ -3402,7 +3539,8 @@
       job.result &&
       Number(job.job_id) > Number(state.consumedOrcaJobId || 0) &&
       state.stage1RunId > 0 &&
-      Number(job.stage1_run_id) === Number(state.stage1RunId)
+      Number(job.stage1_run_id) === Number(state.stage1RunId) &&
+      (!job.stage1_snapshot || !job.stage1_snapshot.stage1Signature || job.stage1_snapshot.stage1Signature === state.stage1Signature)
     ) {
       const bannerMsg = applyCompletedOrcaStage2Payload(job.result, job.job_id, state.stage1RunId);
       updateStageTabProgress();
@@ -3412,7 +3550,7 @@
   }
 
   async function executeStage2Orca() {
-    if (blockIfWorkspaceBusy("Stage 2 ORCA")) return false;
+    if (blockIfWorkspaceBusy("Stage 2 ORCA") || blockIfStageLockedByDownstream(2)) return false;
     if (!(state.systemStatus.orcaAvailable && state.systemStatus.isLocalhost)) {
       showBanner("Local ORCA 6 binary is not detected on this computer.", "error");
       return false;
@@ -3437,9 +3575,6 @@
     const queue = pendingStage2OrcaRecords();
     if (queue.length === 0) {
       showBanner("All Stage 1 candidates already have ORCA 6 CPCM openCOSMO-RS profiles.", "ok");
-      if (data && data.orca_job && typeof data.orca_job === "object") {
-        state.initialOrcaJob = data.orca_job;
-      }
       syncStage2OrcaButton();
       return true;
     }
@@ -3964,7 +4099,7 @@
   }
 
   async function executeStage3() {
-    if (blockIfWorkspaceBusy("Stage 3")) return false;
+    if (blockIfWorkspaceBusy("Stage 3") || blockIfStageLockedByDownstream(3)) return false;
     if (!requireStagePrerequisites(3)) return false;
     if (isUsingBuiltInDemoCatalog()) {
       notifyDemoSampleExecution("Stage 3");
@@ -4998,6 +5133,11 @@
   async function advanceToStage2() {
     if (blockIfWorkspaceBusy("Stage 2")) return;
     if (!requireStagePrerequisites(2)) return;
+    if (isStage2Ready()) {
+      switchTab("stage2");
+      scrollWorkspaceTop();
+      return;
+    }
     switchTab("stage2");
     scrollWorkspaceTop();
     await executeStage2();
@@ -5006,6 +5146,11 @@
   async function advanceToStage3() {
     if (blockIfWorkspaceBusy("Stage 3")) return;
     if (!requireStagePrerequisites(3)) return;
+    if (isStage3Ready()) {
+      switchTab("stage3");
+      scrollWorkspaceTop();
+      return;
+    }
     switchTab("stage3");
     scrollWorkspaceTop();
     await executeStage3();
@@ -5014,6 +5159,11 @@
   async function advanceToStage4() {
     if (blockIfWorkspaceBusy("Stage 4")) return;
     if (!requireStagePrerequisites(4)) return;
+    if (isStage4Ready()) {
+      switchTab("stage4");
+      scrollWorkspaceTop();
+      return;
+    }
     switchTab("stage4");
     scrollWorkspaceTop();
     await executeStage4();
@@ -6740,6 +6890,7 @@
   function readFileInto(file, textarea, nextHint, uploadKind) {
     const stageTargetLabel = uploadKind === "stage1" ? "Stage 1" : "Stage 4";
     if (blockIfWorkspaceBusy(stageTargetLabel)) return;
+    if (uploadKind === "stage1" && blockIfStageLockedByDownstream(1)) return;
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
       showBanner("CSV file exceeds 5 MB limit (" + file.name + ").", "error");
@@ -6748,6 +6899,7 @@
     const reader = new FileReader();
     reader.onload = function (ev) {
       if (blockIfWorkspaceBusy(stageTargetLabel)) return;
+      if (uploadKind === "stage1" && blockIfStageLockedByDownstream(1)) return;
       const text = String(ev.target.result || "");
       if (text.indexOf("\x00") !== -1) {
         showBanner("Selected file is binary; upload a plain-text CSV (" + file.name + ").", "error");
@@ -6757,6 +6909,7 @@
       textarea.value = text;
       if (uploadKind === "stage1") {
         state.userCatalogUploaded = true;
+        state.uploadedCatalogFilename = String(file.name || "");
         hideDemoSampleToast();
         if (normCsv(text) !== prevNorm) {
           clearStage1ResultsDisplay();
@@ -6785,7 +6938,7 @@
     const fInput = $(fileInputId);
     const tArea = $(textareaId);
     fInput.addEventListener("change", function () {
-      if (blockIfWorkspaceBusy(stageTargetLabel)) {
+      if (blockIfWorkspaceBusy(stageTargetLabel) || (uploadKind === "stage1" && blockIfStageLockedByDownstream(1))) {
         fInput.value = "";
         return;
       }
@@ -6796,11 +6949,13 @@
     const dz = $(dropzoneId);
     dz.addEventListener("dragenter", function (ev) {
       ev.preventDefault();
-      if (!isAnyStageBusy()) dz.classList.add("is-dragover");
+      const s1Locked = uploadKind === "stage1" && furthestDownstreamStageNum() >= 2;
+      if (!isAnyStageBusy() && !s1Locked) dz.classList.add("is-dragover");
     });
     dz.addEventListener("dragover", function (ev) {
       ev.preventDefault();
-      if (!isAnyStageBusy()) dz.classList.add("is-dragover");
+      const s1Locked = uploadKind === "stage1" && furthestDownstreamStageNum() >= 2;
+      if (!isAnyStageBusy() && !s1Locked) dz.classList.add("is-dragover");
     });
     dz.addEventListener("dragleave", function (ev) {
       if (!ev.relatedTarget || !dz.contains || !dz.contains(ev.relatedTarget)) {
@@ -6811,6 +6966,7 @@
       ev.preventDefault();
       dz.classList.remove("is-dragover");
       if (blockIfWorkspaceBusy(stageTargetLabel)) return;
+      if (uploadKind === "stage1" && blockIfStageLockedByDownstream(1)) return;
       const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
       if (file) readFileInto(file, tArea, nextHint, uploadKind);
     });
@@ -6957,25 +7113,26 @@
 
     // Stage 1
     [
-      ["lbl-stage1-file-input", "Stage 1"],
-      ["lbl-s2-orca-file-input", "Stage 2"],
-      ["lbl-s4-file-input", "Stage 4"]
+      ["lbl-stage1-file-input", "Stage 1", 1],
+      ["lbl-s2-orca-file-input", "Stage 2", 2],
+      ["lbl-s4-file-input", "Stage 4", 0]
     ].forEach(function (pair) {
       const lbl = $(pair[0]);
       if (lbl) {
         lbl.addEventListener("click", function (ev) {
-          if (blockIfWorkspaceBusy(pair[1])) {
+          if (blockIfWorkspaceBusy(pair[1]) || (pair[2] > 0 && blockIfStageLockedByDownstream(pair[2]))) {
             ev.preventDefault();
           }
         });
       }
     });
     $("btn-load-demo-catalog").addEventListener("click", async function () {
-      if (blockIfWorkspaceBusy("Stage 1")) return;
+      if (blockIfWorkspaceBusy("Stage 1") || blockIfStageLockedByDownstream(1)) return;
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.vendorCatalogCsv) {
         const prevNorm = normCsv($("stage1-csv-input").value);
         state.userCatalogUploaded = false;
+        state.uploadedCatalogFilename = "";
         $("stage1-csv-input").value = state.demoData.vendorCatalogCsv;
         if (normCsv(state.demoData.vendorCatalogCsv) !== prevNorm) {
           clearStage1ResultsDisplay();
@@ -6989,11 +7146,12 @@
       }
     });
     $("btn-load-pubchem-catalog").addEventListener("click", async function () {
-      if (blockIfWorkspaceBusy("Stage 1")) return;
+      if (blockIfWorkspaceBusy("Stage 1") || blockIfStageLockedByDownstream(1)) return;
       const d = await loadDemoDataBundle(true);
       if (d && state.demoData.pubchemBenchmarkCsv) {
         const prevNorm = normCsv($("stage1-csv-input").value);
         state.userCatalogUploaded = false;
+        state.uploadedCatalogFilename = "";
         $("stage1-csv-input").value = state.demoData.pubchemBenchmarkCsv;
         if (normCsv(state.demoData.pubchemBenchmarkCsv) !== prevNorm) {
           clearStage1ResultsDisplay();
@@ -7007,24 +7165,25 @@
       }
     });
     $("stage1-csv-input").addEventListener("input", function () {
-      if (guardFieldMutationWhileBusy("stage1-csv-input", "Stage 1")) return;
+      if (guardFieldMutationWhileBusy("stage1-csv-input", "Stage 1") || blockIfStageLockedByDownstream(1)) return;
       const cur = normCsv($("stage1-csv-input").value);
       const demo1 = normCsv(state.demoData.vendorCatalogCsv);
       const demo2 = normCsv(state.demoData.pubchemBenchmarkCsv);
       if (!cur || (demo1 && cur === demo1) || (demo2 && cur === demo2)) {
         state.userCatalogUploaded = false;
+        state.uploadedCatalogFilename = "";
       }
       updateStageTabProgress();
       scheduleWorkspaceSave();
     });
     ["s1-max-pen-mw", "s1-max-logp", "s1-min-hbonds", "s1-max-extra-mw"].forEach(function (fieldId) {
       $(fieldId).addEventListener("input", function () {
-        if (guardFieldMutationWhileBusy(fieldId, "Stage 1")) return;
+        if (guardFieldMutationWhileBusy(fieldId, "Stage 1") || blockIfStageLockedByDownstream(1)) return;
         updateStageTabProgress();
         scheduleWorkspaceSave();
       });
       $(fieldId).addEventListener("change", function () {
-        if (guardFieldMutationWhileBusy(fieldId, "Stage 1")) return;
+        if (guardFieldMutationWhileBusy(fieldId, "Stage 1") || blockIfStageLockedByDownstream(1)) return;
         updateStageTabProgress();
         saveWorkspaceSnapshotNow();
       });
@@ -7104,7 +7263,7 @@
       });
     }
     $("s2-orca-file-input").addEventListener("change", function (ev) {
-      if (blockIfWorkspaceBusy("Stage 2")) {
+      if (blockIfWorkspaceBusy("Stage 2") || blockIfStageLockedByDownstream(2)) {
         ev.target.value = "";
         return;
       }
@@ -7115,11 +7274,11 @@
     if (orcaDrop) {
       orcaDrop.addEventListener("dragenter", function (ev) {
         ev.preventDefault();
-        if (!isAnyStageBusy()) orcaDrop.classList.add("is-dragover");
+        if (!isAnyStageBusy() && furthestDownstreamStageNum() < 3) orcaDrop.classList.add("is-dragover");
       });
       orcaDrop.addEventListener("dragover", function (ev) {
         ev.preventDefault();
-        if (!isAnyStageBusy()) orcaDrop.classList.add("is-dragover");
+        if (!isAnyStageBusy() && furthestDownstreamStageNum() < 3) orcaDrop.classList.add("is-dragover");
       });
       orcaDrop.addEventListener("dragleave", function (ev) {
         if (!ev.relatedTarget || !orcaDrop.contains || !orcaDrop.contains(ev.relatedTarget)) {
@@ -7129,13 +7288,13 @@
       orcaDrop.addEventListener("drop", function (ev) {
         ev.preventDefault();
         orcaDrop.classList.remove("is-dragover");
-        if (blockIfWorkspaceBusy("Stage 2")) return;
+        if (blockIfWorkspaceBusy("Stage 2") || blockIfStageLockedByDownstream(2)) return;
         orcaDrop.open = true;
         if (ev.dataTransfer && ev.dataTransfer.files) addOrcaFiles(ev.dataTransfer.files);
       });
     }
     $("btn-s2-clear-orca").addEventListener("click", function () {
-      if (blockIfWorkspaceBusy("Stage 2")) return;
+      if (blockIfWorkspaceBusy("Stage 2") || blockIfStageLockedByDownstream(2)) return;
       state.orcaFiles = [];
       renderOrcaFileTable();
       updateStageTabProgress();
@@ -7144,6 +7303,10 @@
     $("s2-orca-file-tbody").addEventListener("input", function (ev) {
       const idx = ev.target.getAttribute("data-orca-file-idx");
       if (idx !== null && state.orcaFiles[Number(idx)]) {
+        if (blockIfWorkspaceBusy("Stage 2") || blockIfStageLockedByDownstream(2)) {
+          ev.target.value = state.orcaFiles[Number(idx)].smiles || "";
+          return;
+        }
         state.orcaFiles[Number(idx)].smiles = ev.target.value;
         updateStageTabProgress();
         scheduleWorkspaceSave();
@@ -7618,7 +7781,13 @@
     await refreshSystemStatus({});
     if (state.preflight.readyToWork) {
       await loadDemoDataBundle(false);
-      await restoreWorkspaceSnapshot();
+      const restored = await restoreWorkspaceSnapshot();
+      if (!restored && state.initialOrcaJob && state.initialOrcaJob.status === "completed") {
+        state.consumedOrcaJobId = Math.max(
+          Number(state.consumedOrcaJobId || 0),
+          Number(state.initialOrcaJob.job_id || 0)
+        );
+      }
       syncStage1CatalogButtons();
       syncStage4PresetButtons();
       persistReady = true;

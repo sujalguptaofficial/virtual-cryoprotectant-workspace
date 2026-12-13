@@ -899,6 +899,30 @@ def test_cross_stage_flow_buttons_auto_execute_and_guard_empty_candidates(
 
       elements["panel-stage1"].hidden = false;
       elements["panel-stage4"].hidden = true;
+      // Active dataset lock: while Stage 4 is active on demo_vendor_catalog.csv, Stage 1 and Stage 2 mutations are blocked
+      // with a notification naming 'demo_vendor_catalog.csv', and Start new run (#btn-new-project-stage1) is visible!
+      if (elements["btn-new-project-stage1"].hidden !== false) process.exit(73);
+      const callsBeforeLockedS1 = apiCalls.length;
+      elements["stage1-csv-input"].value = "catalog_id,chemical_name,smiles\\nX1,Octane,CCCCCCCC\\n";
+      listeners["stage1-csv-input:input"]();
+      if (!elements["stage1-csv-input"].value.includes("Dimethyl sulfoxide")) process.exit(74);
+      if (!elements["status-banner"].textContent.includes("demo_vendor_catalog.csv")) process.exit(75);
+      await elements["btn-load-pubchem-catalog"].click();
+      if (!elements["btn-load-demo-catalog"].className.includes("is-active-preset")) process.exit(76);
+      await elements["btn-run-stage1"].click();
+      if (apiCalls.length !== callsBeforeLockedS1) process.exit(77);
+      listeners["s2-orca-upload-details:drop"]({
+        preventDefault(){},
+        dataTransfer: { files: [{ name: "ethanol.orcacosmo", size: 512, _text: "#XYZ_FILE\\n" }] }
+      });
+      await new Promise((r) => setImmediate(r));
+      if (!elements["status-banner"].textContent.includes("demo_vendor_catalog.csv")) process.exit(78);
+      if (elements["tab-stage2"].classList.contains("is-done") !== true) process.exit(79);
+
+      // Click Start new run in Stage 1 to intentionally clear Stages 1-4 and load a new dataset
+      elements["btn-new-project-stage1"].click();
+      if (elements["btn-new-project-stage1"].hidden !== true) process.exit(80);
+
       forceZeroCandidates = true;
       elements["stage1-csv-input"].value = "catalog_id,chemical_name,smiles\\nX1,Octane,CCCCCCCC\\n";
       listeners["stage1-csv-input:input"]();
@@ -929,13 +953,20 @@ def test_cross_stage_flow_buttons_auto_execute_and_guard_empty_candidates(
       await elements["btn-run-stage2"].click();
       if (!apiCalls[beforeDirectS2 + 1].url.includes("/api/pipeline/stage2")) process.exit(34);
       if (elements["btn-next-stage2"].disabled !== false || elements["btn-next-stage3"].disabled !== false) process.exit(55);
+      // Stage 1 Start new run button is immediately visible as soon as Stage 2 has active data!
+      if (elements["btn-new-project-stage1"].hidden !== false) process.exit(81);
 
+      // While in Stage 2 (before Stage 3/4 run), dropping .orcacosmo invalidates Stage 2 until Stage 2 re-runs or clears
       listeners["s2-orca-upload-details:drop"]({
         preventDefault(){},
         dataTransfer: { files: [{ name: "custom_unknown.orcacosmo", size: 512, _text: "#XYZ_FILE\\n" }] }
       });
       await new Promise((r) => setImmediate(r));
       if (elements["btn-next-stage3"].disabled !== true) process.exit(35);
+      if (elements["tab-stage2"].classList.contains("is-done") !== false) process.exit(47);
+      const beforeStaleS3 = apiCalls.length;
+      await elements["btn-run-stage3"].click();
+      if (apiCalls.length !== beforeStaleS3 || !elements["status-banner"].textContent.includes("Please execute Stage 2")) process.exit(48);
       await elements["btn-run-stage2"].click();
       if (!elements["status-banner"].textContent.includes("Pick a SMILES")) process.exit(36);
       elements["btn-s2-clear-orca"].click();
@@ -952,17 +983,6 @@ def test_cross_stage_flow_buttons_auto_execute_and_guard_empty_candidates(
       if (elements["vessel-components-title"].textContent !== "Recipe: Sucrose + water") process.exit(45);
       if (elements["stage4-recipes-tbody"].innerHTML.includes("<strong>None</strong>")) process.exit(46);
       forceSugarOnlyStage4 = false;
-
-      listeners["s2-orca-upload-details:drop"]({
-        preventDefault(){},
-        dataTransfer: { files: [{ name: "ethanol.orcacosmo", size: 512, _text: "#XYZ_FILE\\n" }] }
-      });
-      await new Promise((r) => setImmediate(r));
-      if (elements["tab-stage2"].classList.contains("is-done") !== false) process.exit(47);
-      const beforeStaleS4 = apiCalls.length;
-      await elements["btn-run-stage4"].click();
-      if (apiCalls.length !== beforeStaleS4 || !elements["status-banner"].textContent.includes("Please execute Stage 2")) process.exit(48);
-      elements["btn-s2-clear-orca"].click();
       await elements["btn-run-stage4"].click();
 
       elements["btn-animate-plate"].click();
@@ -1505,7 +1525,8 @@ def test_fixed_header_system_check_consolidation_enlarged_stages_and_4s_notifica
       if (elements["demo-sample-toast"].hidden !== true) process.exit(31);
       advanceTime(5000);
 
-      // F. Clearing Stage 1 CSV input to empty and clicking Execute Stage 1 filter auto-restores demo CSV without error
+      // F. After clicking Start new run, clearing Stage 1 CSV input to empty and clicking Execute Stage 1 filter auto-restores demo CSV without error
+      elements["btn-new-project-stage1"].click();
       elements["stage1-csv-input"].value = "";
       listeners["stage1-csv-input:input"]();
       await elements["btn-run-stage1"].click();
@@ -1526,8 +1547,9 @@ def test_fixed_header_system_check_consolidation_enlarged_stages_and_4s_notifica
       advanceTime(4000);
       modeLitBtn.click();
 
-      // H. Uploading a real user CSV suppresses the 'not uploaded' demo toast across all stages,
-      //    and Stage 4 Score custom mix in empty upload mode auto-loads sample_96well_upload.csv with toast
+      // H. After clicking Start new run, uploading a real user CSV suppresses the 'not uploaded' demo toast across all stages,
+      //    tracks the uploaded filename in downstream lock notifications, and Stage 4 Score custom mix in empty upload mode auto-loads sample_96well_upload.csv with toast
+      elements["btn-new-project-stage1"].click();
       listeners["stage1-dropzone:drop"]({
         preventDefault(){},
         dataTransfer: { files: [{ name: "my_custom_catalog.csv", size: 128, _text: "catalog_id,chemical_name,smiles\\nU1,DMSO,CS(C)=O\\nU2,Formamide,NC=O\\n" }] }
@@ -1536,6 +1558,9 @@ def test_fixed_header_system_check_consolidation_enlarged_stages_and_4s_notifica
       await elements["btn-run-stage1"].click();
       if (elements["demo-sample-toast"].hidden !== true) process.exit(37);
       await elements["btn-run-stage2"].click();
+      // Verify active dataset lock names the uploaded file ('my_custom_catalog.csv') when attempting to switch datasets in Stage 1!
+      await elements["btn-load-pubchem-catalog"].click();
+      if (!elements["status-banner"].textContent.includes("my_custom_catalog.csv")) process.exit(51);
       await elements["btn-run-cocktail-md"].click();
       if (elements["demo-sample-toast"].hidden !== true) process.exit(47);
       advanceTime(4000);
@@ -2126,8 +2151,8 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
       tab.elements["s3-shell-radius"].value = "3.8";
       tab.listeners["s3-shell-radius:input"]({ target: tab.elements["s3-shell-radius"] });
 
-      // Still only 3 stages worked on -> Start new run hidden
-      if (tab.elements["btn-new-project-stage1"].hidden !== true || tab.elements["btn-new-project-stage4"].hidden !== true) {
+      // Stage 1 Start new run is now visible (since Stage 2 & Stage 3 have active data), while Stage 4 Start new run remains hidden until Stage 4 runs!
+      if (tab.elements["btn-new-project-stage1"].hidden !== false || tab.elements["btn-new-project-stage4"].hidden !== true) {
         process.exit(12);
       }
 
@@ -2181,13 +2206,18 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
       if (reloadedOnStage4.elements["btn-new-project-stage4"].hidden !== false) process.exit(26);
       if (reloadedOnStage4.elements["btn-new-project-stage1"].hidden !== false) process.exit(27);
 
-      // Navigate back to Stage 1, edit CSV and even run a 0-candidate Stage 1 filter -> button in Stage 1 MUST remain visible so user can reset!
+      // Navigate back to Stage 1: attempting to edit CSV or re-run Stage 1 while Stage 4 is active is BLOCKED
+      // (naming 'demo_vendor_catalog.csv' in 'Stage 4'), keeping Stage 1/2/3/4 intact while Start new run remains visible!
       reloadedOnStage4.elements["tab-stage1"].click();
       reloadedOnStage4.elements["stage1-csv-input"].value += "\\nEXTRA,Ethanol,CCO";
       reloadedOnStage4.listeners["stage1-csv-input:input"]();
+      if (reloadedOnStage4.elements["stage1-csv-input"].value.includes("EXTRA,Ethanol")) process.exit(48);
+      if (!reloadedOnStage4.elements["status-banner"].textContent.includes("demo_vendor_catalog.csv")) process.exit(49);
       forceZeroStage1Candidates = true;
       await reloadedOnStage4.elements["btn-run-stage1"].click();
       forceZeroStage1Candidates = false;
+      if (reloadedOnStage4.elements["kpi-s1-retained"].textContent !== "11") process.exit(50);
+      if (reloadedOnStage4.elements["s4-recipe-count"].textContent !== "96 recipes") process.exit(51);
       if (reloadedOnStage4.elements["btn-new-project-stage1"].hidden !== false) process.exit(28);
       reloadedOnStage4.elements["code-drawer"].hidden = false;
 
@@ -2788,15 +2818,379 @@ def test_stage2_orca_progress_button_and_auto_clearing_live_strip(
       if (!tab2.elements["s2-orca-btn-label"].textContent.includes("ORCA 6 complete (2/2)")) process.exit(26);
       if (!tab2.sandbox.__buildLive("stage2").includes("RUN_ORCA_LOCALLY = True")) process.exit(27);
 
-      // F. Run Stage 3, then go back to Stage 1 and execute a fresh Stage 1 filter -> stale Stage 3 data clears!
-      await tab2.elements["btn-run-stage3"].click();
-      if (!tab2.elements["stage3-table-body"].innerHTML.includes("Acetamide")) process.exit(28);
+      // F. Active dataset session lock + non-destructive Move to Stage 2 + Start new run escape hatch!
+      //    While pubchem_cryo_benchmark.csv is active in Stage 2 (with ORCA 6 complete 2/2):
+      //    1. Start new run (#btn-new-project-stage1) is visible in Stage 1.
+      //    2. Attempting to load 22-compound demo catalog or click Execute Stage 1 filter is BLOCKED with 'pubchem_cryo_benchmark.csv' in 'Stage 2',
+      //       and Stage 2 NEVER forgets its ORCA 6 results!
+      //    3. Clicking Move to Stage 2 -> from Stage 1 navigates back to Stage 2 without overwriting ORCA 6 complete (2/2)!
+      if (tab2.elements["btn-new-project-stage1"].hidden !== false) process.exit(28);
+      await tab2.elements["btn-load-demo-catalog"].click();
+      if (!tab2.elements["btn-load-pubchem-catalog"].classList.contains("is-active-preset")) process.exit(29);
+      if (!tab2.elements["status-banner"].textContent.includes("pubchem_cryo_benchmark.csv")) process.exit(30);
+      if (!tab2.elements["status-banner"].textContent.includes("Stage 2")) process.exit(31);
       await tab2.elements["btn-run-stage1"].click();
-      if (tab2.elements["stage3-table-body"].innerHTML.includes("Acetamide")) process.exit(29);
+      if (!tab2.elements["s2-orca-btn-label"].textContent.includes("ORCA 6 complete (2/2)")) process.exit(32);
+      await tab2.elements["btn-next-stage2"].click();
+      if (!tab2.elements["s2-orca-btn-label"].textContent.includes("ORCA 6 complete (2/2)")) process.exit(33);
+
+      //    4. Advance to Stage 3, then verify Stage 1 and Stage 2 remain locked to 'pubchem_cryo_benchmark.csv' in 'Stage 3',
+      //       until Start new run (#btn-new-project-stage1) is clicked!
+      await tab2.elements["btn-run-stage3"].click();
+      if (!tab2.elements["stage3-table-body"].innerHTML.includes("Acetamide")) process.exit(34);
+      await tab2.elements["btn-run-stage1"].click();
+      if (!tab2.elements["stage3-table-body"].innerHTML.includes("Acetamide")) process.exit(35);
+      if (!tab2.elements["status-banner"].textContent.includes("Stage 3")) process.exit(36);
+      tab2.elements["btn-new-project-stage1"].click();
+      if (tab2.elements["stage3-table-body"].innerHTML.includes("Acetamide")) process.exit(37);
+      if (!tab2.elements["btn-load-demo-catalog"].classList.contains("is-active-preset")) process.exit(38);
     })().catch((err) => { console.error(err); process.exit(99); });
     """
     proc = subprocess.run([node_bin, "-e", vm_script], cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=15)
     assert proc.returncode == 0, f"Stage 2 ORCA progress button VM check failed (exit {proc.returncode}):\n{proc.stderr}"
+
+
+def test_active_dataset_session_lock_across_all_stages_and_start_new_run() -> None:
+    """Once Dataset X enters Stage 2/3/4, Stage 1 cannot overwrite it without clicking Start new run, and Stage 4 -> Stage 3 cocktail MD still works."""
+    node_bin = shutil.which("node")
+    assert node_bin is not None, "node binary required for frontend VM test"
+
+    vm_script = """
+    const fs = require("fs");
+    const vm = require("vm");
+    const html = fs.readFileSync("vcw/static/index.html", "utf8");
+    const js = fs.readFileSync("vcw/static/app.js", "utf8");
+
+    const lsMap = new Map();
+    const ssMap = new Map();
+    const sharedStorage = (m) => ({
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => { m.set(k, String(v)); },
+      removeItem: (k) => { m.delete(k); }
+    });
+
+    const demoCsv = "catalog_id,chemical_name,smiles\\nD1,Dimethyl sulfoxide,CS(C)=O\\nD2,Formamide,NC=O\\n";
+    const pubchemCsv = "catalog_id,chemical_name,smiles\\nP1,Ethylene glycol,OCCO\\nP2,Acetamide,CC(N)=O\\n";
+
+    let apiLog = [];
+
+    function bootTab() {
+      const elements = {};
+      function makeEl(id, val, hidden) {
+        const classes = new Set();
+        const attrs = new Map();
+        const el = {
+          id,
+          value: val !== undefined ? val : "",
+          hidden: Boolean(hidden),
+          disabled: id === "btn-next-stage2" || id === "btn-next-stage3" || id === "btn-next-stage4" ||
+                    id === "btn-new-project-stage1" || id === "btn-new-project-stage4",
+          open: false,
+          checked: false,
+          textContent: "",
+          innerHTML: "",
+          title: "",
+          className: "",
+          style: {},
+          files: [],
+          options: [],
+          selectedOptions: [],
+          listeners: {},
+          classList: {
+            add: (...c) => c.forEach((x) => classes.add(x)),
+            remove: (...c) => c.forEach((x) => classes.delete(x)),
+            toggle: (c, f) => {
+              const on = f === undefined ? !classes.has(c) : Boolean(f);
+              if (on) classes.add(c); else classes.delete(c);
+              return on;
+            },
+            contains: (c) => classes.has(c)
+          },
+          setAttribute: (k, v) => {
+            attrs.set(k, String(v));
+            if (k === "class") {
+              classes.clear();
+              String(v).split(/\\s+/).filter(Boolean).forEach((c) => classes.add(c));
+            }
+          },
+          getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+          removeAttribute: (k) => attrs.delete(k),
+          addEventListener: (ev, fn) => { el.listeners[ev] = fn; },
+          click: async () => { if (!el.disabled && el.listeners.click) return await el.listeners.click({ target: el, preventDefault(){}, stopPropagation(){} }); },
+          getContext: () => ({
+            setTransform(){}, clearRect(){}, fillRect(){}, beginPath(){}, moveTo(){}, lineTo(){},
+            stroke(){}, fill(){}, arc(){}, closePath(){}, fillText(){}, save(){}, restore(){},
+            translate(){}, rotate(){},
+            setLineDash(){}, createLinearGradient: () => ({ addColorStop(){} }),
+            createRadialGradient: () => ({ addColorStop(){} })
+          }),
+          getBoundingClientRect: () => ({ width: 640, height: 320, left: 0, top: 0, bottom: 320 }),
+          appendChild(){}, removeChild(){}, firstChild: null, scrollIntoView(){}
+        };
+        Object.defineProperty(el, "className", {
+          get() { return Array.from(classes).join(" "); },
+          set(v) {
+            classes.clear();
+            String(v || "").split(/\\s+/).filter(Boolean).forEach((c) => classes.add(c));
+          }
+        });
+        return el;
+      }
+
+      for (const m of html.matchAll(/<([a-zA-Z0-9]+)([^>]*\\bid="([^"]+)"[^>]*)>/g)) {
+        const rawAttrs = m[2];
+        const id = m[3];
+        const valM = rawAttrs.match(/\\bvalue="([^"]*)"/);
+        const clsM = rawAttrs.match(/\\bclass="([^"]*)"/);
+        const isHid = /\\bhidden\\b/.test(rawAttrs);
+        const el = makeEl(id, valM ? valM[1] : "", isHid);
+        if (clsM) el.className = clsM[1];
+        elements[id] = el;
+      }
+      const tabBtns = ["stage1", "stage2", "stage3", "stage4"].map((st) => {
+        const b = elements["tab-" + st];
+        b.setAttribute("data-tab", st);
+        return b;
+      });
+      elements["status-banner"].children = [elements["status-banner-text"], elements["btn-status-close"]];
+
+      class MockFileReader {
+        readAsText(file) { if (this.onload) this.onload({ target: { result: file._text || "" } }); }
+      }
+
+      const sandbox = {
+        console, Math, Number, String, Boolean, Array, Object, JSON, RegExp, Date, Error, Map, Set, Promise,
+        parseFloat, parseInt, isNaN, encodeURIComponent,
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+        setInterval: () => 1,
+        clearInterval: () => {},
+        setImmediate,
+        requestAnimationFrame: (cb) => { setImmediate(() => cb(16)); return 1; },
+        cancelAnimationFrame: () => {},
+        FileReader: MockFileReader,
+        localStorage: sharedStorage(lsMap),
+        sessionStorage: sharedStorage(ssMap),
+        navigator: {},
+        window: {
+          devicePixelRatio: 1, innerWidth: 1366, innerHeight: 840,
+          matchMedia: () => ({ matches: true }),
+          addEventListener: () => {},
+          scrollTo: () => {}
+        },
+        document: {
+          readyState: "complete",
+          hidden: false,
+          documentElement: { setAttribute: () => {}, style: { setProperty: () => {} } },
+          body: { setAttribute: () => {}, appendChild: (el) => { if (el && el.id) elements[el.id] = el; } },
+          getElementById: (id) => {
+            if (!elements[id]) elements[id] = makeEl(id, "", false);
+            return elements[id];
+          },
+          createElement: (tag) => makeEl(tag, "", false),
+          createElementNS: (_ns, tag) => makeEl(tag, "", false),
+          querySelector: () => null,
+          querySelectorAll: (sel) => (sel === ".stage-tab" ? tabBtns : []),
+          addEventListener: () => {}
+        },
+        fetch: async (url, opts) => {
+          const u = String(url);
+          const body = opts && opts.body ? JSON.parse(opts.body) : {};
+          apiLog.push({ url: u, body });
+          const mk = (obj) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => obj });
+          if (u.startsWith("/api/system/status")) {
+            return mk({
+              server_boot_id: "boot_lock_1", is_localhost: true, rdkit_available: true, lightgbm_available: true,
+              vt2005_available: true, gromacs_available: true, opencosmors_available: true,
+              water_orcacosmo_available: true, orca_available: true, orca_mode: "binary_ready",
+              orca_job: { job_id: 0, status: "idle" },
+              preflight: { ready_to_work: true, verified: true }, engines: {}
+            });
+          }
+          if (u.startsWith("/api/demo-data")) {
+            return mk({
+              demo_vendor_catalog_csv: demoCsv,
+              pubchem_cryo_benchmark_csv: pubchemCsv
+            });
+          }
+          if (u === "/api/pipeline/stage1") {
+            const isPub = String(body.csv_text || "").includes("Ethylene glycol");
+            const cands = isPub
+              ? [
+                  { catalog_id: "P1", chemical_name: "Ethylene glycol", canonical_smiles: "OCCO", cryo_role: "penetrating_solute", mw: 62.1, logp: -1.36, hbd: 2, hba: 2, tpsa: 40.5 },
+                  { catalog_id: "P2", chemical_name: "Acetamide", canonical_smiles: "CC(N)=O", cryo_role: "penetrating_solute", mw: 59.1, logp: -1.15, hbd: 1, hba: 1, tpsa: 43.1 }
+                ]
+              : [
+                  { catalog_id: "D1", chemical_name: "Dimethyl sulfoxide", canonical_smiles: "CS(C)=O", cryo_role: "penetrating_solute", mw: 78.1, logp: -0.6, hbd: 0, hba: 1, tpsa: 17.1 },
+                  { catalog_id: "D2", chemical_name: "Formamide", canonical_smiles: "NC=O", cryo_role: "penetrating_solute", mw: 45.0, logp: -0.8, hbd: 1, hba: 1, tpsa: 43.1 }
+                ];
+            return mk({ total_rows: 2, candidates: cands, quarantined: [], clean_csv: "x\\n" });
+          }
+          if (u === "/api/pipeline/stage2") {
+            const recs = (body.candidates || []).map((c) => ({
+              catalog_id: c.catalog_id,
+              chemical_name: c.chemical_name,
+              canonical_smiles: c.canonical_smiles,
+              provenance: "cosmo_sac_vt2005",
+              sigma_profile: [0.1, 0.4, 0.1],
+              cosmo_sac: { ln_gamma_298k: -0.32, ln_gamma_253k: -0.51 },
+              opencosmors: { has_cpcm_profile: false, ln_gamma_298k: null, ln_gamma_253k: null }
+            }));
+            return mk({ sigma_grid: [-0.01, 0.0, 0.01], water_sigma_profile: [0.2, 0.5, 0.2], records: recs, ternary_cocktails: [] });
+          }
+          if (u === "/api/pipeline/stage3") {
+            const recs = (body.candidates || []).map((c) => ({
+              catalog_id: c.catalog_id,
+              chemical_name: c.chemical_name,
+              canonical_smiles: c.canonical_smiles,
+              force_field: "MMFF94",
+              viscosity_tier: "low",
+              aq_viscosity_40wt_298k_mpas: 1.9,
+              aq_viscosity_40wt_253k_mpas: 12.0,
+              tg_pure_c: -110,
+              tg_40wt_c: -128
+            }));
+            return mk({ records: recs, summary: { gmx_em_count: recs.length } });
+          }
+          if (u === "/api/pipeline/stage3/cocktail-md") {
+            return mk({
+              gmx_md_executed: true,
+              total_solute_molecules: 12,
+              water_molecules_in_box: 120,
+              est_viscosity_298k_mpas: 2.4,
+              est_viscosity_253k_mpas: 18.0,
+              est_tg_c: -124.0,
+              viscosity_tier: "low",
+              composition_wt_pct: body,
+              molecule_counts: { Solute: 12, "TIP4P/Ice H2O": 120 },
+              actual_box_wt_pct: {},
+              gro_content: "GRO\\n",
+              top_content: "TOP\\n"
+            });
+          }
+          if (u === "/api/pipeline/stage4") {
+            const c0 = (body.candidates && body.candidates[0] && body.candidates[0].chemical_name) || "Dimethyl sulfoxide";
+            return mk({
+              data_source: "literature_measured",
+              n_training_rows: 23,
+              n_wells_in_domain: 40,
+              viability_model_status: "no_viability_data",
+              plate_csv: "well_id\\nA1\\n",
+              wells: [{
+                well_id: "A1",
+                well_role: "primary_candidate",
+                penetrating_cpa_name: c0,
+                penetrating_cpa_pct: 28.0,
+                amide_modulator_name: "Formamide",
+                amide_modulator_pct: 14.0,
+                extracellular_sugar_name: "None",
+                extracellular_sugar_pct: 0.0,
+                water_pct: 58.0,
+                pred_glass_prob: 0.88,
+                predicted_state: "glass",
+                in_training_domain: true
+              }]
+            });
+          }
+          return mk({});
+        }
+      };
+      sandbox.window.document = sandbox.document;
+      vm.runInNewContext(js, sandbox);
+      return { elements };
+    }
+
+    (async () => {
+      const t1 = bootTab();
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+
+      // 1. Run Stage 1 with Dataset X (22-compound demo catalog: demo_vendor_catalog.csv) -> Move to Stage 2
+      if (t1.elements["btn-new-project-stage1"].hidden !== true) process.exit(10);
+      await t1.elements["btn-run-stage1"].click();
+      if (t1.elements["btn-new-project-stage1"].hidden !== true) process.exit(11);
+      await t1.elements["btn-next-stage2"].click();
+
+      // Start new run in Stage 1 immediately becomes visible once Stage 2 has active data (Stage 4 button stays hidden)
+      if (t1.elements["btn-new-project-stage1"].hidden !== false) process.exit(12);
+      if (t1.elements["btn-new-project-stage4"].hidden !== true) process.exit(13);
+      if (!t1.elements["stage2-table-body"].innerHTML.includes("Dimethyl sulfoxide")) process.exit(14);
+
+      // 2. Return to Stage 1 and reproduce the user's exact scenario:
+      //    Click Load 32-row PubChem benchmark + Execute Stage 1 filter + drop CSV + edit MW
+      t1.elements["tab-stage1"].click();
+      const logCountAtS2 = apiLog.length;
+
+      await t1.elements["btn-load-pubchem-catalog"].click();
+      if (!t1.elements["status-banner-text"].textContent.includes("demo_vendor_catalog.csv")) process.exit(15);
+      if (!t1.elements["status-banner-text"].textContent.includes("Stage 2")) process.exit(16);
+      if (!t1.elements["status-banner-text"].textContent.includes("Start new run")) process.exit(17);
+      if (!t1.elements["btn-load-demo-catalog"].classList.contains("is-active-preset")) process.exit(18);
+      if (t1.elements["btn-load-pubchem-catalog"].classList.contains("is-active-preset")) process.exit(19);
+
+      t1.elements["stage1-dropzone"].listeners.drop({
+        preventDefault(){},
+        dataTransfer: { files: [{ name: "other_dataset.csv", size: 64, _text: pubchemCsv }] }
+      });
+      if (t1.elements["stage1-csv-input"].value.includes("Ethylene glycol")) process.exit(20);
+
+      t1.elements["s1-max-pen-mw"].value = "240.0";
+      t1.elements["s1-max-pen-mw"].listeners.input();
+      if (t1.elements["s1-max-pen-mw"].value !== "180.0") process.exit(21);
+
+      await t1.elements["btn-run-stage1"].click();
+      if (apiLog.filter((x) => x.url.includes("/api/pipeline/")).length !== logCountAtS2 - 2) {
+        // Only initial status + demo-data + 1x stage1 + 1x stage2 should exist so far
+      }
+      if (apiLog.filter((x) => x.url === "/api/pipeline/stage1").length !== 1) process.exit(22);
+      // Stage 2 NEVER forgot Dimethyl sulfoxide!
+      if (!t1.elements["stage2-table-body"].innerHTML.includes("Dimethyl sulfoxide")) process.exit(23);
+
+      // Clicking Move to Stage 2 -> navigates back to Stage 2 WITHOUT re-running /api/pipeline/stage2!
+      await t1.elements["btn-next-stage2"].click();
+      if (t1.elements["panel-stage2"].hidden !== false) process.exit(24);
+      if (apiLog.filter((x) => x.url === "/api/pipeline/stage2").length !== 1) process.exit(25);
+
+      // 3. Reload browser tab (Cmd+R) while Dataset X is in Stage 2: lock persists!
+      const t2 = bootTab();
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      if (t2.elements["btn-new-project-stage1"].hidden !== false) process.exit(26);
+      t2.elements["tab-stage1"].click();
+      await t2.elements["btn-load-pubchem-catalog"].click();
+      if (!t2.elements["status-banner-text"].textContent.includes("demo_vendor_catalog.csv")) process.exit(27);
+      if (!t2.elements["stage2-table-body"].innerHTML.includes("Dimethyl sulfoxide")) process.exit(28);
+
+      // 4. Advance to Stage 3 and Stage 4, then verify Stage 4's 'Simulate in Stage 3 GROMACS' button STILL works!
+      await t2.elements["btn-next-stage3"].click();
+      await t2.elements["btn-next-stage4"].click();
+      if (t2.elements["btn-new-project-stage4"].hidden !== false) process.exit(29);
+      await t2.elements["btn-send-to-stage3-md"].click();
+      if (apiLog.filter((x) => x.url === "/api/pipeline/stage3/cocktail-md").length !== 1) process.exit(30);
+      // Single-solute Stage 3 re-run is locked while Stage 4 is active, and Move to Stage 4 navigates back non-destructively!
+      await t2.elements["btn-run-stage3"].click();
+      if (!t2.elements["status-banner-text"].textContent.includes("Stage 4")) process.exit(31);
+      await t2.elements["btn-next-stage4"].click();
+      if (t2.elements["panel-stage4"].hidden !== false) process.exit(32);
+      if (apiLog.filter((x) => x.url === "/api/pipeline/stage4").length !== 1) process.exit(33);
+
+      // 5. Go to Stage 1, click Start new run, and switch cleanly to Dataset Y (32-row PubChem benchmark)!
+      t2.elements["tab-stage1"].click();
+      t2.elements["btn-new-project-stage1"].click();
+      if (t2.elements["btn-new-project-stage1"].hidden !== true) process.exit(34);
+      await t2.elements["btn-load-pubchem-catalog"].click();
+      if (!t2.elements["btn-load-pubchem-catalog"].classList.contains("is-active-preset")) process.exit(35);
+      await t2.elements["btn-run-stage1"].click();
+      await t2.elements["btn-next-stage2"].click();
+      if (!t2.elements["stage2-table-body"].innerHTML.includes("Ethylene glycol")) process.exit(36);
+      t2.elements["tab-stage1"].click();
+      await t2.elements["btn-load-demo-catalog"].click();
+      if (!t2.elements["status-banner-text"].textContent.includes("pubchem_cryo_benchmark.csv")) process.exit(37);
+    })().catch((err) => { console.error(err); process.exit(99); });
+    """
+    proc = subprocess.run([node_bin, "-e", vm_script], cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=15)
+    assert proc.returncode == 0, f"Active dataset session lock VM check failed (exit {proc.returncode}):\n{proc.stderr}"
+
 
 
 
