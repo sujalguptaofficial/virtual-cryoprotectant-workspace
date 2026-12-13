@@ -491,7 +491,7 @@ class PlateWellRecommendation(BaseModel):
     penetrating_molality_mol_kg: float | None = Field(default=None, ge=0.0)
     loading_protocol: Literal["1-step", "2-step", "3-step ramp"] = "1-step"
     est_cwr_c_min: float | None = Field(default=None, gt=0.0)
-    devitrification_risk: Literal["low", "moderate", "high"] = "moderate"
+    devitrification_risk: Literal["low", "moderate", "high", "unknown"] = "unknown"
     cwr_method_note: str | None = None
     est_tg_c: float | None = None
     est_viscosity_298k_mpas: float | None = Field(default=None, gt=0.0)

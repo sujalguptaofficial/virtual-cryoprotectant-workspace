@@ -323,11 +323,9 @@ def test_kleinhans_2p_cell_osmotic_excursion_and_ud2017_inchikey_solvation(
     assert ex_tg["recommended_protocol"] == prot_tg
     assert ex_tg["cell_vmin_protocol_ratio"] == ex_tg["cell_vmin_3step_ratio"]
 
-    # 4. Multi-solute Trehalose-stabilized cocktail reduces CWR relative to unstabilized 39 wt% mix and additive log-linear baseline
-    import math
-
+    # 4. CWR range gating: unfitted solutes and out-of-range concentrations return None; fitted mixtures are labeled uncalibrated
     tre_smi = "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O"
-    cwr_quat, _, _ = estimate_critical_warming_rate(
+    cwr_unfitted, risk_unfitted, note_unfitted = estimate_critical_warming_rate(
         {
             "penetrating_cpa_smiles": "CS(C)=O",
             "penetrating_cpa_pct": 26.0,
@@ -338,21 +336,30 @@ def test_kleinhans_2p_cell_osmotic_excursion_and_ud2017_inchikey_solvation(
             "water_pct": 53.0,
         }
     )
-    cwr_base_39, _, _ = estimate_critical_warming_rate(
+    assert cwr_unfitted is None and risk_unfitted == "unknown"
+    assert "Outside fitted Hopkins 2012" in note_unfitted
+
+    cwr_low_dmso, risk_low_dmso, _ = estimate_critical_warming_rate(
         {
             "penetrating_cpa_smiles": "CS(C)=O",
             "penetrating_cpa_pct": 26.0,
-            "amide_modulator_smiles": "NC=O",
-            "amide_modulator_pct": 13.0,
-            "water_pct": 61.0,
+            "water_pct": 74.0,
         }
     )
-    # Purely additive log-linear Hopkins prediction without multi-solute entropic + Gordon-Taylor Tg coupling:
-    mean_ln_q0 = (26.0 * 51.3459 + 13.0 * 36.4 + 8.0 * 54.8618) / 47.0
-    mean_alpha = (26.0 * 104.51 + 13.0 * 50.0 + 8.0 * 77.26) / 47.0
-    additive_cwr = 60.0 * math.exp(mean_ln_q0 - mean_alpha * 0.47)
-    assert cwr_quat < cwr_base_39
-    assert cwr_quat < additive_cwr * 0.75
+    assert cwr_low_dmso is None and risk_low_dmso == "unknown"
+
+    cwr_fit_mix, risk_fit_mix, note_fit_mix = estimate_critical_warming_rate(
+        {
+            "penetrating_cpa_smiles": "CS(C)=O",
+            "penetrating_cpa_pct": 22.0,
+            "amide_modulator_smiles": "OCCO",
+            "amide_modulator_pct": 22.0,
+            "water_pct": 56.0,
+        }
+    )
+    assert cwr_fit_mix is not None and math.isfinite(cwr_fit_mix)
+    assert risk_fit_mix in {"low", "moderate", "high"}
+    assert "uncalibrated" in note_fit_mix.lower()
 
     # 5. UD-2017 InChIKey COSMO-SAC profile resolves Urea (PC_018) when UD/sigma is installed alongside VT-2005
     ud_dir = cosmo_sac.resolve_ud_sigma_dir(VT2005_SIBLING_DIR) if VT2005_SIBLING_DIR.is_dir() else None

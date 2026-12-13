@@ -18,11 +18,15 @@ from typing import Any, Mapping, Sequence
 
 import lightgbm as lgb
 import numpy as np
+from pydantic import ValidationError as PydanticValidationError
 from rdkit import Chem
 from rdkit.Chem import Descriptors, rdMolDescriptors
 from scipy.stats import spearmanr
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
 from sklearn.model_selection import KFold, StratifiedKFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from vcw import cosmo_sac
 from vcw.schemas import (
@@ -40,6 +44,8 @@ DATA_DIR = resolve_data_dir(PACKAGE_ROOT)
 LITERATURE_CSV_PATH = DATA_DIR / "literature_vitrification.csv"
 DEMO_CATALOG_CSV_PATH = DATA_DIR / "demo_vendor_catalog.csv"
 SAMPLE_UPLOAD_CSV_PATH = DATA_DIR / "sample_96well_upload.csv"
+HOPKINS_CWR_CSV_PATH = DATA_DIR / "hopkins2012_cwr_benchmark.csv"
+MAX_UPLOADED_PLATE_ROWS = 2000
 
 # Canonical solute SMILES lookup used when uploaded wet-lab CSVs supply names without SMILES
 KNOWN_SOLUTE_SMILES: dict[str, str] = {
@@ -152,13 +158,20 @@ def _solute_descriptors(smiles: str) -> tuple[float, float, float, int]:
     return vals
 
 
-def _resolve_smiles(name: str, explicit_smiles: str = "") -> str:
+def _resolve_smiles(name: str, explicit_smiles: str = "", *, strict: bool = False) -> str:
     """Resolve canonical SMILES from explicit input or known cryoprotectant names."""
     if explicit_smiles.strip():
         mol = Chem.MolFromSmiles(explicit_smiles.strip())
-        if mol is not None:
+        if mol is not None and mol.GetNumAtoms() > 0:
             return Chem.MolToSmiles(mol, canonical=True)
+        if strict:
+            raise ValueError(f"Invalid SMILES {explicit_smiles!r} for solute {name!r}.")
     return KNOWN_SOLUTE_SMILES.get(name.strip().lower(), "")
+
+
+def _format_pydantic_validation_error(exc: PydanticValidationError) -> str:
+    msgs = [str(err.get("msg") or "Invalid formulation value.") for err in exc.errors()]
+    return "; ".join(msgs) if msgs else "Formulation validation failed."
 
 
 def _pick_val(row: dict[str, str], keys: Sequence[str], default: str = "") -> str:
@@ -203,15 +216,50 @@ def parse_formulation_csv(csv_text: str, origin: DataOrigin) -> tuple[list[dict[
     if not reader.fieldnames:
         raise ValueError("Formulation CSV header row is missing.")
 
+    known_wt_cols = {
+        "penetrating_cpa_wt_pct",
+        "amide_modulator_wt_pct",
+        "extracellular_sugar_wt_pct",
+        "water_wt_pct",
+        "total_wt_pct",
+        "total_cpa_wt_pct",
+        "total_solute_wt_pct",
+    }
+    unknown_wt_cols = [
+        str(fn).strip()
+        for fn in reader.fieldnames
+        if fn is not None
+        and str(fn).strip().lower().endswith("_wt_pct")
+        and str(fn).strip().lower() not in known_wt_cols
+    ]
+    if unknown_wt_cols:
+        raise ValueError(
+            f"Unsupported weight-percent column(s): {', '.join(unknown_wt_cols)}. "
+            "Map solutes into penetrating_cpa_pct, amide_modulator_pct, extracellular_sugar_pct, and water_pct."
+        )
+
+    known_name_examples = ", ".join(
+        sorted({k for k in KNOWN_SOLUTE_SMILES if k and k != "none"})[:10]
+    )
     active_records: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     empty_masked = 0
+    row_count = 0
 
     for idx, raw_row in enumerate(reader, start=1):
         if not any(v is not None and str(v).strip() for v in raw_row.values()):
             continue
+        row_count += 1
+        if row_count > MAX_UPLOADED_PLATE_ROWS:
+            raise ValueError(
+                f"Uploaded plate CSV exceeds the maximum of {MAX_UPLOADED_PLATE_ROWS} rows."
+            )
         row = {str(k).strip().lower(): ("" if v is None else str(v).strip()) for k, v in raw_row.items() if k is not None}
 
         rec_id = _pick_val(row, ("well_id", "record_id", "recipe_id", "id"), default=f"ROW_{idx:03d}")
+        if rec_id in seen_ids:
+            raise ValueError(f"Duplicate well/record ID {rec_id!r} in formulation CSV.")
+        seen_ids.add(rec_id)
 
         # Rows published in molar or w/v units stay out of the wt% mass-balance model
         if _is_false_flag(row.get("in_wt_pct_model", "")):
@@ -232,9 +280,12 @@ def parse_formulation_csv(csv_text: str, origin: DataOrigin) -> tuple[list[dict[
                 f"Row '{rec_id}' has invalid state {raw_state!r}; expected one of glass, haze, ice, empty."
             )
 
-        pen_name = _pick_val(row, ("penetrating_cpa_name", "penetrating_name", "cpa_name"), default="DMSO")
-        amide_name = _pick_val(row, ("amide_modulator_name", "amide_name"), default="None")
-        sugar_name = _pick_val(row, ("extracellular_sugar_name", "sugar_name"), default="None")
+        pen_name_raw = _pick_val(row, ("penetrating_cpa_name", "penetrating_name", "cpa_name"), default="")
+        amide_name_raw = _pick_val(row, ("amide_modulator_name", "amide_name"), default="")
+        sugar_name_raw = _pick_val(row, ("extracellular_sugar_name", "sugar_name"), default="")
+        pen_smi_raw = _pick_val(row, ("penetrating_cpa_smiles",), "")
+        amide_smi_raw = _pick_val(row, ("amide_modulator_smiles",), "")
+        sugar_smi_raw = _pick_val(row, ("extracellular_sugar_smiles",), "")
 
         is_empty = raw_state == "empty"
         pen_pct = _parse_float(
@@ -263,6 +314,33 @@ def parse_formulation_csv(csv_text: str, origin: DataOrigin) -> tuple[list[dict[
         )
         if water_pct is None:
             water_pct = 0.0
+
+        def _validate_csv_slot(
+            slot_label: str, raw_nm: str, raw_sm: str, pct_v: float
+        ) -> tuple[str, str]:
+            clean_nm = raw_nm.strip()
+            clean_sm = raw_sm.strip()
+            if pct_v <= 1e-6:
+                if clean_sm:
+                    _resolve_smiles(clean_nm or "None", clean_sm, strict=True)
+                return (clean_nm if clean_nm else "None"), (
+                    _resolve_smiles(clean_nm or "None", clean_sm, strict=True) if clean_sm else ""
+                )
+            if not is_empty and (not clean_nm or clean_nm.lower() == "none") and not clean_sm:
+                raise ValueError(
+                    f"Row '{rec_id}': {slot_label}_pct ({pct_v}%) > 0 requires a solute name or SMILES column."
+                )
+            resolved_sm = _resolve_smiles(clean_nm, clean_sm, strict=True)
+            if not is_empty and not resolved_sm:
+                raise ValueError(
+                    f"Row '{rec_id}': unknown solute {clean_nm!r} in {slot_label} without valid SMILES. "
+                    f"Provide a SMILES column or use a known name (e.g. {known_name_examples})."
+                )
+            return (clean_nm if clean_nm and clean_nm.lower() != "none" else resolved_sm), resolved_sm
+
+        pen_name, pen_smi = _validate_csv_slot("penetrating_cpa", pen_name_raw, pen_smi_raw, pen_pct)
+        amide_name, amide_smi = _validate_csv_slot("amide_modulator", amide_name_raw, amide_smi_raw, amide_pct)
+        sugar_name, sugar_smi = _validate_csv_slot("extracellular_sugar", sugar_name_raw, sugar_smi_raw, sugar_pct)
 
         # Viability is optional. A blank cell means not measured, never zero.
         viability_val = _parse_float(
@@ -293,60 +371,35 @@ def parse_formulation_csv(csv_text: str, origin: DataOrigin) -> tuple[list[dict[
             rec_id,
             allow_blank=True,
         )
-
-        # Also check any custom *_wt_pct columns if caller supplies alternative solute columns
-        known_wt_cols = {
-            "penetrating_cpa_wt_pct",
-            "amide_modulator_wt_pct",
-            "extracellular_sugar_wt_pct",
-            "water_wt_pct",
-            "total_wt_pct",
-            "total_cpa_wt_pct",
-            "total_solute_wt_pct",
-        }
-        extra_wt_pct = 0.0
-        for col_name, col_val in row.items():
-            if col_name not in known_wt_cols and col_name.endswith("_wt_pct"):
-                parsed_extra = _parse_float(col_val, col_name, rec_id, allow_blank=True)
-                if parsed_extra is not None:
-                    extra_wt_pct += parsed_extra
-
-        if not is_empty and abs(extra_wt_pct) > 1e-9:
-            validate_mass_balance_wt_pct(
-                {
-                    "penetrating_cpa_pct": pen_pct,
-                    "amide_modulator_pct": amide_pct,
-                    "extracellular_sugar_pct": sugar_pct,
-                    "extra_solute_pct": extra_wt_pct,
-                    "water_pct": water_pct,
-                }
+        if cool_val is not None and cool_val <= 0.0:
+            raise ValueError(
+                f"Row '{rec_id}' has non-positive cooling_rate_c_min ({cool_val}); cooling rate must be > 0."
             )
-            # Fold any extra solute wt% into penetrating_cpa_pct after verifying 100% total
-            pen_pct = round(pen_pct + extra_wt_pct, 4)
 
-        record = FormulationRecord(
-            record_id=rec_id,
-            penetrating_cpa_name=pen_name,
-            penetrating_cpa_smiles=_resolve_smiles(pen_name, _pick_val(row, ("penetrating_cpa_smiles",), "")),
-            penetrating_cpa_pct=pen_pct,
-            amide_modulator_name=amide_name,
-            amide_modulator_smiles=_resolve_smiles(amide_name, _pick_val(row, ("amide_modulator_smiles",), "")),
-            amide_modulator_pct=amide_pct,
-            extracellular_sugar_name=sugar_name,
-            extracellular_sugar_smiles=_resolve_smiles(
-                sugar_name, _pick_val(row, ("extracellular_sugar_smiles",), "")
-            ),
-            extracellular_sugar_pct=sugar_pct,
-            water_pct=water_pct,
-            state=VitrificationState(raw_state),
-            tg_celsius=tg_val,
-            viability_pct=viability_val,
-            cooling_rate_c_min=cool_val,
-            citation=_pick_val(row, ("citation", "reference"), default="") or None,
-            doi=_pick_val(row, ("doi",), default="") or None,
-            data_origin=origin,
-            **_passthrough_fields(row, rec_id),
-        )
+        try:
+            record = FormulationRecord(
+                record_id=rec_id,
+                penetrating_cpa_name=pen_name,
+                penetrating_cpa_smiles=pen_smi,
+                penetrating_cpa_pct=pen_pct,
+                amide_modulator_name=amide_name,
+                amide_modulator_smiles=amide_smi,
+                amide_modulator_pct=amide_pct,
+                extracellular_sugar_name=sugar_name,
+                extracellular_sugar_smiles=sugar_smi,
+                extracellular_sugar_pct=sugar_pct,
+                water_pct=water_pct,
+                state=VitrificationState(raw_state),
+                tg_celsius=tg_val,
+                viability_pct=viability_val,
+                cooling_rate_c_min=cool_val,
+                citation=_pick_val(row, ("citation", "reference"), default="") or None,
+                doi=_pick_val(row, ("doi",), default="") or None,
+                data_origin=origin,
+                **_passthrough_fields(row, rec_id),
+            )
+        except PydanticValidationError as exc:
+            raise ValueError(f"Row '{rec_id}': {_format_pydantic_validation_error(exc)}") from exc
 
         if record.state == VitrificationState.empty:
             empty_masked += 1
@@ -660,21 +713,42 @@ def _build_candidate_pool(
     return [*binary_pool, *pool]
 
 
-def _fit_lgbm_regressor(X: np.ndarray, y: np.ndarray, seed: int) -> lgb.LGBMRegressor:
+def _fit_lgbm_regressor(
+    X: np.ndarray,
+    y: np.ndarray,
+    seed: int,
+    monotone_constraints: Sequence[int] | None = None,
+    n_estimators: int = 85,
+) -> lgb.LGBMRegressor:
     min_leaf = max(2, min(5, len(X) // 5))
     num_leaves = max(4, min(15, (len(X) // min_leaf) + 1))
-    model = lgb.LGBMRegressor(
-        n_estimators=85,
-        learning_rate=0.05,
-        num_leaves=num_leaves,
-        min_child_samples=min_leaf,
-        subsample_for_bin=max(20, len(X)),
-        random_state=seed,
-        n_jobs=1,
-        verbose=-1,
-    )
+    kwargs: dict[str, Any] = {
+        "n_estimators": n_estimators,
+        "learning_rate": 0.05,
+        "num_leaves": num_leaves,
+        "min_child_samples": min_leaf,
+        "subsample_for_bin": max(20, len(X)),
+        "random_state": seed,
+        "n_jobs": 1,
+        "verbose": -1,
+    }
+    if monotone_constraints is not None:
+        kwargs["monotone_constraints"] = list(monotone_constraints)
+    model = lgb.LGBMRegressor(**kwargs)
     model.fit(X, y)
     return model
+
+
+def _glass_monotone_vector(n_features: int, has_cooling_rate: bool) -> list[int]:
+    """Enforce non-decreasing glass score in total solute wt% (idx 4) and log10 cooling rate (idx 10), and non-increasing in water wt% (idx 3)."""
+    vec = [0] * n_features
+    if n_features > 3:
+        vec[3] = -1
+    if n_features > 4:
+        vec[4] = 1
+    if has_cooling_rate and n_features > 10:
+        vec[10] = 1
+    return vec
 
 
 def _solute_domain_key(name: str, smiles: str = "") -> str:
@@ -866,14 +940,24 @@ def _build_solute_lngamma_map(
             sac_val = rec.get("cosmo_sac_ln_gamma_253k")
             head_val = rec.get("ln_gamma_253k")
             prov = str(rec.get("provenance") or rec.get("status") or "")
-            if crs_val is not None and math.isfinite(float(crs_val)):
+            prof_src = str(rec.get("profile_source") or "").lower()
+            if sac_val is not None and math.isfinite(float(sac_val)):
+                sac_prov = (
+                    "cosmo_sac_ud2017"
+                    if (prov == "cosmo_sac_ud2017" or "ud-2017" in prof_src)
+                    else "cosmo_sac_vt2005"
+                )
+                verified[can_smi] = (float(sac_val), sac_prov)
+            elif crs_val is not None and math.isfinite(float(crs_val)):
                 verified[can_smi] = (float(crs_val), "opencosmors_orca")
-            elif sac_val is not None and math.isfinite(float(sac_val)):
-                verified[can_smi] = (float(sac_val), "cosmo_sac_vt2005")
-            elif head_val is not None and math.isfinite(float(head_val)) and prov in {"opencosmors_orca", "cosmo_sac_vt2005"}:
+            elif (
+                head_val is not None
+                and math.isfinite(float(head_val))
+                and prov in {"opencosmors_orca", "cosmo_sac_vt2005", "cosmo_sac_ud2017"}
+            ):
                 verified[can_smi] = (float(head_val), prov)
 
-    # Supplement with local VT-2005 COSMO-SAC at 253.15 K (x = 0.20) when available on disk
+    # Supplement with local VT-2005 / UD-2017 COSMO-SAC at 253.15 K (x = 0.20) when available on disk
     vt_dir = cosmo_sac.resolve_vt2005_dir()
     water_prof = cosmo_sac.profile_for_smiles("O", vt_dir) if vt_dir is not None else None
     if vt_dir is not None and water_prof is not None:
@@ -883,7 +967,8 @@ def _build_solute_lngamma_map(
             prof = _verified_vt_profile(smi, vt_dir, cas_by_smiles)
             if prof is not None:
                 lng_253 = float(cosmo_sac.ln_gamma(253.15, [0.20, 0.80], [prof, water_prof])[0])
-                verified[smi] = (round(lng_253, 6), "cosmo_sac_vt2005")
+                disk_prov = "cosmo_sac_ud2017" if getattr(prof, "database", "vt2005") == "ud2017" else "cosmo_sac_vt2005"
+                verified[smi] = (round(lng_253, 6), disk_prov)
     return verified
 
 
@@ -891,7 +976,7 @@ def _mixture_solute_ln_gamma_253k(
     row: Mapping[str, Any],
     lngamma_map: Mapping[str, tuple[float, str]],
 ) -> tuple[float | None, str | None]:
-    """Compute solute-mole-weighted ln(gamma, 253.15 K) if every active non-water solute has a verified profile."""
+    """Compute solute-mole-weighted ln(gamma, 253.15 K) when every active solute shares a single thermodynamic engine."""
     slots = (
         ("penetrating_cpa_smiles", "penetrating_cpa_pct"),
         ("amide_modulator_smiles", "amide_modulator_pct"),
@@ -900,6 +985,7 @@ def _mixture_solute_ln_gamma_253k(
     moles_sum = 0.0
     weighted_lng = 0.0
     sources: set[str] = set()
+    engine_families: set[str] = set()
     for smi_col, pct_col in slots:
         pct = float(row.get(pct_col) or 0.0)
         if pct <= 1e-6:
@@ -913,9 +999,10 @@ def _mixture_solute_ln_gamma_253k(
         moles_sum += mol_proxy
         weighted_lng += mol_proxy * lng_val
         sources.add(src)
-    if moles_sum <= 1e-12:
+        engine_families.add("cosmo_sac" if src.startswith("cosmo_sac") else src)
+    if moles_sum <= 1e-12 or len(engine_families) > 1:
         return None, None
-    source_tag = "opencosmors_orca" if "opencosmors_orca" in sources else "cosmo_sac_vt2005"
+    source_tag = next(iter(sources)) if len(sources) == 1 else "cosmo_sac_vt2005"
     return round(weighted_lng / moles_sum, 4), source_tag
 
 
@@ -928,11 +1015,18 @@ _HOPKINS_2012_CWR_PARAMS: dict[str, tuple[float, float]] = {
     "OCC(O)CO": (25.5527, 38.39),
     "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O": (54.8618, 77.26),
 }
+# Observed Table 1 wt% fitting domains per solute in data/hopkins2012_cwr_benchmark.csv
+_HOPKINS_FIT_RANGE_WT: dict[str, tuple[float, float]] = {
+    "CS(C)=O": (40.0, 46.0),
+    "OCCO": (40.0, 50.0),
+    "OCC(O)CO": (40.0, 54.0),
+    "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O": (58.0, 64.0),
+}
 
 
-# Literature membrane solute permeabilities Ps (cm/min at 22-25 C) and pure-component densities (kg/L)
-# for the Kleinhans (Cryobiology 1998, 37:271-289) Two-Parameter (2P) coupled water + CPA transport ODEs
-# (Paynter et al., Cryobiology 1999; Woods et al., Cryobiology 2000; Gilmore et al., Biol. Reprod. 1995).
+# Illustrative reference-cell membrane solute permeabilities Ps (cm/min at 22-25 C; uncited per-entry estimates)
+# and pure-component densities (kg/L) for the Kleinhans (Cryobiology 1998, 37:271-289) Two-Parameter (2P)
+# coupled water + CPA transport ODEs. Permeability in this model is assigned by recipe slot (penetrating/amide vs sugar).
 _RAW_MEMBRANE_PS_AND_DENSITY: dict[str, tuple[float, float]] = {
     "NC=O": (5.2e-3, 1.133),
     "CNC=O": (4.8e-3, 1.003),
@@ -989,14 +1083,17 @@ def _step_kleinhans_2p_stage(
     ns_init: list[float],
     m_ext_pen: Sequence[float],
     m_ext_nonpen_total: float,
-    ks_eff_per_s: Sequence[float],
+    ks_per_s: Sequence[float],
     vbar_l_mol: Sequence[float],
     duration_s: float = 180.0,
-    dt_s: float = 1.0,
+    dt_s: float = 0.02,
 ) -> tuple[float, list[float], float, float]:
-    """Advance nondilute Kleinhans (1998) 2P water + multi-solute molal ODEs via A-stable backward Euler."""
-    # Reference human somatic cell at 25 C: V0 = 1800 um^3, Vb = 0.30*V0, Vw0 = 1260 um^3, A = 715.75 um^2,
-    # Lp = 0.65 um/(min*atm), R*T = 24.465 L*atm/mol, M_iso = 0.290 Osm/kg H2O.
+    """Integrate nondilute Kleinhans (1998) 2P water + multi-solute molal ODEs via an implicit backward-Euler/exponential split scheme (dt=0.02 s).
+
+    Uses illustrative reference-cell parameters (uncited): V0 = 1800 um^3, Vb = 0.30*V0, Vw0 = 1260 um^3,
+    A = 715.75 um^2, Lp = 0.65 um/(min*atm), R*T = 24.465 L*atm/mol, M_iso = 0.290 Osm/kg H2O.
+    Verified within 0.0002 V0 of scipy.integrate.solve_ivp(method='Radau') on 40 wt% DMSO 1-step loading.
+    """
     kw_per_s = (0.65 * 715.75 * 24.465 / 1260.0) / 60.0
     m_iso = 0.290
     m_ext = float(m_ext_nonpen_total) + float(sum(m_ext_pen))
@@ -1005,28 +1102,77 @@ def _step_kleinhans_2p_stage(
     n_sol = len(ns)
     vmin = 10.0
     vmax = 0.0
+    sqrt = math.sqrt
+    exp = math.exp
+    dt_kw = dt_s * kw_per_s
+    dt_kw_mext = dt_kw * m_ext
+    four_dt_kw = 4.0 * dt_kw
     n_steps = max(1, int(round(duration_s / dt_s)))
-    for _ in range(n_steps):
-        m_in_moles = m_iso + sum(ns)
-        b_coef = dt_s * kw_per_s * m_ext - w
-        w = 0.5 * (-b_coef + math.sqrt(b_coef * b_coef + 4.0 * dt_s * kw_per_s * m_in_moles))
-        cpa_vol = 0.0
-        for j in range(n_sol):
-            ks_j = ks_eff_per_s[j]
-            if ks_j > 0.0:
-                alpha = math.exp(-(ks_j * dt_s) / max(w, 1e-6))
-                ns[j] = alpha * ns[j] + (1.0 - alpha) * w * m_ext_pen[j]
-            cpa_vol += vbar_l_mol[j] * ns[j]
-        v_ratio = 0.30 + 0.70 * (w + cpa_vol)
-        if v_ratio < vmin:
-            vmin = v_ratio
-        if v_ratio > vmax:
-            vmax = v_ratio
+    if n_sol == 1:
+        n0 = ns[0]
+        ks0 = ks_per_s[0]
+        me0 = m_ext_pen[0]
+        vb0 = vbar_l_mol[0]
+        for _ in range(n_steps):
+            b_coef = dt_kw_mext - w
+            w = 0.5 * (-b_coef + sqrt(b_coef * b_coef + four_dt_kw * (m_iso + n0)))
+            if ks0 > 0.0:
+                alpha = exp(-(ks0 * dt_s) / (w if w > 1e-6 else 1e-6))
+                n0 = alpha * n0 + (1.0 - alpha) * w * me0
+            v_ratio = 0.30 + 0.70 * (w + vb0 * n0)
+            if v_ratio < vmin:
+                vmin = v_ratio
+            if v_ratio > vmax:
+                vmax = v_ratio
+        ns[0] = n0
+    elif n_sol == 2:
+        n0, n1 = ns[0], ns[1]
+        ks0, ks1 = ks_per_s[0], ks_per_s[1]
+        me0, me1 = m_ext_pen[0], m_ext_pen[1]
+        vb0, vb1 = vbar_l_mol[0], vbar_l_mol[1]
+        for _ in range(n_steps):
+            b_coef = dt_kw_mext - w
+            w = 0.5 * (-b_coef + sqrt(b_coef * b_coef + four_dt_kw * (m_iso + n0 + n1)))
+            inv_w = dt_s / (w if w > 1e-6 else 1e-6)
+            if ks0 > 0.0:
+                a0 = exp(-ks0 * inv_w)
+                n0 = a0 * n0 + (1.0 - a0) * w * me0
+            if ks1 > 0.0:
+                a1 = exp(-ks1 * inv_w)
+                n1 = a1 * n1 + (1.0 - a1) * w * me1
+            v_ratio = 0.30 + 0.70 * (w + vb0 * n0 + vb1 * n1)
+            if v_ratio < vmin:
+                vmin = v_ratio
+            if v_ratio > vmax:
+                vmax = v_ratio
+        ns[0], ns[1] = n0, n1
+    else:
+        for _ in range(n_steps):
+            m_in_moles = m_iso + sum(ns)
+            b_coef = dt_kw_mext - w
+            w = 0.5 * (-b_coef + sqrt(b_coef * b_coef + four_dt_kw * m_in_moles))
+            cpa_vol = 0.0
+            inv_w = dt_s / (w if w > 1e-6 else 1e-6)
+            for j in range(n_sol):
+                ks_j = ks_per_s[j]
+                if ks_j > 0.0:
+                    alpha = exp(-ks_j * inv_w)
+                    ns[j] = alpha * ns[j] + (1.0 - alpha) * w * m_ext_pen[j]
+                cpa_vol += vbar_l_mol[j] * ns[j]
+            v_ratio = 0.30 + 0.70 * (w + cpa_vol)
+            if v_ratio < vmin:
+                vmin = v_ratio
+            if v_ratio > vmax:
+                vmax = v_ratio
     return w, ns, vmin, vmax
 
 
 def simulate_cell_osmotic_excursion(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Simulate 1-step, 2-step, and 3-step CPA loading plus sucrose-buffered washout via nondilute Kleinhans (1998) 2P ODEs."""
+    """Simulate 1-step, 2-step, and 3-step CPA loading plus sucrose-buffered washout via nondilute Kleinhans (1998) 2P ODEs.
+
+    Uses illustrative reference-cell parameters (uncited: Lp=0.65, Ps table, 0.58/0.55/1.35 V0 bounds,
+    4.0/7.5 mol/kg molality cutoffs); permeability is decided by recipe slot (penetrating/amide vs sugar).
+    """
     water_pct = max(float(row.get("water_pct") or 0.0), 1.0)
     slots = (
         ("penetrating_cpa_smiles", "penetrating_cpa_pct", True),
@@ -1068,9 +1214,8 @@ def simulate_cell_osmotic_excursion(row: Mapping[str, Any]) -> dict[str, Any]:
         }
 
     # Surface-to-water-volume ratio A / Vw0 = 7.1575e-6 cm^2 / 1.260e-9 cm^3 = 5680.56 cm^-1.
-    # Extracellular water volume fraction fw_full = V_water / V_solution ensures consistent molal chemical-potential
-    # balance across both sides of the membrane with 1x isotonic carrier salts (M_salt_ext = M_iso / fw_step),
-    # so equilibrated cell volume returns to 1.00 * V0 in pure penetrating CPA solutions (Elmoazzen et al., 2009).
+    # Extracellular water volume fraction fw_full = V_water / V_solution scales 1x isotonic carrier salts
+    # (M_salt_ext = M_iso / fw_step); solute rate constants ks_molar_list are passed directly without an extra fw factor.
     a_over_vw0_cm = 5680.56
     m_iso = 0.290
     fw_full = max(w_vol_l_100g / max(sol_vol_l_100g, 1e-6), 0.15)
@@ -1101,9 +1246,8 @@ def simulate_cell_osmotic_excursion(row: Mapping[str, Any]) -> dict[str, Any]:
         scale_molal = frac * (fw_full / fw_step)
         mp_step = [m_val * scale_molal for m_val in m_pen_full]
         m_nonpen_tot = (m_iso / fw_step) + m_nonpen_full * scale_molal + extra_sucrose_molal
-        ks_eff = [ks_val * fw_step for ks_val in ks_molar_list]
         return _step_kleinhans_2p_stage(
-            w_start, ns_start, mp_step, m_nonpen_tot, ks_eff, vb_list, duration_s, 1.0
+            w_start, ns_start, mp_step, m_nonpen_tot, ks_molar_list, vb_list, duration_s
         )
 
     zeros = [0.0] * len(m_pen_full)
@@ -1123,8 +1267,8 @@ def simulate_cell_osmotic_excursion(row: Mapping[str, Any]) -> dict[str, Any]:
         w3, c3, vm, _ = _run_fraction_step(w3, c3, frac, 0.0, 150.0)
         vmin3 = min(vmin3, vm)
 
-    # Combine penetrating molality bounds (4.0 / 7.5 mol/kg) with Kleinhans 2P critical shrinkage (0.55..0.58 V0)
-    # so loading_protocol, cell_vmin_protocol_ratio, and washout Vmax always evaluate the identical protocol.
+    # Illustrative reference-cell tolerance limits (uncited): 4.0 / 7.5 mol/kg penetrating molality
+    # and 0.58 / 0.55 / 1.35 V0 shrink/swell bounds.
     if vmin1 >= 0.58 and pen_molality <= 4.0:
         rec_prot = "1-step"
         w_end, c_end, vmin_prot = w1, c1, vmin1
@@ -1166,7 +1310,7 @@ def simulate_cell_osmotic_excursion(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def compute_recipe_osmotic_metrics(row: Mapping[str, Any]) -> tuple[float, float, str]:
-    """Compute stoichiometric osmolality (Osm/kg H2O), penetrating molality, and Kleinhans 2P loading tier."""
+    """Compute ideal solute osmolality (Osm/kg H2O, excluding 0.29 Osm/kg carrier), penetrating molality, and 2P loading tier."""
     excursion = simulate_cell_osmotic_excursion(row)
     return (
         float(excursion["osmolality_osm_kg"]),
@@ -1175,56 +1319,58 @@ def compute_recipe_osmotic_metrics(row: Mapping[str, Any]) -> tuple[float, float
     )
 
 
-def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, str]:
-    """Estimate critical warming rate (deg C/min) and devitrification risk via Hopkins 2012 OLS + Gordon-Taylor Tg coupling."""
+def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float | None, str, str]:
+    """Estimate critical warming rate (deg C/min) only within fitted Hopkins 2012 Table 1 solute ranges."""
     slots = (
-        ("penetrating_cpa_smiles", "penetrating_cpa_pct", "penetrating"),
-        ("amide_modulator_smiles", "amide_modulator_pct", "amide"),
-        ("extracellular_sugar_smiles", "extracellular_sugar_pct", "sugar"),
+        ("penetrating_cpa_smiles", "penetrating_cpa_pct"),
+        ("amide_modulator_smiles", "amide_modulator_pct"),
+        ("extracellular_sugar_smiles", "extracellular_sugar_pct"),
     )
     tot_wt = 0.0
     weighted_ln_q0 = 0.0
     weighted_alpha = 0.0
-    used_amide_calibration = False
-    used_class_analog = False
     active_moles: list[float] = []
+    active_ranges: list[tuple[float, float]] = []
     rheo_slots: list[tuple[str, float]] = []
-    for smi_col, pct_col, kind in slots:
+    unfitted = False
+    for smi_col, pct_col in slots:
         pct = float(row.get(pct_col) or 0.0)
         if pct <= 1e-6:
             continue
-        smi = str(row.get(smi_col) or "").strip()
-        if smi in _HOPKINS_2012_CWR_PARAMS:
-            ln_q0, alpha = _HOPKINS_2012_CWR_PARAMS[smi]
-        elif kind == "sugar":
-            ln_q0, alpha = 54.8618, 77.26
-            used_class_analog = True
-        elif kind == "amide":
-            # Amides lower viscosity and detoxify DMSO while having weaker intrinsic glass-forming strength (calibrated to VS55 = 50 C/min)
-            ln_q0, alpha = 36.4, 50.0
-            used_amide_calibration = True
-        else:
-            # Diol and glycol-ether fallback anchored to ethylene glycol / propylene glycol scaling
-            ln_q0, alpha = 33.1745, 60.0
-            used_class_analog = True
+        smi_raw = str(row.get(smi_col) or "").strip()
+        smi = smi_raw
+        if smi and smi not in _HOPKINS_2012_CWR_PARAMS:
+            mol_c = Chem.MolFromSmiles(smi)
+            if mol_c is not None:
+                smi = Chem.MolToSmiles(mol_c, canonical=True)
         tot_wt += pct
+        if smi not in _HOPKINS_2012_CWR_PARAMS:
+            unfitted = True
+            continue
+        ln_q0, alpha = _HOPKINS_2012_CWR_PARAMS[smi]
+        active_ranges.append(_HOPKINS_FIT_RANGE_WT[smi])
         weighted_ln_q0 += pct * ln_q0
         weighted_alpha += pct * alpha
         mw = max(_solute_descriptors(smi)[0], 18.0)
         active_moles.append(pct / mw)
-        if smi:
-            rheo_slots.append((smi, pct))
+        rheo_slots.append((smi, pct))
 
     if tot_wt <= 1e-6:
-        return 1.0e9, "high", "Pure water baseline (Hopkins et al., Cryobiology 2012)"
+        return None, "unknown", "No solute; CWR not defined"
 
-    c_mass_frac = min(max(tot_wt / 100.0, 0.0), 0.95)
+    if unfitted or not active_ranges:
+        return None, "unknown", "Outside fitted Hopkins 2012 Table 1 range (or solute has no fit); no CWR estimate"
+
+    for lo_wt, hi_wt in active_ranges:
+        if tot_wt < lo_wt - 2.0 - 1e-9 or tot_wt > hi_wt + 2.0 + 1e-9:
+            return None, "unknown", "Outside fitted Hopkins 2012 Table 1 range (or solute has no fit); no CWR estimate"
+
+    c_mass_frac = tot_wt / 100.0
     mean_ln_q0 = weighted_ln_q0 / tot_wt
     mean_alpha = weighted_alpha / tot_wt
 
-    # Multi-solute cocktails (2+ active solutes) exhibit non-additive devitrification suppression from
-    # solute-mixing water-network frustration and Gordon-Taylor Tg elevation (Baudot & Odagescu, Cryobiology 2004).
     # Binary single-solute rows (len(active_moles) == 1) retain exact Hopkins et al. 2012 Table 1 OLS parity.
+    # Multi-solute combinations of fitted solutes apply an uncalibrated heuristic shift.
     synergy_shift = 0.0
     if len(active_moles) >= 2:
         m_tot = sum(active_moles)
@@ -1234,10 +1380,7 @@ def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, 
         tg_boost = max(0.0, (tg_mix_c - (-128.5)) * 0.10)
         synergy_shift = min(1.85, 0.72 * s_mix + tg_boost) * c_mass_frac
 
-    ln_q_k_s = min(
-        max(mean_ln_q0 - mean_alpha * c_mass_frac - synergy_shift, math.log(0.1 / 60.0)),
-        math.log(1.0e9 / 60.0),
-    )
+    ln_q_k_s = mean_ln_q0 - mean_alpha * c_mass_frac - synergy_shift
     cwr_c_min = round(60.0 * math.exp(ln_q_k_s), 1)
 
     if cwr_c_min <= 1000.0:
@@ -1246,14 +1389,11 @@ def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float, str, 
         risk = "moderate"
     else:
         risk = "high"
-    if used_amide_calibration and used_class_analog:
+    if len(active_moles) >= 2:
         note = (
-            "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide (LIT_027), Gordon-Taylor Tg coupling, and class-analog scaling; model estimate"
+            "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with uncalibrated multi-solute heuristic "
+            "(mixing entropy and Gordon-Taylor Tg shift); model estimate"
         )
-    elif used_amide_calibration:
-        note = "Hopkins et al., Cryobiology 2012 Table 1 OLS combined with VS55 amide calibration (LIT_027) and multi-solute Tg coupling; model estimate"
-    elif used_class_analog:
-        note = "Hopkins et al., Cryobiology 2012 Table 1 OLS with diol/saccharide class-analog scaling; model estimate"
     else:
         note = "Log-linear OLS fit to Hopkins et al., Cryobiology 2012 Table 1 (PMC3500404); model estimate"
     return cwr_c_min, risk, note
@@ -1297,6 +1437,36 @@ def _mixture_excess_gibbs_253k(
     return round(float(np.dot(x_arr, lng_arr)), 4)
 
 
+def _detect_bundled_upload_kind(csv_text: str | None) -> str | None:
+    """Identify whether uploaded_plate_csv matches a bundled benchmark or illustrative example CSV."""
+    if not csv_text or not csv_text.strip():
+        return None
+    norm_in = csv_text.lstrip("\ufeff").replace("\r\n", "\n").strip()
+    for kind, path in (("hopkins", HOPKINS_CWR_CSV_PATH), ("sample", SAMPLE_UPLOAD_CSV_PATH)):
+        if path.is_file():
+            norm_ref = path.read_text(encoding="utf-8").lstrip("\ufeff").replace("\r\n", "\n").strip()
+            if norm_in == norm_ref:
+                return kind
+    return None
+
+
+def _format_cwr_console(raw_cwr: Any) -> str:
+    """Format CWR consistently across backend console logs and summaries."""
+    if raw_cwr is None:
+        return "out of range"
+    val = float(raw_cwr)
+    if val >= 1.0e4:
+        exp = int(math.floor(math.log10(val)))
+        mant = val / (10.0**exp)
+        if mant >= 9.95:
+            mant = 1.0
+            exp += 1
+        return f"{mant:.1f} x 10^{exp} C/min"
+    if val >= 100.0:
+        return f"{val:.0f} C/min"
+    return f"{val:.1f} C/min"
+
+
 def run_active_learning_plate(
     candidates: list[dict[str, Any]] | None = None,
     uploaded_plate_csv: str | None = None,
@@ -1304,13 +1474,15 @@ def run_active_learning_plate(
     viability_floor_pct: float = 70.0,
     solvation_records: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Fit a 5-seed bootstrap LightGBM ensemble and design a diverse 96-well plate.
+    """Fit a monotone 5-seed bootstrap LightGBM ensemble and design a diverse 96-well plate.
 
-    Cross-validation metrics are reported only when the training set has at least MIN_CV_ROWS rows
+    Cross-validation metrics evaluate the exact 5-bootstrap bagged ensemble alongside a 2-feature
+    logistic-regression baseline on identical folds, reported only when n_train >= MIN_CV_ROWS
     with both glass and non-glass outcomes. The viability model and gate run only when the training
     rows carry measured viability_pct values; otherwise predicted viability is null.
     """
     literature_table = load_literature_table()
+    bundled_upload_kind = _detect_bundled_upload_kind(uploaded_plate_csv)
 
     if uploaded_plate_csv is not None and uploaded_plate_csv.strip():
         training_rows, empty_wells_masked = parse_formulation_csv(
@@ -1322,6 +1494,15 @@ def run_active_learning_plate(
         training_rows = load_literature_vitrification_records()
         empty_wells_masked = 0
         data_source = DataOrigin.literature_measured.value
+
+    if bundled_upload_kind == "hopkins":
+        calibration_source_label = "Hopkins 2012 benchmark plate (built-in)"
+    elif bundled_upload_kind == "sample":
+        calibration_source_label = "Illustrative example plate (built-in)"
+    elif data_source == DataOrigin.uploaded_assay.value:
+        calibration_source_label = "Uploaded lab plate CSV"
+    else:
+        calibration_source_label = "Hopkins et al. (2012, % w/w)"
 
     n_train = len(training_rows)
     if n_train < 4:
@@ -1341,6 +1522,7 @@ def run_active_learning_plate(
     else:
         X_train = X_comp
 
+    glass_monotone = _glass_monotone_vector(X_train.shape[1], cooling_rate_feature_used)
     state_map = {"glass": 1.0, "haze": 0.45, "ice": 0.0}
     y_glass_cont = np.array([state_map[str(r["state"])] for r in training_rows], dtype=float)
     y_glass_bin = np.array([1 if str(r["state"]) == "glass" else 0 for r in training_rows], dtype=int)
@@ -1356,19 +1538,27 @@ def run_active_learning_plate(
     y_viab = np.array([float(training_rows[i]["viability_pct"]) for i in viab_idx], dtype=float)
     X_viab = X_train[viab_idx] if viability_enabled else X_train[:0]
 
-    # Step 1: out-of-fold validation, reported only when n_train and class counts support it
+    # Step 1: out-of-fold validation of the deployed 5-bootstrap bagged ensemble + simple LR baseline
     pos_count = int(np.sum(y_glass_bin == 1))
     neg_count = int(np.sum(y_glass_bin == 0))
     ensemble_size = 5
+    baseline_feature_cols = [4, 10] if cooling_rate_feature_used else [4]
+    baseline_feature_names = (
+        ["total_solute_pct", "log10_cooling_rate_c_min"] if cooling_rate_feature_used else ["total_solute_pct"]
+    )
     cv_metrics: dict[str, Any] = {
         "oof_roc_auc": None,
         "oof_brier": None,
+        "baseline_auc": None,
+        "baseline_brier": None,
+        "baseline_features": baseline_feature_names,
         "oof_spearman_rho": None,
         "folds": None,
         "ensemble_size": ensemble_size,
         "n_training_rows": n_train,
         "n_glass": pos_count,
         "n_not_glass": neg_count,
+        "is_illustrative_sample": bundled_upload_kind == "sample",
         "reason": None,
         "viability_reason": None,
     }
@@ -1385,11 +1575,35 @@ def run_active_learning_plate(
         n_folds = min(5, pos_count, neg_count)
         splitter = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=42)
         oof_glass_pred = np.zeros(n_train, dtype=float)
-        for train_idx, val_idx in splitter.split(X_train, y_glass_bin):
-            fold_model = _fit_lgbm_regressor(X_train[train_idx], y_glass_cont[train_idx], seed=42)
-            oof_glass_pred[val_idx] = np.clip(fold_model.predict(X_train[val_idx]), 0.0, 1.0)
+        oof_base_pred = np.zeros(n_train, dtype=float)
+        X_base = X_train[:, baseline_feature_cols]
+        for fold_idx, (train_idx, val_idx) in enumerate(splitter.split(X_train, y_glass_bin)):
+            fold_rng = np.random.default_rng(1001 + fold_idx)
+            fold_boot_preds = np.zeros((ensemble_size, len(val_idx)), dtype=float)
+            y_fold_cont = y_glass_cont[train_idx]
+            X_fold = X_train[train_idx]
+            n_fold_tr = len(train_idx)
+            for seed_idx in range(ensemble_size):
+                b_idx = fold_rng.choice(n_fold_tr, size=n_fold_tr, replace=True)
+                if np.std(y_fold_cont[b_idx]) < 1e-6:
+                    b_idx = np.arange(n_fold_tr)
+                fold_model = _fit_lgbm_regressor(
+                    X_fold[b_idx],
+                    y_fold_cont[b_idx],
+                    seed=200 + seed_idx,
+                    monotone_constraints=glass_monotone,
+                )
+                fold_boot_preds[seed_idx] = np.clip(fold_model.predict(X_train[val_idx]), 0.0, 1.0)
+            oof_glass_pred[val_idx] = np.clip(np.mean(fold_boot_preds, axis=0), 0.0, 1.0)
+
+            base_clf = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
+            base_clf.fit(X_base[train_idx], y_glass_bin[train_idx])
+            oof_base_pred[val_idx] = np.clip(base_clf.predict_proba(X_base[val_idx])[:, 1], 0.0, 1.0)
+
         cv_metrics["oof_roc_auc"] = round(float(roc_auc_score(y_glass_bin, oof_glass_pred)), 4)
         cv_metrics["oof_brier"] = round(float(brier_score_loss(y_glass_bin, oof_glass_pred)), 4)
+        cv_metrics["baseline_auc"] = round(float(roc_auc_score(y_glass_bin, oof_base_pred)), 4)
+        cv_metrics["baseline_brier"] = round(float(brier_score_loss(y_glass_bin, oof_base_pred)), 4)
         cv_metrics["folds"] = n_folds
 
     if not viability_enabled:
@@ -1414,7 +1628,7 @@ def run_active_learning_plate(
         else:
             cv_metrics["oof_spearman_rho"] = round(rho, 4)
 
-    # Step 2: fit 5-seed bootstrap LightGBM ensembles on the full active dataset
+    # Step 2: fit 5-seed bootstrap monotone LightGBM ensembles on the full active dataset
     pen_list, amide_list, sugar_list = _extract_solute_palettes(candidates)
     pool_rows = _build_candidate_pool(pen_list, amide_list, sugar_list)
     X_pool = _featurize_rows(pool_rows)
@@ -1431,7 +1645,12 @@ def run_active_learning_plate(
         # Ensure bootstrap sample contains variance in outcome
         if np.std(y_glass_cont[boot_indices]) < 1e-6:
             boot_indices = np.arange(n_train)
-        g_model = _fit_lgbm_regressor(X_train[boot_indices], y_glass_cont[boot_indices], seed=200 + seed_idx)
+        g_model = _fit_lgbm_regressor(
+            X_train[boot_indices],
+            y_glass_cont[boot_indices],
+            seed=200 + seed_idx,
+            monotone_constraints=glass_monotone,
+        )
         glass_boot_preds[seed_idx] = np.clip(g_model.predict(X_pool), 0.0, 1.0)
         if viability_enabled:
             v_boot = boot_rng.choice(n_viab, size=n_viab, replace=True)
@@ -1470,7 +1689,10 @@ def run_active_learning_plate(
     )
     pool_cwr_eval = [estimate_critical_warming_rate(r) for r in pool_rows]
     cwr_bonus = np.array(
-        [float(np.clip((4.5 - math.log10(max(cwr_v, 0.1))) * 0.012, -0.025, 0.025)) for cwr_v, _, _ in pool_cwr_eval],
+        [
+            float(np.clip((4.5 - math.log10(max(cwr_v, 0.1))) * 0.012, -0.025, 0.025)) if cwr_v is not None else 0.0
+            for cwr_v, _, _ in pool_cwr_eval
+        ],
         dtype=float,
     )
 
@@ -1602,7 +1824,7 @@ def run_active_learning_plate(
 
         # 4. Select Rows A-F (72 wells): primary multi-component vitrification candidates
         enforce_multi = int(np.sum(available_mask & (~is_binary_arr))) >= 72
-        non_high_cwr_arr = np.array([rk != "high" for _, rk, _ in pool_cwr_eval], dtype=bool)
+        non_high_cwr_arr = np.array([rk in {"low", "moderate"} for _, rk, _ in pool_cwr_eval], dtype=bool)
         if viability_enabled and meets_floor is not None:
             viab_tier_bonus = np.where(meets_floor & (~is_ice_arr), 2.50, np.where(meets_floor, 0.80, 0.0))
             glass_tier_bonus = np.where(is_glass_arr & meets_floor, 1.50, np.where(is_glass_arr, 0.35, 0.0))
@@ -1649,7 +1871,7 @@ def run_active_learning_plate(
             key=lambda idx_val: (
                 1 if (meets_floor is not None and bool(meets_floor[idx_val])) else 0,
                 1 if bool(is_glass_arr[idx_val]) else 0,
-                1 if pool_cwr_eval[idx_val][1] != "high" else 0,
+                1 if pool_cwr_eval[idx_val][1] in {"low", "moderate"} else 0,
                 -primary_pen_pass.get(idx_val, 0),
                 round(float(raw_ucb[idx_val]), 4),
                 1 if pool_lng253[idx_val] is not None else 0,
@@ -1848,14 +2070,8 @@ def run_active_learning_plate(
         else None
     )
 
-    def _fmt_cwr(raw_cwr: Any) -> str:
-        if raw_cwr is None:
-            return "n/a"
-        c_val = float(raw_cwr)
-        return f"{c_val:.2e} C/min" if c_val >= 1.0e5 else f"{c_val:.1f} C/min"
-
     def _fmt_well_line(w: Mapping[str, Any]) -> str:
-        cwr_txt = _fmt_cwr(w.get("est_cwr_c_min"))
+        cwr_txt = _format_cwr_console(w.get("est_cwr_c_min"))
         tg_val = w.get("est_tg_c")
         tg_txt = f"{float(tg_val):.1f} C" if tg_val is not None else "n/a"
         v298 = w.get("est_viscosity_298k_mpas")
@@ -1871,7 +2087,7 @@ def run_active_learning_plate(
             f"{w['amide_modulator_name']} {w['amide_modulator_pct']}% + "
             f"{w['extracellular_sugar_name']} {w['extracellular_sugar_pct']}% + "
             f"H2O {w['water_pct']}% | "
-            f"P(glass)={w['pred_glass_prob']:.3f}+/-{w['model_uncertainty']:.3f} | "
+            f"glass_score={w['pred_glass_prob']:.3f}+/-{w['model_uncertainty']:.3f} | "
             f"eta(25/-20C)={visc_txt} | Tg={tg_txt} | "
             f"Osm={w['osmolality_osm_kg']} ({w['loading_protocol']}; "
             f"Vmin={w['cell_vmin_protocol_ratio']}, Vmax={w['cell_vmax_washout_ratio']}) | "
@@ -1887,17 +2103,24 @@ def run_active_learning_plate(
     if cv_metrics.get("oof_roc_auc") is not None:
         viab_rho = cv_metrics.get("oof_spearman_rho")
         rho_txt = f"{float(viab_rho):.4f}" if viab_rho is not None else "n/a (no measured viability column)"
+        base_auc = cv_metrics.get("baseline_auc")
+        base_brier = cv_metrics.get("baseline_brier")
+        base_txt = (
+            f", baseline_lr_auc={float(base_auc):.4f}, baseline_lr_brier={float(base_brier):.4f}"
+            if (base_auc is not None and base_brier is not None)
+            else ""
+        )
         cv_summary = (
             f"folds={n_cv_folds}, oof_roc_auc={float(cv_metrics['oof_roc_auc']):.4f}, "
-            f"oof_brier={float(cv_metrics['oof_brier']):.4f}, oof_spearman_rho={rho_txt}"
+            f"oof_brier={float(cv_metrics['oof_brier']):.4f}{base_txt}, oof_spearman_rho={rho_txt}"
         )
     else:
         cv_summary = str(cv_metrics.get("reason") or "not computed")
     console_lines: list[str] = [
-        f"[Stage 4] LightGBM {lgb.__version__} 5-seed bootstrap ensemble & biophysics engine",
-        f"[Stage 4] Calibration source: {data_source} (n_train={n_train}, empty_wells_masked={empty_wells_masked}, beta={float(exploration_beta):.2f})",
+        f"[Stage 4] LightGBM {lgb.__version__} monotone 5-seed bootstrap ensemble & biophysics engine",
+        f"[Stage 4] Calibration source: {calibration_source_label} ({data_source}, n_train={n_train}, empty_wells_masked={empty_wells_masked}, beta={float(exploration_beta):.2f})",
         f"[Stage 4] Prediction cooling rate: {prediction_cooling_rate_c_min if prediction_cooling_rate_c_min is not None else 'not_modeled'} C/min | Stage 2 solvation solutes linked: {len(lngamma_map)}",
-        f"[Stage 4] Out-of-fold {n_cv_folds}-fold CV: {cv_summary}",
+        f"[Stage 4] Out-of-fold {n_cv_folds}-fold bagged CV: {cv_summary}",
         f"[Stage 4] Viability head: {viability_model_status} (n_viability_rows={n_viab}, floor={float(viability_floor_pct):.1f}% if active)",
         f"[Stage 4] Domain check: {domain_summary}",
         f"[Stage 4] 96-well plate layout: {len(wells)} wells ({role_summary})",
@@ -1913,6 +2136,8 @@ def run_active_learning_plate(
         "n_training_rows": n_train,
         "empty_wells_masked": empty_wells_masked,
         "data_source": data_source,
+        "calibration_source_label": calibration_source_label,
+        "is_illustrative_sample": bundled_upload_kind == "sample",
         "cv_metrics": cv_metrics,
         "cv_reason": cv_metrics["reason"],
         "cv_metrics_reason": cv_metrics["reason"],
@@ -2029,6 +2254,8 @@ def score_custom_formulation(
             "water_pct": wat_pct,
         }
     )
+    if wat_pct < 5.0:
+        raise ValueError("Keep at least 5.0 wt% water so total solute + water balances cleanly.")
 
     if uploaded_plate_csv is not None and uploaded_plate_csv.strip():
         training_rows, _ = parse_formulation_csv(uploaded_plate_csv, origin=DataOrigin.uploaded_assay)
@@ -2080,6 +2307,7 @@ def score_custom_formulation(
     if cooling_rate_feature_used and prediction_cooling_rate_c_min is not None:
         X_one = np.hstack([X_one, np.array([[math.log10(prediction_cooling_rate_c_min)]], dtype=float)])
 
+    glass_monotone = _glass_monotone_vector(X_train.shape[1], cooling_rate_feature_used)
     ensemble_size = 5
     boot_rng = np.random.default_rng(1001)
     glass_preds = np.zeros(ensemble_size, dtype=float)
@@ -2089,7 +2317,12 @@ def score_custom_formulation(
         boot_indices = boot_rng.choice(n_train, size=n_train, replace=True)
         if np.std(y_glass_cont[boot_indices]) < 1e-6:
             boot_indices = np.arange(n_train)
-        g_model = _fit_lgbm_regressor(X_train[boot_indices], y_glass_cont[boot_indices], seed=200 + seed_idx)
+        g_model = _fit_lgbm_regressor(
+            X_train[boot_indices],
+            y_glass_cont[boot_indices],
+            seed=200 + seed_idx,
+            monotone_constraints=glass_monotone,
+        )
         glass_preds[seed_idx] = float(np.clip(g_model.predict(X_one)[0], 0.0, 1.0))
         if viability_enabled:
             v_boot = boot_rng.choice(n_viab, size=n_viab, replace=True)
@@ -2111,7 +2344,11 @@ def score_custom_formulation(
     solv_bonus = float(np.clip(-0.042 * lng_253_val, -0.025, 0.068)) if lng_253_val is not None else 0.0
 
     cwr_est, devit_risk, cwr_note = estimate_critical_warming_rate(custom_row)
-    cwr_bonus = float(np.clip((4.5 - math.log10(max(cwr_est, 0.1))) * 0.012, -0.025, 0.025))
+    cwr_bonus = (
+        float(np.clip((4.5 - math.log10(max(cwr_est, 0.1))) * 0.012, -0.025, 0.025))
+        if cwr_est is not None
+        else 0.0
+    )
     raw_ucb = mean_glass_val + float(exploration_beta) * std_glass_val + solv_bonus + cwr_bonus
 
     viab_val: float | None = None
@@ -2140,67 +2377,65 @@ def score_custom_formulation(
     ge_rt_val = _mixture_excess_gibbs_253k(custom_row, vt_dir, water_vt, cas_by_smiles=cas_by_smiles)
 
     glass_prob = round(mean_glass_val, 4)
-    well_rec = PlateWellRecommendation(
-        well_id="CUSTOM",
-        row="C",
-        col=1,
-        recipe_id="CUSTOM_MIX",
-        well_role="primary_candidate",
-        predicted_state=classify_predicted_state(glass_prob),  # type: ignore[arg-type]
-        penetrating_cpa_name=pen_name,
-        penetrating_cpa_smiles=pen_smi,
-        penetrating_cpa_pct=pen_pct,
-        amide_modulator_name=am_name,
-        amide_modulator_smiles=am_smi,
-        amide_modulator_pct=am_pct,
-        extracellular_sugar_name=sug_name,
-        extracellular_sugar_smiles=sug_smi,
-        extracellular_sugar_pct=sug_pct,
-        water_pct=wat_pct,
-        total_cpa_pct=round(solute_sum, 1),
-        total_solute_pct=round(solute_sum, 1),
-        amide_to_penetrating_ratio=round(am_pct / max(pen_pct, 1.0), 3),
-        pred_glass_prob=glass_prob,
-        model_uncertainty=round(std_glass_val, 4),
-        pred_viability_pct=viab_val,
-        pred_cell_viability_pct=viab_val,
-        meets_viability_floor=floor_val,
-        solute_ln_gamma_253k=lng_253_val,
-        solute_ln_gamma_source=lng_253_src,
-        ternary_ge_rt_253k=ge_rt_val,
-        osmolality_osm_kg=osm_val,
-        penetrating_molality_mol_kg=pen_mol_val,
-        loading_protocol=load_prot,  # type: ignore[arg-type]
-        est_cwr_c_min=cwr_est,
-        devitrification_risk=devit_risk,  # type: ignore[arg-type]
-        cwr_method_note=cwr_note,
-        est_tg_c=rheo_eval["est_tg_c"],
-        est_viscosity_298k_mpas=rheo_eval["est_viscosity_298k_mpas"],
-        est_viscosity_253k_mpas=rheo_eval["est_viscosity_253k_mpas"],
-        viscosity_tier=rheo_eval["viscosity_tier"],
-        cell_vmin_1step_ratio=excursion_eval["cell_vmin_1step_ratio"],
-        cell_vmin_protocol_ratio=excursion_eval["cell_vmin_protocol_ratio"],
-        cell_vmax_washout_ratio=excursion_eval["cell_vmax_washout_ratio"],
-        osmotic_safety_verdict=excursion_eval["osmotic_safety_verdict"],
-        acquisition_score=round(float(raw_ucb), 4),
-        active_learning_score=round(float(raw_ucb), 4),
-        data_origin=DataOrigin.model_prediction.value,
-        prediction_cooling_rate_c_min=prediction_cooling_rate_c_min,
-        in_training_domain=in_dom,
-        domain_note=dom_note,
-    )
+    try:
+        well_rec = PlateWellRecommendation(
+            well_id="CUSTOM",
+            row="C",
+            col=1,
+            recipe_id="CUSTOM_MIX",
+            well_role="primary_candidate",
+            predicted_state=classify_predicted_state(glass_prob),  # type: ignore[arg-type]
+            penetrating_cpa_name=pen_name,
+            penetrating_cpa_smiles=pen_smi,
+            penetrating_cpa_pct=pen_pct,
+            amide_modulator_name=am_name,
+            amide_modulator_smiles=am_smi,
+            amide_modulator_pct=am_pct,
+            extracellular_sugar_name=sug_name,
+            extracellular_sugar_smiles=sug_smi,
+            extracellular_sugar_pct=sug_pct,
+            water_pct=wat_pct,
+            total_cpa_pct=round(solute_sum, 1),
+            total_solute_pct=round(solute_sum, 1),
+            amide_to_penetrating_ratio=round(am_pct / max(pen_pct, 1.0), 3),
+            pred_glass_prob=glass_prob,
+            model_uncertainty=round(std_glass_val, 4),
+            pred_viability_pct=viab_val,
+            pred_cell_viability_pct=viab_val,
+            meets_viability_floor=floor_val,
+            solute_ln_gamma_253k=lng_253_val,
+            solute_ln_gamma_source=lng_253_src,
+            ternary_ge_rt_253k=ge_rt_val,
+            osmolality_osm_kg=osm_val,
+            penetrating_molality_mol_kg=pen_mol_val,
+            loading_protocol=load_prot,  # type: ignore[arg-type]
+            est_cwr_c_min=cwr_est,
+            devitrification_risk=devit_risk,  # type: ignore[arg-type]
+            cwr_method_note=cwr_note,
+            est_tg_c=rheo_eval["est_tg_c"],
+            est_viscosity_298k_mpas=rheo_eval["est_viscosity_298k_mpas"],
+            est_viscosity_253k_mpas=rheo_eval["est_viscosity_253k_mpas"],
+            viscosity_tier=rheo_eval["viscosity_tier"],
+            cell_vmin_1step_ratio=excursion_eval["cell_vmin_1step_ratio"],
+            cell_vmin_protocol_ratio=excursion_eval["cell_vmin_protocol_ratio"],
+            cell_vmax_washout_ratio=excursion_eval["cell_vmax_washout_ratio"],
+            osmotic_safety_verdict=excursion_eval["osmotic_safety_verdict"],
+            acquisition_score=round(float(raw_ucb), 4),
+            active_learning_score=round(float(raw_ucb), 4),
+            data_origin=DataOrigin.model_prediction.value,
+            prediction_cooling_rate_c_min=prediction_cooling_rate_c_min,
+            in_training_domain=in_dom,
+            domain_note=dom_note,
+        )
+    except PydanticValidationError as exc:
+        raise ValueError(_format_pydantic_validation_error(exc)) from exc
     well_dump = well_rec.model_dump(mode="json")
-    raw_custom_cwr = well_dump.get("est_cwr_c_min")
-    custom_cwr_txt = (
-        "n/a"
-        if raw_custom_cwr is None
-        else (f"{float(raw_custom_cwr):.2e} C/min" if float(raw_custom_cwr) >= 1.0e5 else f"{float(raw_custom_cwr):.1f} C/min")
-    )
+    custom_cwr_txt = _format_cwr_console(well_dump.get("est_cwr_c_min"))
     custom_console_log = "\n".join(
         [
             f"[Stage 4 Custom Mix] {pen_name} {pen_pct}% + {am_name} {am_pct}% + {sug_name} {sug_pct}% + H2O {wat_pct}% = 100.0 wt%",
             (
-                f"  P(glass)={well_dump['pred_glass_prob']:.3f}+/-{well_dump['model_uncertainty']:.3f} ({well_dump['predicted_state']}) | "
+                f"  glass_score={well_dump['pred_glass_prob']:.3f}+/-{well_dump['model_uncertainty']:.3f} ({well_dump['predicted_state']}) | "
                 f"eta(25/-20C)={well_dump['est_viscosity_298k_mpas']}/{well_dump['est_viscosity_253k_mpas']} mPa.s ({well_dump['viscosity_tier']}) | "
                 f"Tg={well_dump['est_tg_c']} C | "
                 f"Osm={well_dump['osmolality_osm_kg']} Osm/kg ({well_dump['loading_protocol']}; "

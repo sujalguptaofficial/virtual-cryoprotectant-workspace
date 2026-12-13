@@ -368,3 +368,86 @@ def test_external_profile_regression_tests_skip_cleanly_when_dirs_absent(tmp_pat
     assert proc.returncode == 0, f"Expected clean pytest skip (exit 0), got {proc.returncode}:\n{proc.stdout}\n{proc.stderr}"
     assert "2 skipped" in proc.stdout
 
+
+def test_stage4_hopkins_ranges_baseline_cv_validation_and_2p_accuracy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import csv
+    from fastapi.testclient import TestClient
+    from tests.conftest import make_isolated_app
+    from vcw.pipeline_al import (
+        _HOPKINS_FIT_RANGE_WT,
+        _mixture_solute_ln_gamma_253k,
+        parse_formulation_csv,
+        run_active_learning_plate,
+        simulate_cell_osmotic_excursion,
+    )
+
+    # 1. _HOPKINS_FIT_RANGE_WT exactly matches min/max wt% in data/hopkins2012_cwr_benchmark.csv
+    derived: dict[str, list[float]] = {}
+    with (REPO_ROOT / "data" / "hopkins2012_cwr_benchmark.csv").open(encoding="utf-8") as fh:
+        for row in csv.DictReader(fh):
+            if not row["critical_warming_rate_c_min"].strip():
+                continue
+            smi = (row["penetrating_cpa_smiles"] or row["extracellular_sugar_smiles"]).strip()
+            pct = float(row["penetrating_cpa_pct"] or 0.0) + float(row["extracellular_sugar_pct"] or 0.0)
+            derived.setdefault(smi, []).append(pct)
+    derived_ranges = {k: (min(v), max(v)) for k, v in derived.items()}
+    assert derived_ranges == _HOPKINS_FIT_RANGE_WT
+
+    # 2. parse_formulation_csv rejects malformed uploads with clean ValueError (zero raw pydantic text)
+    bad_csvs = [
+        # pct > 0 without name column
+        "well_id,penetrating_cpa_pct,water_pct,state\nA1,40,60,glass\n",
+        # unknown solute name without SMILES
+        "well_id,penetrating_cpa_name,penetrating_cpa_pct,water_pct,state\nA1,Unobtainium,40,60,glass\n",
+        # invalid SMILES
+        "well_id,penetrating_cpa_name,penetrating_cpa_smiles,penetrating_cpa_pct,water_pct,state\nA1,Custom,(((",
+        "well_id,penetrating_cpa_name,penetrating_cpa_smiles,penetrating_cpa_pct,water_pct,state\nA1,Custom,(((,40,60,glass\n",
+        # unknown *_wt_pct column
+        "well_id,penetrating_cpa_name,penetrating_cpa_pct,foo_wt_pct,water_pct,state\nA1,DMSO,30,10,60,glass\n",
+        # non-positive cooling_rate_c_min
+        "well_id,penetrating_cpa_name,penetrating_cpa_pct,water_pct,state,cooling_rate_c_min\nA1,DMSO,40,60,glass,-5\n",
+        # duplicate well_id
+        "well_id,penetrating_cpa_name,penetrating_cpa_pct,water_pct,state\nA1,DMSO,40,60,glass\nA1,DMSO,30,70,ice\n",
+    ]
+    for bad in bad_csvs:
+        with pytest.raises(ValueError) as exc_info:
+            parse_formulation_csv(bad, origin=DataOrigin.uploaded_assay)
+        msg = str(exc_info.value).lower()
+        assert "pydantic" not in msg and "errors.pydantic.dev" not in msg
+
+    too_many = "well_id,penetrating_cpa_name,penetrating_cpa_pct,water_pct,state\n" + "".join(
+        f"W{i},DMSO,40,60,glass\n" for i in range(2001)
+    )
+    with pytest.raises(ValueError, match="2000"):
+        parse_formulation_csv(too_many, origin=DataOrigin.uploaded_assay)
+
+    # 3. Neat 100% DMSO in /api/pipeline/stage4/score-mix returns clean 422 without pydantic internals
+    ctx = make_isolated_app(tmp_path, monkeypatch)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+    r_neat = client.post(
+        "/api/pipeline/stage4/score-mix",
+        json={"penetrating_cpa_name": "Dimethyl sulfoxide", "penetrating_cpa_pct": 100.0, "water_pct": 0.0},
+    )
+    assert r_neat.status_code == 422
+    assert "pydantic" not in r_neat.text.lower()
+
+    # 4. Pre-lab CV includes baseline LR comparison; 40% DMSO 1-step 2P Vmin matches Radau reference (~0.4515)
+    prelab = run_active_learning_plate()
+    cv = prelab["cv_metrics"]
+    assert cv["baseline_auc"] is not None
+    assert cv["baseline_brier"] is not None
+    assert cv["baseline_features"] == ["total_solute_pct", "log10_cooling_rate_c_min"]
+    ex40 = simulate_cell_osmotic_excursion({"penetrating_cpa_smiles": "CS(C)=O", "penetrating_cpa_pct": 40.0, "water_pct": 60.0})
+    assert abs(float(ex40["cell_vmin_1step_ratio"]) - 0.4515) <= 0.005
+
+    # 5. Mixture ln(gamma) returns None if active solutes mix COSMO-SAC and openCOSMO-RS
+    mixed_val, mixed_src = _mixture_solute_ln_gamma_253k(
+        {"penetrating_cpa_smiles": "CS(C)=O", "penetrating_cpa_pct": 25.0, "amide_modulator_smiles": "NC=O", "amide_modulator_pct": 15.0},
+        {"CS(C)=O": (-1.5, "cosmo_sac_vt2005"), "NC=O": (-0.4, "opencosmors_orca")},
+    )
+    assert mixed_val is None and mixed_src is None
+
+

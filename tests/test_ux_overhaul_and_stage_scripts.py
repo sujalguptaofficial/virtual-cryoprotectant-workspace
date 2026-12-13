@@ -1065,7 +1065,9 @@ def test_stage4_calibration_explorer_and_custom_mix_scoring_parity(
     assert w_pure["pred_glass_prob"] == 0.0
     assert w_pure["predicted_state"] == "ice"
     assert w_pure["osmolality_osm_kg"] == 0.0
-    assert w_pure["est_cwr_c_min"] == 1.0e9
+    assert w_pure["est_cwr_c_min"] is None
+    assert w_pure["devitrification_risk"] == "unknown"
+    assert "Hopkins" not in (w_pure["cwr_method_note"] or "")
 
     r_bad_sum = client.post(
         "/api/pipeline/stage4/score-mix",

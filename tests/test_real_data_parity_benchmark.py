@@ -328,14 +328,20 @@ def test_stage4_hopkins2012_cwr_plate_osmolality_and_warming_risk_parity(
         assert abs(float(w["osmolality_osm_kg"]) - osm_ref) <= 1e-6
         assert abs(float(w["penetrating_molality_mol_kg"]) - pen_mol_ref) <= 1e-6
         assert w["loading_protocol"] == load_ref
-        assert abs(float(w["est_cwr_c_min"]) - cwr_ref) <= 1e-6
+        if cwr_ref is None:
+            assert w["est_cwr_c_min"] is None
+        else:
+            assert w["est_cwr_c_min"] is not None
+            assert abs(float(w["est_cwr_c_min"]) - cwr_ref) <= 1e-6
+        assert w["est_cwr_c_min"] != 1.0e9
         assert w["devitrification_risk"] == risk_ref
 
-    # Ice dilution controls at lower solute wt% have strictly higher CWR (greater devitrification risk) than high-wt% glass controls
-    pos_cwr = [float(w["est_cwr_c_min"]) for w in s4["wells"] if w["well_role"] == "positive_control"]
-    ice_cwr = [float(w["est_cwr_c_min"]) for w in s4["wells"] if w["well_role"] == "ice_control"]
-    assert min(ice_cwr) > min(pos_cwr)
-    assert math.isfinite(max(ice_cwr))
+    # No well ever emits the old 1e9 clamp artifact; compare in-range controls when both exist
+    pos_cwr = [float(w["est_cwr_c_min"]) for w in s4["wells"] if w["well_role"] == "positive_control" and w["est_cwr_c_min"] is not None]
+    ice_cwr = [float(w["est_cwr_c_min"]) for w in s4["wells"] if w["well_role"] == "ice_control" and w["est_cwr_c_min"] is not None]
+    if pos_cwr and ice_cwr:
+        assert min(ice_cwr) > min(pos_cwr)
+        assert math.isfinite(max(ice_cwr))
 
 
 def test_edge_cases_uff_fallback_vacuum_grompp_and_boundary_wt_pct(tmp_path: Path) -> None:
@@ -394,11 +400,12 @@ def test_edge_cases_uff_fallback_vacuum_grompp_and_boundary_wt_pct(tmp_path: Pat
     )
     assert boundary_s2["ternary_cocktails"] == []
 
-    # 3. Zero-solute pure water row returns bounded finite CWR and 0.0 osmolality
+    # 3. Zero-solute pure water row returns None CWR (not defined) and 0.0 osmolality
     osm_w, pen_w, prot_w = compute_recipe_osmotic_metrics({"water_pct": 100.0})
-    cwr_w, risk_w, _ = estimate_critical_warming_rate({"water_pct": 100.0})
+    cwr_w, risk_w, note_w = estimate_critical_warming_rate({"water_pct": 100.0})
     assert osm_w == 0.0 and pen_w == 0.0 and prot_w == "1-step"
-    assert cwr_w == 1.0e9 and risk_w == "high"
+    assert cwr_w is None and risk_w == "unknown"
+    assert "Hopkins" not in note_w
 
 
 def test_frontend_app_js_renders_all_four_stages_and_dom_ids(
@@ -601,7 +608,7 @@ vm.runInContext(fs.readFileSync(process.argv[3], "utf8"), sandbox);
     assert rendered["s4_rows"] == "36"
     assert "Osm/kg" in rendered["s4_osm"]
     assert "0 C/min" not in rendered["s4_cwr"]
-    assert "C/min" in rendered["s4_cwr"]
+    assert ("C/min" in rendered["s4_cwr"]) or ("Out of range" in rendered["s4_cwr"])
     assert "warming devitrification risk" in rendered["s4_scale"]
 
 
@@ -635,6 +642,7 @@ def test_clean_csv_cas_roundtrip_hopkins_table1_cwr_and_viability_floor_ranking(
     for row in measured_cwr_rows:
         meas = float(row["critical_warming_rate_c_min"])
         est, risk, note = estimate_critical_warming_rate(row)
+        assert est is not None
         assert "Table 1" in note and "Table 3" not in note
         ratio = est / meas
         assert 0.50 <= ratio <= 2.00, f"CWR fit error out of bounds on {row['well_id']}: est={est}, meas={meas}"
@@ -645,8 +653,8 @@ def test_clean_csv_cas_roundtrip_hopkins_table1_cwr_and_viability_floor_ranking(
         elif row["well_id"] == "B1":
             assert est < 1800.0
 
-    # Verify CWR provenance notes distinguish direct Table 1 fits from VS55 amide and class-analog scaling
-    _, _, note_amide = estimate_critical_warming_rate(
+    # Verify unfitted solutes return None / unknown instead of fabricated amide or class-analog constants
+    cwr_amide, risk_amide, note_amide = estimate_critical_warming_rate(
         {
             "penetrating_cpa_smiles": "CS(C)=O",
             "penetrating_cpa_pct": 30.0,
@@ -655,8 +663,9 @@ def test_clean_csv_cas_roundtrip_hopkins_table1_cwr_and_viability_floor_ranking(
             "water_pct": 52.0,
         }
     )
-    assert "VS55 amide" in note_amide
-    _, _, note_analog = estimate_critical_warming_rate(
+    assert cwr_amide is None and risk_amide == "unknown"
+    assert "Outside fitted Hopkins 2012" in note_amide
+    cwr_analog, risk_analog, _ = estimate_critical_warming_rate(
         {
             "penetrating_cpa_smiles": "CC(O)CO",
             "penetrating_cpa_pct": 34.0,
@@ -665,9 +674,21 @@ def test_clean_csv_cas_roundtrip_hopkins_table1_cwr_and_viability_floor_ranking(
             "water_pct": 58.0,
         }
     )
-    assert "class-analog" in note_analog
+    assert cwr_analog is None and risk_analog == "unknown"
+    cwr_fit_mix, risk_fit_mix, note_fit_mix = estimate_critical_warming_rate(
+        {
+            "penetrating_cpa_smiles": "CS(C)=O",
+            "penetrating_cpa_pct": 22.0,
+            "amide_modulator_smiles": "OCCO",
+            "amide_modulator_pct": 22.0,
+            "water_pct": 56.0,
+        }
+    )
+    assert cwr_fit_mix is not None and math.isfinite(cwr_fit_mix)
+    assert risk_fit_mix in {"low", "moderate", "high"}
+    assert "uncalibrated" in note_fit_mix.lower()
 
-    # Verify pre-lab Row A1..A6 avoid high devitrification risk and sample viability plate avoids 39M C/min A1
+    # Verify pre-lab Row A1..A6 avoid high devitrification risk and sample viability plate top well is viable glass
     prelab_out = run_active_learning_plate()
     assert all(w["devitrification_risk"] != "high" for w in prelab_out["wells"][:6])
     sample_viab_csv = (REPO_ROOT / "data" / "sample_96well_upload.csv").read_text(encoding="utf-8")
@@ -675,7 +696,7 @@ def test_clean_csv_cas_roundtrip_hopkins_table1_cwr_and_viability_floor_ranking(
     top_well = sample_out["wells"][0]
     assert top_well["meets_viability_floor"] is True
     assert top_well["predicted_state"] == "glass"
-    assert float(top_well["est_cwr_c_min"]) < 250000.0
+    assert top_well["est_cwr_c_min"] is None or float(top_well["est_cwr_c_min"]) < 250000.0
 
     # 3. Conflicting cytotoxic high-wt% glass plate: viable non-ice recipes strictly outrank below-floor toxic glass
     conflict_lines = [

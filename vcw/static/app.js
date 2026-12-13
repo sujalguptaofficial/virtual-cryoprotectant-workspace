@@ -1266,7 +1266,7 @@
     if ($("s4-mode-caption")) {
       $("s4-mode-caption").textContent = state.stage4Mode === "upload"
         ? "Upload measured 96-well outcomes (glass, haze, ice, empty) to re-fit the ensemble and rank the next experimental plate."
-        : "Pre-lab mode calibrates binary wt% glass thresholds on 23 published cryobiology measurements (Hopkins et al., Cryobiology 2012) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
+        : "Pre-lab mode calibrates binary wt% glass thresholds on 23 records derived from Hopkins et al. 2012 Tables 1-2 (18 tabulated values plus 5 ice labels inferred from them) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
     }
     if (typeof snap.s4PlateCsvInput === "string" && $("s4-plate-csv-input")) {
       $("s4-plate-csv-input").value = snap.s4PlateCsvInput;
@@ -2393,7 +2393,7 @@
     if ($("s4-file-input")) $("s4-file-input").value = "";
     if ($("s4-mode-caption")) {
       $("s4-mode-caption").textContent =
-        "Pre-lab mode calibrates binary wt% glass thresholds on 23 published cryobiology measurements (Hopkins et al., Cryobiology 2012) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
+        "Pre-lab mode calibrates binary wt% glass thresholds on 23 records derived from Hopkins et al. 2012 Tables 1-2 (18 tabulated values plus 5 ice labels inferred from them) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
     }
     if ($("s4-beta")) $("s4-beta").value = "1.2";
     if ($("s4-beta-val")) $("s4-beta-val").textContent = "1.2";
@@ -2446,9 +2446,11 @@
       $("s4-cv-status").textContent = "Not run";
       $("s4-cv-status").className = "prov-badge prov-model";
     }
-    ["kpi-s4-auc", "kpi-s4-brier", "kpi-s4-spearman"].forEach(function (id) {
+    ["kpi-s4-auc", "kpi-s4-brier", "kpi-s4-spearman", "kpi-s4-baseline"].forEach(function (id) {
       if ($(id)) $(id).textContent = "-";
     });
+    if ($("s4-cv-baseline-note")) $("s4-cv-baseline-note").textContent = "";
+    if ($("s4-cv-illustrative-note")) $("s4-cv-illustrative-note").hidden = true;
     if ($("s4-cv-reason")) {
       $("s4-cv-reason").textContent =
         "Generate 96-well recipes or upload a >= 20-well lab plate CSV to inspect internal cross-validation metrics.";
@@ -4471,7 +4473,8 @@
     return pick(res, ["cv_reason", "cv_metrics.reason", "cv_metrics.status_reason", "cv_status_reason", "cv_metrics_reason"]);
   }
 
-  function dataSourceLabel(src, _nRows) {
+  function dataSourceLabel(src, _nRows, res) {
+    if (res && res.calibration_source_label) return String(res.calibration_source_label);
     const s = String(src || "");
     if (!s) return "-";
     if (s.indexOf("upload") !== -1) return "Uploaded lab plate CSV";
@@ -4554,9 +4557,9 @@
     if (caption) {
       caption.innerHTML = isUploadedMode
         ? "Active calibration rows parsed from your uploaded <code>100.0 +/- 0.1 wt%</code> lab plate CSV (empty control wells masked out automatically)."
-        : "Pre-lab synthesis trains on <strong>" + wtActiveCount + "</strong> published <code>% w/w</code> binary solute measurements (Hopkins et al., Cryobiology 2012, PMC3500404). <strong>" +
+        : "Pre-lab synthesis trains on <strong>" + wtActiveCount + "</strong> records derived from Hopkins et al. 2012 Tables 1-2 (18 tabulated values plus 5 ice labels inferred from them, PMC3500404). <strong>" +
           (records.length - wtActiveCount) +
-          "</strong> published multi-component organ-vitrification cocktails in molar or <code>% w/v</code> units (<code>DP6</code>, <code>VS1</code>, <code>VS4</code>, <code>VS55</code>, <code>VS83</code>, <code>M22</code>) are listed alongside without assuming unmeasured solution densities.";
+          "</strong> records (six cocktails: <code>DP6</code>, <code>VS1</code>, <code>VS4</code>, <code>VS55</code>, <code>VS83</code>, <code>M22</code>) in molar or <code>% w/v</code> units are listed alongside without assuming unmeasured solution densities.";
     }
 
     tbody.innerHTML = records.map(function (r, idx) {
@@ -4592,9 +4595,9 @@
         : missingHtml("No cooling-rate state reported in source table.");
 
       const coolTxt = r.cooling_rate_as_published ||
-        (isNum(r.cooling_rate_c_min) ? (fmtCwr(r.cooling_rate_c_min) + " C/min") : "-");
+        (isNum(r.cooling_rate_c_min) ? fmtCwr(r.cooling_rate_c_min) : "-");
       const cwrBits = [];
-      if (isNum(r.critical_warming_rate_c_min)) cwrBits.push("CWR " + fmtCwr(r.critical_warming_rate_c_min) + " C/min");
+      if (isNum(r.critical_warming_rate_c_min)) cwrBits.push("CWR " + fmtCwr(r.critical_warming_rate_c_min));
       if (isNum(r.tg_celsius)) cwrBits.push("Tg " + fmtNum(r.tg_celsius, 0) + " C");
       if (isNum(r.viability_pct)) cwrBits.push("Viab " + fmtNum(r.viability_pct, 1) + "%");
       const cwrTgRaw = cwrBits.length > 0 ? cwrBits.join(" | ") : String(r.properties_as_published || "-").split("(")[0].trim();
@@ -4649,8 +4652,8 @@
     const options = opts || {};
     const nRows = pick(res, ["n_training_rows", "training_rows_used"]);
     $("kpi-s4-rows").textContent = isNum(nRows) ? String(nRows) : "-";
-    $("kpi-s4-source").textContent = dataSourceLabel(res.data_source, nRows);
-    $("kpi-s4-source").title = String(res.data_source || "");
+    $("kpi-s4-source").textContent = dataSourceLabel(res.data_source, nRows, res);
+    $("kpi-s4-source").title = String(res.calibration_source_label || res.data_source || "");
     $("kpi-s4-masked").textContent = isNum(res.empty_wells_masked) ? String(res.empty_wells_masked) : "-";
 
     if (res.data_source === "uploaded_assay" && Array.isArray(res.training_records)) {
@@ -4679,6 +4682,8 @@
     const cv = res.cv_metrics || {};
     const auc = pick(cv, ["oof_roc_auc", "roc_auc"]);
     const brier = pick(cv, ["oof_brier", "brier"]);
+    const baseAuc = pick(cv, ["baseline_auc"]);
+    const baseBrier = pick(cv, ["baseline_brier"]);
     const rho = pick(cv, ["oof_spearman_rho", "spearman_rho"]);
     const reason = cvReasonText(res) || "Cross-validation was not computed for this dataset.";
     const rhoReason = pick(cv, ["viability_reason"]) || reason;
@@ -4686,10 +4691,34 @@
     if (isNum(auc)) $("kpi-s4-auc").textContent = Number(auc).toFixed(3); else setMissing($("kpi-s4-auc"), reason);
     if (isNum(brier)) $("kpi-s4-brier").textContent = Number(brier).toFixed(3); else setMissing($("kpi-s4-brier"), reason);
     if (isNum(rho)) $("kpi-s4-spearman").textContent = Number(rho).toFixed(3); else setMissing($("kpi-s4-spearman"), rhoReason);
+    if ($("kpi-s4-baseline")) {
+      if (isNum(baseAuc) && isNum(baseBrier)) {
+        $("kpi-s4-baseline").textContent = "LR " + Number(baseAuc).toFixed(3) + " / " + Number(baseBrier).toFixed(3);
+        const featList = Array.isArray(cv.baseline_features) ? cv.baseline_features.join(" + ") : "total_solute_pct";
+        $("kpi-s4-baseline").title = "Logistic-regression baseline on " + featList + " (identical CV folds): AUC = " + Number(baseAuc).toFixed(3) + ", Brier = " + Number(baseBrier).toFixed(3);
+      } else {
+        setMissing($("kpi-s4-baseline"), reason);
+      }
+    }
+    if ($("s4-cv-baseline-note")) {
+      if (isNum(auc) && isNum(brier) && isNum(baseAuc) && isNum(baseBrier)) {
+        const featList = Array.isArray(cv.baseline_features) ? cv.baseline_features.join(" + ") : "total_solute_pct";
+        const baseWins = Number(baseAuc) >= Number(auc) || Number(baseBrier) <= Number(brier);
+        $("s4-cv-baseline-note").textContent = baseWins
+          ? "Baseline outperforms model on current data (logistic regression on " + featList + ": AUC " + Number(baseAuc).toFixed(3) + ", Brier " + Number(baseBrier).toFixed(3) + ")."
+          : "Bagged monotone model outperforms logistic-regression baseline on " + featList + " (baseline AUC " + Number(baseAuc).toFixed(3) + ", Brier " + Number(baseBrier).toFixed(3) + ").";
+      } else {
+        $("s4-cv-baseline-note").textContent = "";
+      }
+    }
+    if ($("s4-cv-illustrative-note")) {
+      const isIllust = Boolean(res.is_illustrative_sample || cv.is_illustrative_sample);
+      $("s4-cv-illustrative-note").hidden = !isIllust;
+    }
     $("s4-cv-status").textContent = anyCv ? "Computed" : "Not computed";
     $("s4-cv-status").className = "prov-badge " + (anyCv ? "prov-cosmosac" : "prov-pending");
     $("s4-cv-reason").textContent = anyCv
-      ? (cvReasonText(res) || "Out-of-fold calibration on " + (isNum(nRows) ? nRows : "the") + " reference rows.")
+      ? (cvReasonText(res) || "Out-of-fold 5-bootstrap bagged calibration on " + (isNum(nRows) ? nRows : "the") + " reference rows.")
       : reason;
 
     const viabOk = viabilityAvailable();
@@ -4733,13 +4762,19 @@
   }
 
   function fmtCwr(val) {
-    if (!isNum(val)) return "-";
+    if (!isNum(val)) return "Out of range";
     const n = Number(val);
-    if (n >= 1.0e6) return (n / 1.0e6).toFixed(1) + "e6";
-    if (n >= 1.0e4) return (n / 1.0e3).toFixed(0) + "k";
-    if (n >= 1000) return (n / 1.0e3).toFixed(1) + "k";
-    if (n < 100) return String(Number(n.toFixed(1)));
-    return n.toFixed(0);
+    if (n >= 1.0e4) {
+      let exp = Math.floor(Math.log10(n));
+      let mant = n / Math.pow(10, exp);
+      if (mant >= 9.95) {
+        mant = 1.0;
+        exp += 1;
+      }
+      return mant.toFixed(1) + " x 10^" + exp + " C/min";
+    }
+    if (n >= 100) return n.toFixed(0) + " C/min";
+    return n.toFixed(1) + " C/min";
   }
 
   function renderStage4RecipesTable(wells) {
@@ -4752,7 +4787,8 @@
     tbody.innerHTML = wells.map(function (w) {
       const pState = predictedPhysicalState(w.pred_glass_prob, w.predicted_state);
       const badgeCls = pState === "glass" ? "prov-cosmosac" : pState === "haze" ? "prov-pending" : "prov-lit";
-      const roleTxt = wellRoleLabel(w.well_role);
+      const isControl = w.well_role === "positive_control" || w.well_role === "ice_control";
+      const roleTxt = wellRoleLabel(w.well_role) + (isControl && w.in_training_domain === false ? " (extrapolated)" : "");
       const penTxt = w.penetrating_cpa_name && w.penetrating_cpa_name !== "None" && Number(w.penetrating_cpa_pct) > 0
         ? "<strong>" + esc(w.penetrating_cpa_name) + "</strong> (" + fmtNum(w.penetrating_cpa_pct, 1) + "%)"
         : "-";
@@ -4767,23 +4803,23 @@
         : ' title="COSMO-SAC (253.15 K, supercooled-liquid reference)"';
       const lngCell = isNum(w.solute_ln_gamma_253k)
         ? "<span" + lngTip + ">" + esc(Number(w.solute_ln_gamma_253k).toFixed(3)) + "</span>"
-        : missingHtml("One or more solutes in this recipe await an ORCA or VT-2005 sigma profile.");
+        : missingHtml("One or more solutes in this recipe await an ORCA or VT-2005 sigma profile, or mix solvation engines.");
       const vTier = String(w.viscosity_tier || "");
       const vCls = vTier === "low" ? "accent-green" : vTier === "moderate" ? "accent-teal" : vTier === "high" ? "accent-amber" : "accent-crimson";
       const viscTip = isNum(w.est_viscosity_253k_mpas)
-        ? "25 C: " + fmtNum(w.est_viscosity_298k_mpas, 2) + " mPa.s | -20 C: " + fmtNum(w.est_viscosity_253k_mpas, 1) +
-          " mPa.s (" + vTier.replace("_", " ") + ") | Est. Tg = " + fmtNum(w.est_tg_c, 1) + " C"
+        ? "25 C: " + fmtNum(w.est_viscosity_298k_mpas, 2) + " mPa.s | -20 C estimate (model_prediction): " + fmtNum(w.est_viscosity_253k_mpas, 1) +
+          " mPa.s (" + vTier.replace("_", " ") + ") | Est. Tg (model_prediction) = " + fmtNum(w.est_tg_c, 1) + " C"
         : "";
       const viscCell = isNum(w.est_viscosity_298k_mpas)
         ? '<span class="' + vCls + '" title="' + esc(viscTip) + '">' +
           esc(Number(w.est_viscosity_298k_mpas).toFixed(2) + " mPa.s | " + fmtNum(w.est_tg_c, 0) + " C") + "</span>"
         : missingHtml("Viscosity not computed.");
       const osmTip = isNum(w.cell_vmin_protocol_ratio)
-        ? "Kleinhans 2P cell volume: Vmin = " + fmtNum(w.cell_vmin_protocol_ratio, 2) +
+        ? "Ideal solute osmolality (excludes 0.29 Osm/kg carrier). Kleinhans 2P (illustrative reference-cell parameters, uncited; permeability by slot): Vmin = " + fmtNum(w.cell_vmin_protocol_ratio, 2) +
           " V0 (1-step: " + fmtNum(w.cell_vmin_1step_ratio, 2) +
           " V0), washout Vmax = " + fmtNum(w.cell_vmax_washout_ratio, 2) +
           " V0 (" + (w.osmotic_safety_verdict || "safe") + ")"
-        : "";
+        : "Ideal solute osmolality (excludes 0.29 Osm/kg carrier).";
       const osmCell = isNum(w.osmolality_osm_kg)
         ? '<span title="' + esc(osmTip) + '">' +
           esc(Number(w.osmolality_osm_kg).toFixed(1) + " (" + (w.loading_protocol || "1-step") + ")") + "</span>"
@@ -4791,7 +4827,7 @@
       const riskCls = w.devitrification_risk === "low" ? "accent-green" : w.devitrification_risk === "moderate" ? "accent-amber" : "accent-crimson";
       const cwrCell = isNum(w.est_cwr_c_min)
         ? '<span class="' + riskCls + '" title="' + esc(w.cwr_method_note || "") + '">' + esc(fmtCwr(w.est_cwr_c_min)) + " (" + esc(w.devitrification_risk || "-") + ")</span>"
-        : missingHtml("CWR estimate unavailable.");
+        : '<span class="muted-meta" title="' + esc(w.cwr_method_note || "Outside fitted Hopkins 2012 Table 1 range; no CWR estimate.") + '">Out of range</span>';
       const selCls = w.well_id === state.selectedWellId ? " is-selected" : "";
       return (
         '<tr class="recipe-row' + selCls + '" data-recipe-well="' + esc(w.well_id) + '">' +
@@ -4806,7 +4842,7 @@
           '<td class="mono">' + osmCell + "</td>" +
           '<td class="mono">' + cwrCell + "</td>" +
           '<td><span class="prov-badge ' + badgeCls + '">' + esc(pState) + "</span></td>" +
-          '<td class="mono">' + fmtNum(w.pred_glass_prob, 3) + "</td>" +
+          '<td class="mono" title="Regression score on {glass=1, haze=0.45, ice=0}; not a calibrated probability.">' + fmtNum(w.pred_glass_prob, 3) + "</td>" +
         "</tr>"
       );
     }).join("");
@@ -5026,7 +5062,7 @@
       track.style.background = "linear-gradient(90deg, #f3f1ea 0%, #34d399 52%, #0f766e 100%)";
       $("plate-scale-min").textContent = "0.00";
       $("plate-scale-max").textContent = "1.00";
-      $("plate-scale-caption").textContent = "Color: predicted glass probability";
+      $("plate-scale-caption").textContent = "Color: predicted glass score (0-1)";
     }
 
     svg.appendChild(svgEl(ns, "polygon", {
@@ -5176,7 +5212,7 @@
           compBits.push("water " + fmtNum(rec.water_pct, 1) + "%");
           titleEl.textContent =
             wellId + " (" + pState + "): " + compBits.join(" + ") +
-            " | P(glass) " + fmtNum(rec.pred_glass_prob, 2) +
+            " | glass score " + fmtNum(rec.pred_glass_prob, 2) +
             (isNum(rec.est_viscosity_298k_mpas) ? " | visc " + fmtNum(rec.est_viscosity_298k_mpas, 2) + " mPa.s" : "") +
             (isNum(rec.est_tg_c) ? " | Tg " + fmtNum(rec.est_tg_c, 0) + " C" : "") +
             (isNum(v) ? " | viability " + fmtNum(v, 1) + "%" : "");
@@ -5432,7 +5468,9 @@
       : "Not predicted for this well.";
     const lngReason = "One or more solutes in this recipe lack an ORCA or VT-2005 sigma profile.";
     const gertReason = "Mixture COSMO-SAC G^E/RT requires VT-2005 sigma profiles for every active solute in this recipe.";
-    $("pred-glass").innerHTML = numOrMissing(well.pred_glass_prob, 3, "Not predicted.");
+    $("pred-glass").innerHTML = isNum(well.pred_glass_prob)
+      ? '<span title="Regression score on {glass=1, haze=0.45, ice=0}; not a calibrated probability.">' + esc(Number(well.pred_glass_prob).toFixed(3)) + "</span>"
+      : missingHtml("Not predicted.");
     $("pred-uncert").innerHTML = numOrMissing(well.model_uncertainty, 3, "Not predicted.");
     $("pred-lngamma").innerHTML = numOrMissing(well.solute_ln_gamma_253k, 3, lngReason);
     $("pred-gert").innerHTML = isNum(well.ternary_ge_rt_253k)
@@ -5441,23 +5479,25 @@
         "</span>"
       : missingHtml(gertReason);
     $("pred-osmolality").innerHTML = isNum(well.osmolality_osm_kg)
-      ? esc(Number(well.osmolality_osm_kg).toFixed(1) + " Osm/kg (" + (well.loading_protocol || "1-step") + ")")
+      ? '<span title="Ideal solute osmolality (excludes 0.29 Osm/kg isotonic carrier).">' +
+        esc(Number(well.osmolality_osm_kg).toFixed(1) + " Osm/kg (" + (well.loading_protocol || "1-step") + ")") +
+        "</span>"
       : missingHtml("Osmolality not available.");
     $("pred-cellvol").innerHTML = isNum(well.cell_vmin_protocol_ratio)
-      ? '<span title="1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
+      ? '<span title="Illustrative reference-cell parameters (uncited); permeability decided by slot. 1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
         ' V0; protocol Vmin = ' + esc(fmtNum(well.cell_vmin_protocol_ratio, 2)) +
         ' V0; washout Vmax = ' + esc(fmtNum(well.cell_vmax_washout_ratio, 2)) + ' V0">' +
         esc(Number(well.cell_vmin_protocol_ratio).toFixed(2) + " / " + fmtNum(well.cell_vmax_washout_ratio, 2) + " V0 (" + (well.osmotic_safety_verdict || "safe") + ")") +
         "</span>"
       : missingHtml("Cell osmotic excursion not computed.");
     $("pred-viscosity").innerHTML = isNum(well.est_viscosity_298k_mpas)
-      ? '<span title="Viscosity tier: ' + esc((well.viscosity_tier || "").replace("_", " ")) + '">' +
+      ? '<span title="Viscosity tier: ' + esc((well.viscosity_tier || "").replace("_", " ")) + '. -20 C VFT viscosity and Gordon-Taylor Tg are estimates (model_prediction).">' +
         esc(Number(well.est_viscosity_298k_mpas).toFixed(2) + " / " + fmtNum(well.est_viscosity_253k_mpas, 1) + " mPa.s (Tg " + fmtNum(well.est_tg_c, 0) + " C)") +
         "</span>"
       : missingHtml("Viscosity and Tg not computed.");
     $("pred-cwr").innerHTML = isNum(well.est_cwr_c_min)
-      ? esc(fmtCwr(well.est_cwr_c_min) + " C/min (" + (well.devitrification_risk || "moderate") + ")")
-      : missingHtml("CWR estimate not available.");
+      ? '<span title="' + esc(well.cwr_method_note || "") + '">' + esc(fmtCwr(well.est_cwr_c_min) + " (" + (well.devitrification_risk || "unknown") + ")") + "</span>"
+      : '<span class="muted-meta" title="' + esc(well.cwr_method_note || "Outside fitted Hopkins 2012 Table 1 range; no CWR estimate.") + '">Out of range</span>';
     $("pred-viab").innerHTML = numOrMissing(v, 1, viabReason, "%");
     $("pred-ucb").innerHTML = numOrMissing(pick(well, ["acquisition_score", "active_learning_score"]), 3, "Not computed.");
 
@@ -5960,7 +6000,7 @@
       'top_well = stage4_out["wells"][0]',
       "print(",
       '    f"Stage 4 generated {len(stage4_out[\'wells\'])} recipes (top well {top_well[\'well_id\']}: "',
-      '    f"P(glass)={top_well[\'pred_glass_prob\']:.3f}, CWR={top_well[\'est_cwr_c_min\']} C/min)."',
+      '    f"glass_score={top_well[\'pred_glass_prob\']:.3f}, CWR={top_well[\'est_cwr_c_min\']} C/min)."',
       ")",
       "CUSTOM_CPA_WT_PCT = " + Number(pourCpaPct).toFixed(1),
       "CUSTOM_AMIDE_WT_PCT = " + Number(pourAmPct).toFixed(1),
@@ -5985,7 +6025,7 @@
       "        viability_floor_pct=VIABILITY_FLOOR_PCT,",
       "    )",
       '    w = custom_out["well"]',
-      '    print(f"Active cryovial mix: P(glass)={w[\'pred_glass_prob\']:.3f}, state={w[\'predicted_state\']}, Osm={w[\'osmolality_osm_kg\']}")',
+      '    print(f"Active cryovial mix: glass_score={w[\'pred_glass_prob\']:.3f}, state={w[\'predicted_state\']}, Osm={w[\'osmolality_osm_kg\']}")',
       ""
     ]).join("\n");
   }
@@ -6651,7 +6691,7 @@
         $("s4-upload-box").hidden = state.stage4Mode !== "upload";
         $("s4-mode-caption").textContent = state.stage4Mode === "upload"
           ? "Upload measured 96-well outcomes (glass, haze, ice, empty) to re-fit the ensemble and rank the next experimental plate."
-          : "Pre-lab mode calibrates binary wt% glass thresholds on 23 published cryobiology measurements (Hopkins et al., Cryobiology 2012) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
+          : "Pre-lab mode calibrates binary wt% glass thresholds on 23 records derived from Hopkins et al. 2012 Tables 1-2 (18 tabulated values plus 5 ice labels inferred from them) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
         updateStageTabProgress();
         saveWorkspaceSnapshotNow();
       });

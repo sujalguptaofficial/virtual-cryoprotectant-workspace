@@ -685,7 +685,7 @@
                   <button type="button" class="seg-btn is-active" id="btn-s4-mode-lit" data-s4-mode="literature">Pre-lab recipe synthesis</button>
                   <button type="button" class="seg-btn" id="btn-s4-mode-upload" data-s4-mode="upload">Update from lab plate CSV</button>
                 </div>
-                <p class="helper-note" id="s4-mode-caption">Pre-lab mode calibrates binary wt% glass thresholds on 23 published cryobiology measurements (Hopkins et al., Cryobiology 2012) and synthesizes 96 candidate mixtures from your Stage 1 solutes.</p>
+                <p class="helper-note" id="s4-mode-caption">Pre-lab mode calibrates binary wt% glass thresholds on 23 records derived from Hopkins et al. 2012 Tables 1-2 (18 tabulated values plus 5 ice labels inferred from them) and synthesizes 96 candidate mixtures from your Stage 1 solutes.</p>
 
                 <div id="s4-upload-box" class="s4-upload-box csv-dropzone" hidden>
                   <div class="field-header">
@@ -734,7 +734,7 @@
                 </div>
                 <div class="segmented-group seg-sm" id="s4-color-mode-group" role="group" aria-label="Color microplate by view">
                   <button type="button" class="seg-btn is-active" data-plate-metric="cooling_state">Cooling preview</button>
-                  <button type="button" class="seg-btn" data-plate-metric="glass_prob">Glass prob</button>
+                  <button type="button" class="seg-btn" data-plate-metric="glass_prob">Glass score</button>
                   <button type="button" class="seg-btn" data-plate-metric="cwr_risk">Warming CWR</button>
                   <button type="button" class="seg-btn" data-plate-metric="viscosity">Viscosity</button>
                   <button type="button" class="seg-btn" data-plate-metric="uncertainty">Uncertainty</button>
@@ -760,7 +760,7 @@
                 <span class="mono" id="plate-scale-min">0.00</span>
                 <div class="plate-gradient-track" id="plate-gradient-track"></div>
                 <span class="mono" id="plate-scale-max">1.00</span>
-                <span class="muted-meta" id="plate-scale-caption">Metric: predicted vitrification probability</span>
+                <span class="muted-meta" id="plate-scale-caption">Metric: predicted glass score (0-1)</span>
               </div>
             </div>
 
@@ -870,7 +870,7 @@
                     </div>
                     <p class="pred-domain-note" id="pred-domain-note" hidden></p>
                     <div class="pred-line">
-                      <span>Glass probability</span>
+                      <span title="Regression score on {glass=1, haze=0.45, ice=0}; not a calibrated probability.">Glass score (0-1)</span>
                       <strong class="mono" id="pred-glass">-</strong>
                     </div>
                     <div class="pred-line">
@@ -886,15 +886,15 @@
                       <strong class="mono" id="pred-gert">-</strong>
                     </div>
                     <div class="pred-line">
-                      <span>Osmolality / loading</span>
+                      <span title="Ideal solute osmolality (excludes 0.29 Osm/kg isotonic carrier).">Osmolality / loading</span>
                       <strong class="mono" id="pred-osmolality">-</strong>
                     </div>
                     <div class="pred-line">
-                      <span>Cell volume (2P Vmin / Vmax)</span>
+                      <span title="Illustrative reference-cell parameters (uncited: Lp=0.65, Ps table, 0.58/0.55/1.35 V0 bounds, 4.0/7.5 mol/kg limits); permeability decided by slot.">Cell volume (2P Vmin / Vmax)</span>
                       <strong class="mono" id="pred-cellvol">-</strong>
                     </div>
                     <div class="pred-line">
-                      <span>Viscosity (25 / -20 C) &amp; Tg</span>
+                      <span title="-20 C VFT viscosity and Gordon-Taylor Tg are estimates (model_prediction).">Viscosity (25 / -20 C) &amp; Tg</span>
                       <strong class="mono" id="pred-viscosity">-</strong>
                     </div>
                     <div class="pred-line">
@@ -988,7 +988,7 @@
                     <th>Osmolality &amp; 2P</th>
                     <th>Est. CWR (C/min)</th>
                     <th>Predicted state</th>
-                    <th>P(glass)</th>
+                    <th title="Regression score on {glass=1, haze=0.45, ice=0}; not a calibrated probability.">Glass score (0-1)</th>
                   </tr>
                 </thead>
                 <tbody id="stage4-recipes-tbody">
@@ -1009,7 +1009,7 @@
               </div>
             </summary>
             <div class="audit-body-note">
-              <p class="helper-note" id="s4-cal-caption">Pre-lab synthesis trains on 23 published <code>% w/w</code> binary solute measurements (Hopkins et al., Cryobiology 2012, PMC3500404). Seven published multi-component organ-vitrification cocktails reported in molar or <code>% w/v</code> units (<code>DP6</code>, <code>VS1</code>, <code>VS4</code>, <code>VS55</code>, <code>VS83</code>, <code>M22</code>) are listed alongside without assuming unmeasured solution densities.</p>
+              <p class="helper-note" id="s4-cal-caption">Pre-lab synthesis trains on 23 records derived from Hopkins et al. 2012 Tables 1-2 (18 tabulated values plus 5 ice labels inferred from them, PMC3500404). Seven records (six cocktails: <code>DP6</code>, <code>VS1</code>, <code>VS4</code>, <code>VS55</code>, <code>VS83</code>, <code>M22</code>) reported in molar or <code>% w/v</code> units are listed alongside without assuming unmeasured solution densities.</p>
             </div>
             <div class="table-scroll recipe-table-scroll">
               <table class="data-table">
@@ -1062,8 +1062,14 @@
                   <span class="mini-label">Spearman rho</span>
                   <span class="mini-val mono" id="kpi-s4-spearman">-</span>
                 </div>
+                <div class="mini-metric">
+                  <span class="mini-label">Model vs baseline</span>
+                  <span class="mini-val mono" id="kpi-s4-baseline">-</span>
+                </div>
               </div>
               <p class="helper-note" id="s4-cv-reason">Generate 96-well recipes or upload a >= 20-well lab plate CSV to inspect internal cross-validation metrics.</p>
+              <p class="helper-note" id="s4-cv-baseline-note"></p>
+              <p class="helper-note" id="s4-cv-illustrative-note" hidden>Illustrative example plate, not measured data.</p>
               <p class="helper-note" id="s4-viability-status"></p>
             </div>
           </details>
@@ -1226,6 +1232,6 @@
     <button type="button" id="btn-demo-toast-close" class="status-banner-close demo-toast-close" aria-label="Dismiss demo sample notification">&times;</button>
   </div>
 
-  <script src="/static/app.js?v=1.9.17" defer></script>
+  <script src="/static/app.js?v=1.9.18" defer></script>
 </body>
 </html>
