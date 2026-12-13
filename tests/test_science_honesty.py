@@ -173,7 +173,7 @@ def test_stage2_skips_or_falls_back_cleanly_when_vt2005_missing(
             {"catalog_id": "NO_PROF_2", "chemical_name": "Trehalose", "canonical_smiles": "OCC(O)CO"},
         ]
     )
-    allowed_provenance = {"cosmo_sac_vt2005", "opencosmors_orca", "pending_external_qc"}
+    allowed_provenance = {"cosmo_sac_vt2005", "cosmo_sac_ud2017", "opencosmors_orca", "pending_external_qc"}
     for rec in res["records"]:
         assert rec["status"] in allowed_provenance
         assert rec["status"] == "pending_external_qc"
@@ -212,6 +212,7 @@ def test_opencosmors_real_orca_regression_and_uploaded_profiles(monkeypatch: pyt
 
     candidates = [
         {"catalog_id": "ORCA_ACET", "chemical_name": "Acetamide", "canonical_smiles": "CC(N)=O"},
+        {"catalog_id": "ORCA_MEOH", "chemical_name": "Methanol", "canonical_smiles": "CO"},
         {"catalog_id": "ORCA_ETOH", "chemical_name": "Ethanol", "canonical_smiles": "CCO"},
         {"catalog_id": "ORCA_BENZ", "chemical_name": "Benzene", "canonical_smiles": "c1ccccc1"},
         {"catalog_id": "ORCA_NONE", "chemical_name": "Sucrose", "canonical_smiles": "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O"},
@@ -219,29 +220,45 @@ def test_opencosmors_real_orca_regression_and_uploaded_profiles(monkeypatch: pyt
     res = evaluate_solvation_stage(candidates, temps_k=[298.15, 253.15], solute_mole_fraction=0.20)
     by_id = {r["catalog_id"]: r for r in res["records"]}
 
-    assert by_id["ORCA_ACET"]["status"] == "opencosmors_orca"
-    assert by_id["ORCA_ETOH"]["status"] == "opencosmors_orca"
-    assert by_id["ORCA_BENZ"]["status"] == "opencosmors_orca"
+    assert by_id["ORCA_ACET"]["opencosmors"]["available"] is True
+    assert by_id["ORCA_MEOH"]["opencosmors"]["available"] is True
+    assert by_id["ORCA_ETOH"]["opencosmors"]["available"] is True
+    assert by_id["ORCA_BENZ"]["opencosmors"]["available"] is True
     assert by_id["ORCA_NONE"]["status"] == "pending_external_qc"
     assert by_id["ORCA_NONE"]["ln_gamma_298k"] is None
 
-    # Regression values on TU Hamburg ORCA fixtures (openCOSMORS24a, x=0.2 in water, 298.15 K)
-    assert abs(float(by_id["ORCA_ACET"]["ln_gamma_298k"]) - (-0.237)) < 0.01
-    assert abs(float(by_id["ORCA_ETOH"]["ln_gamma_298k"]) - 0.809) < 0.01
-    assert abs(float(by_id["ORCA_BENZ"]["ln_gamma_298k"]) - 3.145) < 0.01
+    # QC-consistent regression values on TU Hamburg ORCA fixtures (openCOSMORS24a, x=0.2 in water, 298.15 K):
+    # Acetamide (COSMO+COSMO) = -0.549, Methanol (CPCM+CPCM) = 0.479, Ethanol (CPCM+CPCM) = 0.809, Benzene (CPCM+CPCM) = 3.145
+    assert abs(float(by_id["ORCA_ACET"]["opencosmors_ln_gamma_298k"]) - (-0.549)) < 0.01
+    assert abs(float(by_id["ORCA_MEOH"]["opencosmors_ln_gamma_298k"]) - 0.479) < 0.01
+    assert abs(float(by_id["ORCA_ETOH"]["opencosmors_ln_gamma_298k"]) - 0.809) < 0.01
+    assert abs(float(by_id["ORCA_BENZ"]["opencosmors_ln_gamma_298k"]) - 3.145) < 0.01
 
-    # Also test uploaded_orcacosmo dictionary path without VCW_ORCACOSMO_DIR
+    # Also test uploaded_orcacosmo dictionary path without VCW_ORCACOSMO_DIR (both matching and mismatched QC levels)
     monkeypatch.setenv("VCW_ORCACOSMO_DIR", "")
     water_text = (orca_dir / "water.orcacosmo").read_text(encoding="utf-8")
     etoh_text = (orca_dir / "ethanol.orcacosmo").read_text(encoding="utf-8")
+    acet_cosmo_text = (
+        orca_dir / "C2H5NO_002_Acetamide" / "COSMO_TZVPD" / "C2H5NO_002_Acetamide_CnfS1_c000.orcacosmo"
+    ).read_text(encoding="utf-8")
     res_up = evaluate_solvation_stage(
         [{"catalog_id": "UP_ETOH", "chemical_name": "Ethanol", "canonical_smiles": "CCO"}],
         temps_k=[298.15],
         uploaded_orcacosmo={"O": water_text, "CCO": etoh_text},
     )
     rec_up = res_up["records"][0]
-    assert rec_up["status"] == "opencosmors_orca"
-    assert abs(float(rec_up["ln_gamma_298k"]) - 0.809) < 0.01
+    assert rec_up["opencosmors"]["available"] is True
+    assert abs(float(rec_up["opencosmors_ln_gamma_298k"]) - 0.809) < 0.01
+
+    # Mismatched COSMO solute + CPCM water must return null openCOSMO-RS with explicit QC-mismatch reason
+    res_mismatch = evaluate_solvation_stage(
+        [{"catalog_id": "UP_ACET_MIS", "chemical_name": "Acetamide", "canonical_smiles": "CC(N)=O"}],
+        temps_k=[298.15],
+        uploaded_orcacosmo={"O": water_text, "CC(N)=O": acet_cosmo_text},
+    )
+    rec_mis = res_mismatch["records"][0]
+    assert rec_mis["opencosmors"]["available"] is False
+    assert "QC level mismatch" in (rec_mis["opencosmors"]["reason"] or "")
 
     # Without water .orcacosmo, openCOSMO-RS must report null with a clear reason
     res_no_water = evaluate_solvation_stage(
@@ -285,14 +302,16 @@ def test_stage2_autodetects_sibling_orcacosmo_and_computes_dual_acetamide_lngamm
     acet = by_id["VCW_008"]
 
     assert acet["chemical_name"] == "Acetamide"
-    assert acet["status"] == "opencosmors_orca"
-    assert acet["provenance"] == "opencosmors_orca"
     assert acet["opencosmors_ln_gamma_298k"] is not None
     assert acet["opencosmors_ln_gamma_253k"] is not None
-    assert abs(float(acet["opencosmors_ln_gamma_298k"]) - (-0.237)) < 0.01
+    assert abs(float(acet["opencosmors_ln_gamma_298k"]) - (-0.549)) < 0.01
 
     if VT2005_SIBLING_DIR.is_dir():
         assert acet["cosmo_sac_ln_gamma_298k"] is not None
+        assert acet["headline_engine"] == "cosmo_sac_vt2005"
+    else:
+        assert acet["status"] == "opencosmors_orca"
+        assert acet["headline_engine"] == "opencosmors_orca"
         assert acet["cosmo_sac_ln_gamma_253k"] is not None
 
 

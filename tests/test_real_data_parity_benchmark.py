@@ -143,36 +143,53 @@ def test_stage2_ternary_cocktails_and_expanded_vt2005_orca_parity(
 
     assert abs(float(dmso_form["cosmo_sac_ln_gamma_cpa_253k"]) - float(ref_lng[0])) <= 1e-6
     assert abs(float(dmso_form["cosmo_sac_ge_rt_253k"]) - ref_ge) <= 1e-6
-    # Cross-solute amide H-bond complexation stabilizes DMSO relative to binary 50 wt% DMSO in water
-    assert float(dmso_form["cosmo_sac_synergy_delta_lng_cpa_253k"]) < -0.5
-    # Top row of ternary complexation table ranks favorable attractive G^E/RT ahead of repulsive alcohol-amide pairs
+    # Amide addition at constant CPA:water ratio shifts DMSO ln(gamma); verify exact formula vs independent calculation
+    n_bin_ref = np.array([30.0 / dmso_mw, 50.0 / 18.01528], dtype=float)
+    x_bin_ref = n_bin_ref / float(n_bin_ref.sum())
+    ref_bin_lng = cosmo_sac.ln_gamma(253.15, x_bin_ref, [dmso_vt, wat_vt])
+    assert abs(float(dmso_form["cosmo_sac_synergy_delta_lng_cpa_253k"]) - float(ref_lng[0] - ref_bin_lng[0])) <= 1e-6
+    # DMSO + NMP has positive Delta ln(gamma_CPA) (~+0.288) at constant CPA:water ratio (no H-bond donor complexation)
+    dmso_nmp = tern_map[("CS(C)=O", "CN1CCCC1=O")]
+    assert float(dmso_nmp["cosmo_sac_synergy_delta_lng_cpa_253k"]) > 0.25
+    # All 13 x 8 = 104 ternary pairs are evaluated with zero silent truncation
+    assert s2["summary"]["ternary_pairs_evaluated"] == 104
+    assert s2["summary"]["ternary_pairs_possible"] == 104
+    assert s2["summary"]["ternary_pairs_truncated"] is False
+    # Top row of ternary table ranks favorable attractive G^E/RT within COSMO-SAC ahead of repulsive alcohol-amide pairs
     assert s2["ternary_cocktails"][0]["penetrating_cpa_name"] == "Dimethyl sulfoxide"
     assert float(s2["ternary_cocktails"][0]["excess_gibbs_ge_rt_253k"]) < -0.3
 
-    # If openCOSMO-RS and ORCA test profiles are present, verify ternary openCOSMO-RS parity on Ethanol + Acetamide + Water
+    # If openCOSMO-RS and ORCA test profiles are present, verify QC-consistent ternary parity:
+    # Methanol (COSMO) + Acetamide (COSMO) + Water (COSMO) computes openCOSMO-RS,
+    # whereas Ethanol (CPCM only) + Acetamide (COSMO only) must NOT mix QC levels.
     if ORCA_TEST_PROFILES_DIR.is_dir() and importlib.util.find_spec("opencosmorspy") is not None:
         etoh_acet = tern_map[("CCO", "CC(N)=O")]
-        assert etoh_acet["status"] == "opencosmors_orca"
-        assert etoh_acet["opencosmors_ln_gamma_cpa_253k"] is not None
-        assert etoh_acet["cosmo_sac_ln_gamma_cpa_253k"] is not None
+        assert etoh_acet["opencosmors_ln_gamma_cpa_253k"] is None
+        assert etoh_acet["status"] == "cosmo_sac_vt2005"
+
+        meoh_acet = tern_map[("CO", "CC(N)=O")]
+        assert meoh_acet["opencosmors_ln_gamma_cpa_253k"] is not None
+        assert meoh_acet["cosmo_sac_ln_gamma_cpa_253k"] is not None
 
         from opencosmorspy.cosmors import COSMORS
         from opencosmorspy.parameterization import openCOSMORS24a
 
         crs = COSMORS(openCOSMORS24a())
-        crs.add_molecule([str(ORCA_TEST_PROFILES_DIR / "ethanol.orcacosmo")])
+        crs.add_molecule(
+            [str(ORCA_TEST_PROFILES_DIR / "CH4O_001_methanol/COSMO_TZVPD/CH4O_001_methanol_c000.orcacosmo")]
+        )
         crs.add_molecule(
             [str(ORCA_TEST_PROFILES_DIR / "C2H5NO_002_Acetamide/COSMO_TZVPD/C2H5NO_002_Acetamide_CnfS1_c000.orcacosmo")]
         )
-        crs.add_molecule([str(ORCA_TEST_PROFILES_DIR / "water.orcacosmo")])
-        etoh_mw = float(Descriptors.MolWt(Chem.MolFromSmiles("CCO")))
+        crs.add_molecule([str(ORCA_TEST_PROFILES_DIR / "H2O/COSMO_TZVPD/H2O_c000.orcacosmo")])
+        meoh_mw = float(Descriptors.MolWt(Chem.MolFromSmiles("CO")))
         acet_mw = float(Descriptors.MolWt(Chem.MolFromSmiles("CC(N)=O")))
-        n_ea = np.array([30.0 / etoh_mw, 20.0 / acet_mw, 50.0 / 18.01528], dtype=float)
-        x_ea = n_ea / float(n_ea.sum())
-        crs.add_job(x_ea, 253.15, refst="pure_component")
+        n_ma = np.array([30.0 / meoh_mw, 20.0 / acet_mw, 50.0 / 18.01528], dtype=float)
+        x_ma = n_ma / float(n_ma.sum())
+        crs.add_job(x_ma, 253.15, refst="pure_component")
         direct_lng = crs.calculate()["tot"]["lng"][0]
-        assert abs(float(etoh_acet["opencosmors_ln_gamma_cpa_253k"]) - float(direct_lng[0])) <= 1e-5
-        assert abs(float(etoh_acet["opencosmors_ln_gamma_amide_253k"]) - float(direct_lng[1])) <= 1e-5
+        assert abs(float(meoh_acet["opencosmors_ln_gamma_cpa_253k"]) - float(direct_lng[0])) <= 1e-5
+        assert abs(float(meoh_acet["opencosmors_ln_gamma_amide_253k"]) - float(direct_lng[1])) <= 1e-5
 
 
 def test_stage3_itp_top_tip4p_ice_compiles_and_runs_in_live_gromacs(

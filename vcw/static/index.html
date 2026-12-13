@@ -227,7 +227,7 @@
             <div>
               <div class="eyebrow-pill"><span>02: Continuum solvation thermodynamics</span></div>
               <h2 class="panel-title">Stage 2: sigma profiles and activity coefficients</h2>
-              <p class="panel-subtitle">Compare each candidate's sigma profile <code>P(sigma)</code> against water, evaluate binary <code>ln(gamma)</code> at 298.15 K and 253.15 K, and quantify ternary vitrification cocktail cross-solute hydrogen-bond complexation (<code>30 wt% CPA + 20 wt% amide + 50 wt% water</code> at 253.15 K) with <code>COSMO-SAC</code> (NIST VT-2005) and <code>openCOSMO-RS</code> (<code>openCOSMORS24a</code>).</p>
+              <p class="panel-subtitle">Compare each candidate's sigma profile <code>P(sigma)</code> against water, evaluate binary <code>ln(gamma)</code> at 298.15 K and 253.15 K, and quantify ternary cocktail solvation (<code>30 wt% CPA + 20 wt% amide + 50 wt% water</code> at 253.15 K) with <code>COSMO-SAC</code> (NIST VT-2005 / UD-2017) and <code>openCOSMO-RS</code> (<code>openCOSMORS24a</code>). Values at 253.15 K use a supercooled-liquid pure-component reference state (<code>a_w</code> is relative to supercooled water, not ice, and solids use a hypothetical subcooled liquid state).</p>
             </div>
             <div class="panel-header-actions">
               <button type="button" class="btn btn-outline btn-code-preview" data-code-module="stage2">
@@ -354,8 +354,8 @@
           <div class="card" id="stage2-ternary-card">
             <div class="card-header-split">
               <div>
-                <h3 class="card-section-title">Ternary vitrification cocktail complexation (<code>50 wt%</code> total solute at <code>253.15 K</code>)</h3>
-                <p class="helper-note" id="s2-ternary-caption">Evaluates <code>30.0 wt%</code> penetrating solute + <code>20.0 wt%</code> amide modulator + <code>50.0 wt%</code> water at <code>253.15 K</code>. Negative <code>Delta ln(gamma_CPA)</code> indicates cross-solute hydrogen-bond complexation stabilizing the primary cryoprotectant relative to a <code>50.0 wt%</code> binary solution.</p>
+                <h3 class="card-section-title">Ternary cocktail solvation (<code>50 wt%</code> total solute at <code>253.15 K</code>)</h3>
+                <p class="helper-note" id="s2-ternary-caption">Evaluates <code>30.0 wt%</code> penetrating solute + <code>20.0 wt%</code> amide modulator + <code>50.0 wt%</code> water at <code>253.15 K</code> (supercooled-liquid reference). <code>Delta ln(gamma_CPA) on amide addition</code> compares the ternary solution against the amide-free aqueous binary at the same CPA:water molar ratio.</p>
               </div>
               <div class="audit-summary-right">
                 <span class="pill-count mono" id="s2-ternary-badge">0 pairs</span>
@@ -370,7 +370,7 @@
                     <th>Amide modulator (20 wt%)</th>
                     <th>ln(gamma_CPA, 253 K)</th>
                     <th>ln(gamma_amide, 253 K)</th>
-                    <th>Delta ln(gamma_CPA) vs binary</th>
+                    <th>Delta ln(gamma_CPA) on amide addition</th>
                     <th>Water activity a_w</th>
                     <th>G^E / RT (253 K)</th>
                     <th>Engine</th>
@@ -398,7 +398,7 @@
                 <button type="button" id="btn-copy-s2-log" class="btn btn-outline btn-xs">Copy console output</button>
               </div>
             </div>
-            <pre id="s2-console-pre" class="code-pre s3-terminal-pre">Run Stage 2 above to inspect the Klamt surface-charge integration, binary COSMO-SAC and openCOSMO-RS ln(gamma), and 253.15 K ternary cocktail complexation console output.</pre>
+            <pre id="s2-console-pre" class="code-pre s3-terminal-pre">Run Stage 2 above to inspect the Klamt surface-charge integration, binary COSMO-SAC and openCOSMO-RS ln(gamma), and 253.15 K ternary cocktail solvation console output.</pre>
           </details>
         </section>
 
@@ -1226,6 +1226,6 @@
     <button type="button" id="btn-demo-toast-close" class="status-banner-close demo-toast-close" aria-label="Dismiss demo sample notification">&times;</button>
   </div>
 
-  <script src="/static/app.js?v=1.9.15" defer></script>
+  <script src="/static/app.js?v=1.9.16" defer></script>
 </body>
 </html>

@@ -551,7 +551,7 @@ def test_lightweight_console_bars_and_cocktail_thermal_viewer_dropdown_regressio
     s2 = client.post("/api/pipeline/stage2", json={"candidates": s1["candidates"]}).json()
     assert "=== Stage 2: continuum solvation thermodynamics ===" in s2["console_log"]
     assert "[SOLVED]" in s2["console_log"]
-    assert "Ternary cocktail complexation" in s2["console_log"]
+    assert "Ternary cocktail solvation" in s2["console_log"]
 
     s4 = client.post(
         "/api/pipeline/stage4",

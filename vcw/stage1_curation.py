@@ -34,12 +34,17 @@ DATA_DIR = resolve_data_dir(PACKAGE_ROOT)
 # Precompiled reactive substructure alerts (leaves benign amides like NC=O and cyclic sugars untouched)
 _PEROXIDE_SMARTS = Chem.MolFromSmarts("[OX2][OX2]")
 _EPOXIDE_SMARTS = Chem.MolFromSmarts("C1OC1")
+_AZIRIDINE_SMARTS = Chem.MolFromSmarts("[NX3]1[CX4][CX4]1")
 _ACYL_HALIDE_SMARTS = Chem.MolFromSmarts("[CX3](=O)[F,Cl,Br,I]")
 _ALDEHYDE_SMARTS = Chem.MolFromSmarts("[CX3H1](=O)[#6,#1]")
+_FORMALDEHYDE_SMARTS = Chem.MolFromSmarts("[CH2X3]=[OX1]")
+_MICHAEL_ACCEPTOR_SMARTS = Chem.MolFromSmarts("[CX3]=[CX3][CX3]=[OX1]")
 _ANHYDRIDE_SMARTS = Chem.MolFromSmarts("[CX3](=O)[OX2][CX3](=O)")
 _ISOCYANATE_SMARTS = Chem.MolFromSmarts("[NX2]=[CX2]=[OX1,SX1]")
+_ALLOWED_ATOMIC_NUMS = frozenset({1, 6, 7, 8, 9, 15, 16, 17, 35, 53})
 _DIPOLAR_SULFOXIDE_RXN = AllChem.ReactionFromSmarts("[#16+1;X3:1]([#8-1;X1:2])>>[#16+0:1]=[#8+0:2]")
 _CAS_RE = re.compile(r"^\d{2,7}-\d{2}-\d$")
+_SMILES_COLUMN_NAMES = frozenset({"smiles", "canonical_smiles", "raw_smiles"})
 
 _PAINS_CATALOG: FilterCatalog.FilterCatalog | None = None
 
@@ -55,13 +60,10 @@ def _get_pains_catalog() -> FilterCatalog.FilterCatalog:
 
 
 def _pick_column(row: dict[str, Any], candidates: Sequence[str], default: str = "") -> str:
-    """Read the first matching column name (case-insensitive) from a streamed CSV row."""
+    """Read the first matching non-empty column value (case-insensitive) from a streamed CSV row."""
     lowered = {str(k).strip().lower(): ("" if v is None else str(v).strip()) for k, v in row.items() if k is not None}
     for key in candidates:
         if key in lowered and lowered[key] != "":
-            return lowered[key]
-    for key in candidates:
-        if key in lowered:
             return lowered[key]
     return default
 
@@ -95,9 +97,29 @@ def curate_catalog_csv(
 
     input_sha256 = sha256_text(csv_text)
     normalized_text = csv_text.lstrip("\ufeff")
-    reader = csv.DictReader(io.StringIO(normalized_text))
-    if not reader.fieldnames:
+    delimiter = ","
+    sample = normalized_text[:4096]
+    if sample.strip():
+        try:
+            sniffed = csv.Sniffer().sniff(sample, delimiters=",;\t")
+            if sniffed.delimiter in {",", ";", "\t"}:
+                delimiter = sniffed.delimiter
+        except csv.Error:
+            first_line = normalized_text.splitlines()[0] if normalized_text.splitlines() else ""
+            if "," not in first_line and ";" in first_line:
+                delimiter = ";"
+            elif "," not in first_line and "\t" in first_line:
+                delimiter = "\t"
+    try:
+        reader = csv.DictReader(io.StringIO(normalized_text), delimiter=delimiter)
+        fieldnames = reader.fieldnames
+    except csv.Error as exc:
+        raise ValueError(f"Malformed CSV input: {exc}") from exc
+    if not fieldnames:
         raise ValueError("Catalog CSV header row is missing.")
+    normalized_headers = {str(h).strip().lower() for h in fieldnames if h is not None}
+    if not (normalized_headers & _SMILES_COLUMN_NAMES):
+        raise ValueError("CSV needs a 'smiles' column.")
 
     pains_catalog = _get_pains_catalog()
     seen_smiles: dict[str, str] = {}
@@ -148,7 +170,12 @@ def curate_catalog_csv(
             f"[QUARANTINED] row {row_num:03d} | {cat_id} ({chem_name}) -> {code} [{rule}] | {detail}"
         )
 
-    for idx, row in enumerate(reader, start=1):
+    try:
+        rows_list = list(reader)
+    except csv.Error as exc:
+        raise ValueError(f"Malformed or oversized CSV field: {exc}") from exc
+
+    for idx, row in enumerate(rows_list, start=1):
         if not any(v is not None and str(v).strip() for v in row.values()):
             continue
         total_rows += 1
@@ -263,6 +290,20 @@ def curate_catalog_csv(
             )
             continue
 
+        bad_elements = sorted({a.GetSymbol() for a in mol.GetAtoms() if a.GetAtomicNum() not in _ALLOWED_ATOMIC_NUMS})
+        if bad_elements:
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "DISALLOWED_ELEMENT",
+                f"Contains element(s) outside organic solute allow-list (C,H,N,O,S,P,F,Cl,Br,I): {', '.join(bad_elements)}.",
+                "ElementAllowList",
+            )
+            continue
+
         # Step 2: Screen reactive hazards and PAINS alerts before descriptor gating
         if _PEROXIDE_SMARTS is not None and mol.HasSubstructMatch(_PEROXIDE_SMARTS):
             record_quarantine(
@@ -290,6 +331,19 @@ def curate_catalog_csv(
             )
             continue
 
+        if _AZIRIDINE_SMARTS is not None and mol.HasSubstructMatch(_AZIRIDINE_SMARTS):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "REACTIVE_AZIRIDINE",
+                "Contains strained three-membered aziridine ring (alkylating hazard).",
+                "SMARTS:[NX3]1[CX4][CX4]1",
+            )
+            continue
+
         if _ACYL_HALIDE_SMARTS is not None and mol.HasSubstructMatch(_ACYL_HALIDE_SMARTS):
             record_quarantine(
                 idx,
@@ -303,7 +357,9 @@ def curate_catalog_csv(
             )
             continue
 
-        if _ALDEHYDE_SMARTS is not None and mol.HasSubstructMatch(_ALDEHYDE_SMARTS):
+        if (_ALDEHYDE_SMARTS is not None and mol.HasSubstructMatch(_ALDEHYDE_SMARTS)) or (
+            _FORMALDEHYDE_SMARTS is not None and mol.HasSubstructMatch(_FORMALDEHYDE_SMARTS)
+        ):
             record_quarantine(
                 idx,
                 cat_id,
@@ -312,7 +368,20 @@ def curate_catalog_csv(
                 canonical_smiles,
                 "REACTIVE_ALDEHYDE",
                 "Contains free aldehyde group prone to Schiff-base protein cross-linking in cells.",
-                "SMARTS:[CX3H1](=O)[#6,#1]",
+                "SMARTS:[CX3H1](=O)[#6,#1]|[CH2X3]=[OX1]",
+            )
+            continue
+
+        if _MICHAEL_ACCEPTOR_SMARTS is not None and mol.HasSubstructMatch(_MICHAEL_ACCEPTOR_SMARTS):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "REACTIVE_MICHAEL_ACCEPTOR",
+                "Contains conjugated alpha,beta-unsaturated carbonyl Michael acceptor electrophile.",
+                "SMARTS:[CX3]=[CX3][CX3]=[OX1]",
             )
             continue
 

@@ -194,6 +194,7 @@
 
   const PROVENANCE = {
     cosmo_sac_vt2005: { label: "COSMO-SAC (VT-2005)", cls: "prov-cosmosac" },
+    cosmo_sac_ud2017: { label: "COSMO-SAC (UD-2017)", cls: "prov-cosmosac" },
     opencosmors_orca: { label: "openCOSMO-RS (ORCA)", cls: "prov-orca" },
     pending_external_qc: { label: "Pending ORCA .inp", cls: "prov-pending" },
     literature_measured: { label: "Literature prior", cls: "prov-lit" },
@@ -2333,7 +2334,7 @@
     if ($("s2-copy-feedback")) $("s2-copy-feedback").textContent = "";
     if ($("s2-console-pre")) {
       $("s2-console-pre").textContent =
-        "Run Stage 2 above to inspect the Klamt surface-charge integration, binary COSMO-SAC and openCOSMO-RS ln(gamma), and 253.15 K ternary cocktail complexation console output.";
+        "Run Stage 2 above to inspect the Klamt surface-charge integration, binary COSMO-SAC and openCOSMO-RS ln(gamma), and 253.15 K ternary cocktail solvation console output.";
     }
     refreshSmilesDatalist();
     drawSigmaCanvas();
@@ -2899,7 +2900,7 @@
         "cosmo_sac.ln_gamma_" + tempTag, "cosmo_sac_ln_gamma_" + tempTag, "cosmosac_ln_gamma_" + tempTag
       ]);
       if (v !== null) return v;
-      return prov === "cosmo_sac_vt2005" ? pick(r, ["ln_gamma_" + tempTag]) : null;
+      return (prov === "cosmo_sac_vt2005" || prov === "cosmo_sac_ud2017") ? pick(r, ["ln_gamma_" + tempTag]) : null;
     }
     const w = pick(r, [
       "opencosmors.ln_gamma_" + tempTag, "opencosmors_ln_gamma_" + tempTag, "ocrs_ln_gamma_" + tempTag
@@ -2962,10 +2963,12 @@
         const badges = [];
         const hasSac = isNum(lnGammaFor(r, "cosmo_sac", "298k")) || isNum(lnGammaFor(r, "cosmo_sac", "253k"));
         const hasOcrs = isNum(lnGammaFor(r, "opencosmors", "298k")) || isNum(lnGammaFor(r, "opencosmors", "253k"));
+        const sacEngineKind = pick(r, ["cosmo_sac.engine"]) || (prov === "cosmo_sac_ud2017" ? "cosmo_sac_ud2017" : "cosmo_sac_vt2005");
         const sacNote = pick(r, ["cosmo_sac.profile_source", "profile_source"]) || "NIST VT-2005 sigma profile";
         const ocrsNote = pick(r, ["opencosmors.profile_source", "profile_source"]) || "";
-        if (hasSac) badges.push(provBadge("cosmo_sac_vt2005", null, sacNote));
-        if (hasOcrs) badges.push(provBadge("opencosmors_orca", null, ocrsNote));
+        const hlEngine = pick(r, ["headline_engine"]) || prov;
+        if (hasSac) badges.push(provBadge(sacEngineKind, null, sacNote + (hlEngine === sacEngineKind ? " (headline)" : "")));
+        if (hasOcrs) badges.push(provBadge("opencosmors_orca", null, ocrsNote + (hlEngine === "opencosmors_orca" ? " (headline)" : "")));
         if (!hasSac && !hasOcrs) badges.push(provBadge(prov === "pending_external_qc" ? "pending_external_qc" : prov));
 
         const hasDeck = Boolean(r.orca_inp_content);
@@ -2993,7 +2996,11 @@
 
     const ternRows = Array.isArray(res && res.ternary_cocktails) ? res.ternary_cocktails : [];
     const ternVerified = ternRows.filter(function (t) { return t.status !== "pending_external_qc"; }).length;
-    $("s2-ternary-badge").textContent = ternVerified + " / " + ternRows.length + " verified";
+    const ternPossible = Number((res && res.summary && res.summary.ternary_pairs_possible) || ternRows.length);
+    const ternTrunc = Boolean(res && res.summary && res.summary.ternary_pairs_truncated);
+    $("s2-ternary-badge").textContent = ternTrunc
+      ? (ternVerified + " / " + ternRows.length + " verified (" + ternRows.length + " of " + ternPossible + " pairs)")
+      : (ternVerified + " / " + ternRows.length + " verified");
     $("btn-download-ternary-csv").disabled = ternRows.length === 0;
     const ternBody = $("stage2-ternary-tbody");
     if (ternRows.length === 0) {
@@ -3001,10 +3008,8 @@
     } else {
       ternBody.innerHTML = ternRows.map(function (t) {
         const missReason = t.reason || "Ternary solvation needs sigma profiles for CPA, amide, and water.";
-        const badges = [];
-        if (isNum(t.cosmo_sac_ln_gamma_cpa_253k)) badges.push(provBadge("cosmo_sac_vt2005"));
-        if (isNum(t.opencosmors_ln_gamma_cpa_253k)) badges.push(provBadge("opencosmors_orca"));
-        if (badges.length === 0) badges.push(provBadge("pending_external_qc"));
+        const rowEngine = t.engine || t.status || "pending_external_qc";
+        const badges = [provBadge(rowEngine)];
         const deltaVal = t.synergy_delta_lng_cpa_253k;
         const deltaHtml = isNum(deltaVal)
           ? '<span class="' + (Number(deltaVal) < -0.05 ? "accent-green" : "") + '">' + (Number(deltaVal) >= 0 ? "+" : "") + Number(deltaVal).toFixed(3) + "</span>"
@@ -3038,6 +3043,7 @@
     if (!srcStr) return fallbackProv || "cosmo_sac_vt2005";
     const low = String(srcStr).toLowerCase();
     if (low in PROVENANCE) return low;
+    if (low.indexOf("ud-2017") !== -1 || low.indexOf("ud_2017") !== -1) return "cosmo_sac_ud2017";
     if (low.indexOf("orca") !== -1) return "opencosmors_orca";
     return "cosmo_sac_vt2005";
   }
@@ -4709,8 +4715,8 @@
         ? esc(w.extracellular_sugar_name) + " (" + fmtNum(w.extracellular_sugar_pct, 1) + "%)"
         : "-";
       const lngTip = isNum(w.ternary_ge_rt_253k)
-        ? ' title="' + esc("Mixture COSMO-SAC G^E/RT (253.15 K) = " + Number(w.ternary_ge_rt_253k).toFixed(4)) + '"'
-        : "";
+        ? ' title="' + esc("COSMO-SAC (253.15 K, supercooled-liquid reference) G^E/RT = " + Number(w.ternary_ge_rt_253k).toFixed(4)) + '"'
+        : ' title="COSMO-SAC (253.15 K, supercooled-liquid reference)"';
       const lngCell = isNum(w.solute_ln_gamma_253k)
         ? "<span" + lngTip + ">" + esc(Number(w.solute_ln_gamma_253k).toFixed(3)) + "</span>"
         : missingHtml("One or more solutes in this recipe await an ORCA or VT-2005 sigma profile.");

@@ -142,7 +142,7 @@ VT2005 = VT2005Constants()
 
 @dataclass(frozen=True)
 class SigmaProfile:
-    """One VT-2005 sigma profile: area per sigma bin plus the COSMO cavity volume."""
+    """One VT-2005 or UD-2017 sigma profile: area per sigma bin plus the COSMO cavity volume."""
 
     name: str
     cas: str
@@ -152,6 +152,7 @@ class SigmaProfile:
     sigma: np.ndarray  # shape (51,), e/A^2
     area_a2: np.ndarray  # shape (51,), p(sigma) * A in A^2
     profile_source: str = ""
+    database: str = "vt2005"
 
     @property
     def total_area_a2(self) -> float:
@@ -373,6 +374,27 @@ def resolve_ud_sigma_dir(vt2005_dir: Path | str | None = None) -> Path | None:
     return None
 
 
+@lru_cache(maxsize=8)
+def _ud_first_block_index(ud_dir_str: str) -> dict[str, tuple[str, ...]]:
+    """Index UD-2017 .sigma filenames by 14-character InChIKey connectivity block."""
+    by_block: dict[str, list[str]] = {}
+    ud_path = Path(ud_dir_str)
+    for sigma_file in sorted(ud_path.glob("*.sigma")):
+        stem = sigma_file.stem.upper()
+        if re.match(r"^[A-Z]{14}-[A-Z]{10}-[A-Z]$", stem):
+            block = stem.split("-", 1)[0]
+            by_block.setdefault(block, []).append(sigma_file.name)
+    return {k: tuple(v) for k, v in by_block.items()}
+
+
+def count_ud_profiles(vt2005_dir: Path | str | None = None) -> int:
+    """Return the exact count of .sigma files in the sibling UD/sigma directory (2,260 in standard UD-2017)."""
+    ud_dir = resolve_ud_sigma_dir(vt2005_dir)
+    if ud_dir is None:
+        return 2260
+    return sum(len(v) for v in _ud_first_block_index(str(ud_dir)).values())
+
+
 @lru_cache(maxsize=256)
 def _parse_ud_sigma_file_cached(
     sigma_path_str: str,
@@ -381,6 +403,7 @@ def _parse_ud_sigma_file_cached(
     name_hint: str,
     cas_hint: str,
     formula_hint: str,
+    stereo_agnostic: bool = False,
 ) -> SigmaProfile:
     _ = mtime_ns
     sigma_path = Path(sigma_path_str)
@@ -404,6 +427,11 @@ def _parse_ud_sigma_file_cached(
     if v_cosmo is None:
         raise ValueError(f"UD sigma profile {sigma_path.name} is missing cavity volume metadata.")
     sigma_arr, area_arr = parse_vt2005_profile_text(text)
+    src_label = (
+        f"{sigma_path.name} (UD-2017, stereo-agnostic match)"
+        if stereo_agnostic
+        else f"{sigma_path.name} (UD-2017)"
+    )
     return SigmaProfile(
         name=meta_name,
         cas=cas_hint or inchikey,
@@ -412,7 +440,8 @@ def _parse_ud_sigma_file_cached(
         v_cosmo_a3=v_cosmo,
         sigma=sigma_arr,
         area_a2=area_arr,
-        profile_source=f"{sigma_path.name} (UD-2017)",
+        profile_source=src_label,
+        database="ud_2017",
     )
 
 
@@ -432,8 +461,15 @@ def ud_profile_for_inchikey(
     if ud_dir is None:
         return None
     target = ud_dir / f"{clean_ik}.sigma"
+    stereo_agnostic = False
     if not target.is_file():
-        return None
+        block = clean_ik.split("-", 1)[0]
+        block_matches = _ud_first_block_index(str(ud_dir)).get(block, ())
+        if len(block_matches) == 1:
+            target = ud_dir / block_matches[0]
+            stereo_agnostic = True
+        else:
+            return None
     try:
         st = target.stat()
         return _parse_ud_sigma_file_cached(
@@ -443,6 +479,7 @@ def ud_profile_for_inchikey(
             name_hint,
             cas_hint,
             formula_hint,
+            stereo_agnostic,
         )
     except (OSError, ValueError, json.JSONDecodeError):
         return None

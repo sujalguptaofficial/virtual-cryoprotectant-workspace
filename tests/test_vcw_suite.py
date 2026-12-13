@@ -349,7 +349,10 @@ def test_readme_ui_dom_contracts_and_stage2_upload_limits(
     assert s2.status_code == 200
     s2_body = s2.json()
     assert len(s2_body["sigma_grid"]) == 51
-    assert all(r["provenance"] in {"cosmo_sac_vt2005", "opencosmors_orca", "pending_external_qc"} for r in s2_body["records"])
+    assert all(
+        r["provenance"] in {"cosmo_sac_vt2005", "cosmo_sac_ud2017", "opencosmors_orca", "pending_external_qc"}
+        for r in s2_body["records"]
+    )
 
     s3 = client.post(
         "/api/pipeline/stage3",
@@ -507,10 +510,54 @@ def test_stage2_api_dual_acetamide_and_zero_orcacosmo_in_git(
     by_id = {r["catalog_id"]: r for r in s2.json()["records"]}
     acet = by_id["VCW_008"]
     if st.get("orcacosmo_available") and st["engines"]["opencosmors"]["available"]:
-        assert acet["provenance"] == "opencosmors_orca"
-        assert abs(float(acet["opencosmors_ln_gamma_298k"]) - (-0.237)) < 0.01
+        assert abs(float(acet["opencosmors_ln_gamma_298k"]) - (-0.549)) < 0.01
         if st["engines"]["cosmo_sac_vt2005"]["available"]:
             assert acet["cosmo_sac_ln_gamma_298k"] is not None
+            assert acet["headline_engine"] == "cosmo_sac_vt2005"
+        else:
+            assert acet["provenance"] == "opencosmors_orca"
+
+    # Phase 1 chemistry & CSV regression checks
+    r_semi = client.post(
+        "/api/pipeline/stage1",
+        json={"csv_text": "catalog_id;chemical_name;smiles\n;Formaldehyde;C=O\nF1;Formamide;NC=O\nF2;Formic acid;O=CO\nA1;Aziridine;C1CN1\nM1;Methyl acrylate;C=CC(=O)OC\nS1;Sodium acetate;CC(=O)O[Na]\n"},
+    )
+    assert r_semi.status_code == 200
+    semi_body = r_semi.json()
+    q_by_name = {q["chemical_name"]: (q["catalog_id"], q["reason_code"]) for q in semi_body["quarantined"]}
+    assert q_by_name["Formaldehyde"] == ("ROW_0001", "REACTIVE_ALDEHYDE")
+    assert q_by_name["Aziridine"][1] == "REACTIVE_AZIRIDINE"
+    assert q_by_name["Methyl acrylate"][1] == "REACTIVE_MICHAEL_ACCEPTOR"
+    assert q_by_name["Sodium acetate"][1] == "DISALLOWED_ELEMENT"
+    kept_names = {c["chemical_name"] for c in semi_body["candidates"]}
+    assert {"Formamide", "Formic acid"} <= kept_names
+
+    r_nosmi = client.post("/api/pipeline/stage1", json={"csv_text": "id,name\n1,DMSO\n"})
+    assert r_nosmi.status_code == 422
+    assert "smiles" in r_nosmi.json()["message"].lower()
+
+    r_huge_field = client.post("/api/pipeline/stage1", json={"csv_text": "name,smiles\n" + ("A" * 200000) + ",CS(C)=O\n"})
+    assert r_huge_field.status_code == 422
+
+    # Bogus CAS hint must NOT map 3-methoxy-1,2-propanediol to diethylene glycol, and UD stereo fallback works
+    if st["engines"]["cosmo_sac_vt2005"]["available"]:
+        r_cas = client.post(
+            "/api/pipeline/stage2",
+            json={
+                "candidates": [
+                    {"catalog_id": "M1", "chemical_name": "3-Methoxy-1,2-propanediol", "canonical_smiles": "COCC(O)CO", "cas_number": "111-46-6"},
+                    {"catalog_id": "S1", "chemical_name": "(S)-1,3-Butanediol", "canonical_smiles": "C[C@H](O)CCO"},
+                    {"catalog_id": "R1", "chemical_name": "(R)-1,3-Butanediol", "canonical_smiles": "C[C@@H](O)CCO"},
+                ]
+            },
+        )
+        assert r_cas.status_code == 200
+        cas_body = r_cas.json()
+        assert cas_body["records"][0]["status"] == "pending_external_qc"
+        assert any("111-46-6" in w for w in cas_body["warnings"])
+        assert cas_body["records"][1]["status"] == "cosmo_sac_ud2017"
+        assert cas_body["records"][2]["status"] == "cosmo_sac_ud2017"
+        assert "stereo-agnostic match" in (cas_body["records"][2]["profile_source"] or "")
 
 
 def test_css_uniform_fraunces_typography_and_frosted_glass_surfaces() -> None:

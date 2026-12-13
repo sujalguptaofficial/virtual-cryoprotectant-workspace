@@ -26,6 +26,7 @@ class DataOrigin(str, Enum):
     pending_external_qc = "pending_external_qc"
     model_prediction = "model_prediction"
     cosmo_sac_vt2005 = "cosmo_sac_vt2005"
+    cosmo_sac_ud2017 = "cosmo_sac_ud2017"
     opencosmors_orca = "opencosmors_orca"
     display_placement_not_md = "display_placement_not_md"
     gromacs_solvate = "gromacs_solvate"
@@ -204,9 +205,10 @@ class SolvationRecord(BaseModel):
     canonical_smiles: str
     cryo_role: str = "penetrating_solute"
     # Engine that produced the headline ln(gamma) values; null numbers when pending_external_qc
-    status: Literal["cosmo_sac_vt2005", "opencosmors_orca", "pending_external_qc"]
-    provenance: Literal["cosmo_sac_vt2005", "opencosmors_orca", "pending_external_qc"]
+    status: Literal["cosmo_sac_vt2005", "cosmo_sac_ud2017", "opencosmors_orca", "pending_external_qc"]
+    provenance: Literal["cosmo_sac_vt2005", "cosmo_sac_ud2017", "opencosmors_orca", "pending_external_qc"]
     data_origin: DataOrigin
+    headline_engine: Literal["cosmo_sac_vt2005", "cosmo_sac_ud2017", "opencosmors_orca"] | None = None
     ln_gamma_engine: str | None = None
     profile_source: str | None = None
     sigma_profile_source: str | None = None
@@ -247,8 +249,9 @@ class TernaryCocktailRecord(BaseModel):
     amide_modulator_wt_pct: float = Field(gt=0.0, lt=100.0)
     water_wt_pct: float = Field(gt=0.0, lt=100.0)
     mole_fractions: list[float] = Field(default_factory=list)
-    status: Literal["cosmo_sac_vt2005", "opencosmors_orca", "pending_external_qc"]
-    provenance: Literal["cosmo_sac_vt2005", "opencosmors_orca", "pending_external_qc"]
+    status: Literal["cosmo_sac_vt2005", "cosmo_sac_ud2017", "opencosmors_orca", "pending_external_qc"]
+    provenance: Literal["cosmo_sac_vt2005", "cosmo_sac_ud2017", "opencosmors_orca", "pending_external_qc"]
+    engine: Literal["cosmo_sac_vt2005", "cosmo_sac_ud2017", "opencosmors_orca"] | None = None
     ln_gamma_cpa_253k: float | None = None
     ln_gamma_amide_253k: float | None = None
     ln_gamma_water_253k: float | None = None
