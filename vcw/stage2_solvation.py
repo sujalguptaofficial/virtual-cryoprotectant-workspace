@@ -30,6 +30,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = resolve_data_dir(PACKAGE_ROOT)
 DEFAULT_USER_ORCACOSMO_DIR = Path.home() / ".vcw_local" / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
 DEFAULT_SANDBOX_ORCACOSMO_DIR = PACKAGE_ROOT.parent / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
+DEFAULT_USER_ORCA_GENERATED_CACHE_DIR = Path.home() / ".vcw_local" / "orca_generated_cache"
 
 # Bohr-to-Angstrom conversion factor (CODATA 2018)
 ANGSTROM_PER_BOHR = 0.529177210903
@@ -67,7 +68,7 @@ def _find_orca_binary() -> str | None:
             home / "miniconda3" / "bin" / "orca",
         ]
     )
-    for search_root in (Path("/Applications"), Path("/opt"), home, home / "Downloads"):
+    for search_root in (Path("/Applications"), Path("/opt"), home / "Library", home / ".vcw_local", home, home / "Downloads"):
         if search_root.is_dir():
             for orca_dir in sorted(search_root.glob("ORCA*"), reverse=True) + sorted(search_root.glob("orca*"), reverse=True):
                 if orca_dir.is_dir():
@@ -867,7 +868,7 @@ def _assemble_orcacosmo_from_orca_run(
     if cpcm_corr_path is not None and cpcm_corr_path.is_file():
         corr_text = cpcm_corr_path.read_text(encoding="utf-8", errors="replace").strip()
         if corr_text:
-            blocks.extend(["", sep, "#COSMO_corrected", corr_text])
+            blocks.extend(["", sep, "#CPCM_corrected", corr_text])
 
     xyz_block = f"{len(xyz_atoms)}\n\n" + "\n".join(
         f"{el} {x_v:.8f} {y_v:.8f} {z_v:.8f}" for el, x_v, y_v, z_v in xyz_atoms
@@ -972,10 +973,9 @@ def _build_orca6_cpcm_input(catalog_id: str, chemical_name: str, canonical_smile
         [
             "# Virtual Cryoprotectant Workspace: ORCA 6 CPCM input (openCOSMORS24a radii)",
             f"# Compound: {chemical_name} ({catalog_id}) | Canonical SMILES: {canonical_smiles}",
-            "# Geometry: RDKit ETKDGv3 + MMFF94. Optimize first if you need a DFT geometry.",
+            "# Geometry: RDKit ETKDGv3 + MMFF94. '! CPCM' without a solvent name uses an ideal conductor (epsilon = infinity).",
             "! DFT BP86 def2-TZVPD CPCM TightSCF",
             "%cpcm",
-            "  epsilon infinity",
             "  smd false",
             *radii_lines,
             f"  cut_area {_OPENCOSMORS_CUT_AREA_BOHR2:.9f}",
@@ -1129,6 +1129,18 @@ def evaluate_solvation_stage(
     orca_profiles: dict[str, list[dict[str, Any]]] = {}
     if env_dir is not None:
         orca_profiles = _scan_orcacosmo_dir_entries(env_dir)
+    use_gen_orca_cache = bool(
+        run_orca
+        and os.environ.get("VCW_ORCACOSMO_DIR") is None
+        and os.environ.get("VCW_DISABLE_ORCA_AUTODETECT") != "1"
+    )
+    if use_gen_orca_cache and DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir():
+        for gen_smi, gen_entries in _scan_orcacosmo_dir_entries(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR).items():
+            if gen_smi not in orca_profiles:
+                orca_profiles[gen_smi] = list(gen_entries)
+            else:
+                orca_profiles[gen_smi].extend(gen_entries)
+                orca_profiles[gen_smi].sort(key=_orca_entry_sort_key)
 
     from vcw.stage1_curation import _ALLOWED_ATOMIC_NUMS, normalize_dipolar_sulfoxides
 
@@ -1323,37 +1335,41 @@ def evaluate_solvation_stage(
                     "(common for non-volatile disaccharides and specialty cryoprotectant ether-diols; export the ORCA 6 .inp deck to compute its quantum surface)."
                 )
 
-            if run_orca and orca_bin and canonical_smiles not in orca_profiles:
+            has_cpcm_orca = any(
+                e.get("qc_level") == "CPCM" for e in orca_profiles.get(canonical_smiles, ())
+            )
+            if run_orca and orca_bin and not has_cpcm_orca:
                 try:
                     produced = _run_orca_for_profile(orca_bin, orca_filename, orca_deck, work_dir)
                 except (subprocess.TimeoutExpired, OSError) as exc:
                     produced = None
                     warnings_out.append(f"ORCA run for {cat_id} failed: {exc}")
                 if produced is not None:
-                    if env_dir is not None and env_dir.is_dir():
+                    if use_gen_orca_cache:
                         try:
-                            gen_cache_dir = env_dir / "vcw_generated"
-                            gen_cache_dir.mkdir(parents=True, exist_ok=True)
-                            shutil.copyfile(produced, gen_cache_dir / produced.name)
-                            _ORCACOSMO_DIR_CACHE.pop(str(env_dir.resolve()), None)
+                            DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                            cached_target = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / produced.name
+                            shutil.copyfile(produced, cached_target)
+                            _ORCACOSMO_DIR_CACHE.pop(str(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve()), None)
                         except OSError:
                             pass
                     try:
                         p_prod = _parse_orcacosmo_text(produced.read_text(encoding="utf-8", errors="replace"))
-                        prod_qc = _extract_qc_level(p_prod.get("method", ""))
+                        prod_qc = _extract_qc_level(p_prod.get("method", ""), p_prod.get("body_qc_level", ""))
                         prod_chg = p_prod.get("charge_set", "uncorrected")
                     except Exception:
                         prod_qc, prod_chg = "CPCM", "uncorrected"
-                    orca_profiles[canonical_smiles] = [
-                        {
-                            "path": produced,
-                            "label": produced.name,
-                            "qc_level": prod_qc,
-                            "charge_set": prod_chg,
-                            "depth": 0,
-                            "uploaded": True,
-                        }
-                    ]
+                    new_orca_entry = {
+                        "path": produced,
+                        "label": produced.name,
+                        "qc_level": prod_qc,
+                        "charge_set": prod_chg,
+                        "depth": 0,
+                        "uploaded": True,
+                    }
+                    bucket = orca_profiles.setdefault(canonical_smiles, [])
+                    bucket.append(new_orca_entry)
+                    bucket.sort(key=_orca_entry_sort_key)
                 else:
                     warnings_out.append(f"ORCA run for {cat_id} produced no .orcacosmo file.")
 

@@ -718,7 +718,7 @@ def _find_orca_executable() -> str | None:
             home_dir / "miniconda3" / "bin" / "orca",
         ]
     )
-    for search_root in (Path("/Applications"), Path("/opt"), home_dir, home_dir / "Downloads"):
+    for search_root in (Path("/Applications"), Path("/opt"), home_dir / "Library", home_dir / ".vcw_local", home_dir, home_dir / "Downloads"):
         if search_root.is_dir():
             for app_orca in sorted(search_root.glob("ORCA*"), reverse=True) + sorted(search_root.glob("orca*"), reverse=True):
                 if app_orca.is_dir():
