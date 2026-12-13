@@ -26,3 +26,13 @@ data/vt2005_profiles/
 .DS_Store
 Thumbs.db
 .Rhistory
+
+# Environment secrets, editor folders, notebooks, logs, and coverage
+.env
+.env.*
+.ipynb_checkpoints/
+.idea/
+.vscode/
+*.log
+.coverage
+htmlcov/

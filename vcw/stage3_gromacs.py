@@ -1317,10 +1317,14 @@ def prepare_3d_solvation_stage(
         cat_id = str(cand.get("catalog_id") or f"CAND_{idx + 1:03d}")
         chem_name = str(cand.get("chemical_name") or cat_id)
         raw_smi = str(cand.get("canonical_smiles") or cand.get("smiles") or "").strip()
+        if len(raw_smi) > 500:
+            raise ValueError(f"SMILES length exceeds 500 characters for {cat_id}.")
 
         mol_2d = Chem.MolFromSmiles(raw_smi)
         if mol_2d is None:
             raise ValueError(f"Cannot build 3D conformer for invalid SMILES '{raw_smi}' ({cat_id}).")
+        if int(mol_2d.GetNumHeavyAtoms()) > 100:
+            raise ValueError(f"Molecule {cat_id} has {mol_2d.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
 
         canonical_smiles = Chem.MolToSmiles(mol_2d, canonical=True)
         mol_3d = Chem.AddHs(mol_2d)
@@ -1701,9 +1705,13 @@ def simulate_cocktail_md_box(
             smi_clean = known_name_to_smiles.get(str(raw_nm).strip().lower(), "")
         if not smi_clean:
             raise ValueError(f"Supply a valid SMILES for active cocktail component {raw_nm!r} ({slot_role}).")
+        if len(smi_clean) > 500:
+            raise ValueError(f"SMILES length exceeds 500 characters for {slot_role}.")
         mol_chk = Chem.MolFromSmiles(smi_clean)
         if mol_chk is None or mol_chk.GetNumAtoms() == 0:
             raise ValueError(f"Invalid SMILES {smi_clean!r} for {slot_role}.")
+        if int(mol_chk.GetNumHeavyAtoms()) > 100:
+            raise ValueError(f"Molecule {raw_nm!r} has {mol_chk.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
         can_smi = Chem.MolToSmiles(mol_chk, canonical=True)
         if can_smi in seen_smiles:
             raise ValueError(f"Duplicate active solute {raw_nm!r} ({can_smi}); combine duplicate wt% into one slot.")

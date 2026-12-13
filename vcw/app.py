@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import html
 import importlib
@@ -46,7 +47,7 @@ except (ModuleNotFoundError, ImportError):
 
     class Stage1FilterRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
-        csv_text: str | None = None
+        csv_text: str | None = Field(default=None, max_length=2_000_000)
         max_penetrating_mw: float = Field(default=180.0, gt=20.0, le=500.0)
         max_penetrating_logp: float = Field(default=0.5, ge=-10.0, le=5.0)
         min_h_bonds: int = Field(default=1, ge=0, le=20)
@@ -54,7 +55,7 @@ except (ModuleNotFoundError, ImportError):
 
     class Stage2SolvationRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
-        candidates: list[dict[str, Any]] | None = None
+        candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
         temps_k: list[float] = Field(default_factory=lambda: [298.15, 253.15])
         solute_mole_fraction: float = Field(default=0.20, gt=0.0, lt=1.0)
         ternary_cpa_wt_pct: float = Field(default=30.0, gt=0.0, lt=90.0)
@@ -66,7 +67,7 @@ except (ModuleNotFoundError, ImportError):
 
     class Stage3PrepRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
-        candidates: list[dict[str, Any]] | None = None
+        candidates: list[dict[str, Any]] | None = Field(default=None, max_length=100)
         run_gmx_solvate: bool = False
         run_gmx_em: bool = True
         box_nm: float = Field(default=3.0, ge=2.0, le=8.0)
@@ -87,13 +88,13 @@ except (ModuleNotFoundError, ImportError):
         temp_k: float = Field(default=253.15, ge=180.0, le=340.0)
         npt_steps: int = Field(default=100, ge=0, le=2500)
         run_gmx_md: bool = True
-        candidates: list[dict[str, Any]] | None = None
+        candidates: list[dict[str, Any]] | None = Field(default=None, max_length=100)
 
     class Stage4ActiveLearningRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
-        candidates: list[dict[str, Any]] | None = None
+        candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
         solvation_records: list[dict[str, Any]] | None = None
-        uploaded_plate_csv: str | None = None
+        uploaded_plate_csv: str | None = Field(default=None, max_length=2_000_000)
         exploration_beta: float = Field(default=1.2, ge=0.0, le=5.0)
         viability_floor_pct: float = Field(default=70.0, ge=0.0, le=100.0)
 
@@ -109,9 +110,9 @@ except (ModuleNotFoundError, ImportError):
         extracellular_sugar_smiles: str = Field(default="", max_length=500)
         extracellular_sugar_pct: float = Field(default=0.0, ge=0.0, le=100.0)
         water_pct: float | None = Field(default=None, ge=0.0, le=100.0)
-        candidates: list[dict[str, Any]] | None = None
+        candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
         solvation_records: list[dict[str, Any]] | None = None
-        uploaded_plate_csv: str | None = None
+        uploaded_plate_csv: str | None = Field(default=None, max_length=2_000_000)
         exploration_beta: float = Field(default=1.2, ge=0.0, le=5.0)
         viability_floor_pct: float = Field(default=70.0, ge=0.0, le=100.0)
 from vcw.system_preflight import (
@@ -120,6 +121,7 @@ from vcw.system_preflight import (
     WORKSPACE_ROOT,
     PreflightMonitor,
     VCWAPIError,
+    _split_host_header,
     build_engine_install_commands,
     build_file_restore_commands,
     is_share_mode,
@@ -128,6 +130,27 @@ from vcw.system_preflight import (
     resolve_workspace_file,
     validate_same_origin_request,
 )
+
+DEFAULT_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' data: blob:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "frame-ancestors 'none'"
+)
+FALLBACK_503_CSP = (
+    "default-src 'none'; "
+    "script-src 'unsafe-inline'; "
+    "style-src 'unsafe-inline'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "frame-ancestors 'none'"
+)
+ALLOWED_LOCAL_HOST_HEADERS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
 
 STATIC_DIR = WORKSPACE_ROOT / "vcw" / "static"
 DATA_DIR = resolve_data_dir(WORKSPACE_ROOT)
@@ -836,18 +859,40 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
         return cached
 
     get_monitor()
+    remote_exec_semaphore = asyncio.Semaphore(2)
+
+    def _apply_security_headers(response: Response) -> Response:
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Content-Security-Policy", DEFAULT_CSP)
+        return response
 
     @app.middleware("http")
     async def _enforce_same_origin_on_mutations(request: Request, call_next: Callable[..., Any]) -> Response:
+        host_name, host_port = _split_host_header(request.headers.get("host", ""))
+        port_ok = host_port is None or host_port.isdigit()
+        host_allowed = port_ok and (
+            host_name in ALLOWED_LOCAL_HOST_HEADERS
+            or (
+                is_share_mode()
+                and host_name.endswith(".trycloudflare.com")
+                and len(host_name) > len(".trycloudflare.com")
+            )
+        )
+        if not host_allowed:
+            return _apply_security_headers(JSONResponse(status_code=400, content={"detail": "HOST_NOT_ALLOWED"}))
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             try:
                 validate_same_origin_request(request)
             except VCWAPIError as exc:
-                return JSONResponse(status_code=exc.status_code, content=exc.payload, headers=exc.headers or None)
+                return _apply_security_headers(
+                    JSONResponse(status_code=exc.status_code, content=exc.payload, headers=exc.headers or None)
+                )
         response = await call_next(request)
         if request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache"
-        return response
+        return _apply_security_headers(response)
 
     @app.exception_handler(VCWAPIError)
     async def _handle_vcw_error(_request: Request, exc: VCWAPIError) -> JSONResponse:
@@ -924,6 +969,9 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             )
 
         try:
+            if not localhost:
+                async with remote_exec_semaphore:
+                    return await run_in_threadpool(func, **kwargs)
             return await run_in_threadpool(func, **kwargs)
         except (ModuleNotFoundError, ImportError) as exc:
             report = monitor.evaluate(localhost=localhost, check_imports=True)
@@ -1016,6 +1064,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             "style='padding:8px 16px;border-radius:999px;border:1px solid #141414;background:#141414;color:#ffffff;cursor:pointer;font-family:inherit;'>Reload workspace</button>"
             "</div></div></body></html>",
             status_code=503,
+            headers={"Content-Security-Policy": FALLBACK_503_CSP},
         )
 
     @app.get("/api/system/status")

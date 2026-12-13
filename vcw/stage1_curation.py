@@ -209,6 +209,19 @@ def curate_catalog_csv(
             )
             continue
 
+        if len(raw_smiles) > 500:
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles[:120] + "...",
+                None,
+                "TOO_LARGE",
+                f"SMILES length ({len(raw_smiles)} chars) exceeds 500-character safety cap.",
+                "VCW:MaxSmilesLength",
+            )
+            continue
+
         mol = Chem.MolFromSmiles(raw_smiles)
         if mol is None or mol.GetNumAtoms() == 0:
             record_quarantine(
@@ -220,6 +233,20 @@ def curate_catalog_csv(
                 "INVALID_SMILES",
                 "Unparseable or valence-corrupted SMILES token.",
                 "RDKit:MolFromSmiles",
+            )
+            continue
+
+        heavy_count = int(mol.GetNumHeavyAtoms())
+        if heavy_count > 100:
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                None,
+                "TOO_LARGE",
+                f"Heavy atom count ({heavy_count}) exceeds the 100 heavy-atom safety limit.",
+                "VCW:MaxHeavyAtoms",
             )
             continue
 

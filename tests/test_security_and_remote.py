@@ -94,7 +94,7 @@ def test_is_trusted_local_request_and_proxy_header_403_isolation(
         req = _build_starlette_request("127.0.0.1", "127.0.0.1:8765", {proxy_hdr: val})
         assert is_trusted_local_request(req) is False, f"{proxy_hdr} must mark request non-local"
 
-    ctx = make_isolated_app(tmp_path, monkeypatch)
+    ctx = make_isolated_app(tmp_path, monkeypatch, share_mode=True)
     client = TestClient(ctx.app)
 
     tunnel_header_cases = [
@@ -631,7 +631,7 @@ with tempfile.TemporaryDirectory() as td:
         assert stage2_solvation._find_orca_binary() == str(orca_exe)
 
     # 2. Remote --share tunnel requests must never trigger host gmx solvate or gmx mdrun on Stage 3
-    ctx = make_isolated_app(tmp_path, monkeypatch)
+    ctx = make_isolated_app(tmp_path, monkeypatch, share_mode=True)
     solvate_calls: list[str] = []
 
     def forbidden_solvate(**_kwargs: object) -> object:
@@ -756,3 +756,59 @@ with tempfile.TemporaryDirectory() as td:
             headers={"Content-Type": "application/json", "Origin": "http://127.0.0.1:8765"},
         )
         assert r_nan.status_code == 422, f"Expected 422 on {route_path} for {bad_json}, got {r_nan.status_code}"
+
+
+def test_host_allowlist_security_headers_and_input_size_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = make_isolated_app(tmp_path, monkeypatch, share_mode=False)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+
+    # 1. Host header allowlist blocks DNS rebinding and non-share trycloudflare hosts with 400
+    r_evil = client.get("/api/system/status", headers={"Host": "attacker.example:8765"})
+    assert r_evil.status_code == 400
+    assert r_evil.json()["detail"] == "HOST_NOT_ALLOWED"
+
+    r_cf_off = client.get("/api/system/status", headers={"Host": "demo.trycloudflare.com"})
+    assert r_cf_off.status_code == 400
+    assert r_cf_off.json()["detail"] == "HOST_NOT_ALLOWED"
+
+    monkeypatch.setenv("VCW_SHARE_MODE", "1")
+    r_cf_on = client.get("/api/system/status", headers={"Host": "demo.trycloudflare.com"})
+    assert r_cf_on.status_code == 200
+    assert r_cf_on.json()["is_localhost"] is False
+    r_evil_share = client.get("/api/system/status", headers={"Host": "attacker.example"})
+    assert r_evil_share.status_code == 400
+    monkeypatch.delenv("VCW_SHARE_MODE", raising=False)
+
+    # 2. Browser security headers & CSP present on HTML and API responses
+    r_home = client.get("/")
+    assert r_home.status_code == 200
+    assert r_home.headers.get("X-Frame-Options") == "DENY"
+    assert r_home.headers.get("X-Content-Type-Options") == "nosniff"
+    assert r_home.headers.get("Referrer-Policy") == "no-referrer"
+    csp = r_home.headers.get("Content-Security-Policy", "")
+    assert "script-src 'self'" in csp
+    assert "frame-ancestors 'none'" in csp
+
+    # 3. Input caps: candidate count limits, SMILES > 500 chars, > 100 heavy atoms
+    many_101 = [{"catalog_id": f"C{i}", "chemical_name": f"C{i}", "canonical_smiles": "CCO"} for i in range(101)]
+    many_501 = [{"catalog_id": f"C{i}", "chemical_name": f"C{i}", "canonical_smiles": "CCO"} for i in range(501)]
+    assert client.post("/api/pipeline/stage3", json={"candidates": many_101, "run_gmx_solvate": False}).status_code == 422
+    assert client.post("/api/pipeline/stage2", json={"candidates": many_501}).status_code == 422
+    assert client.post("/api/pipeline/stage4", json={"candidates": many_501}).status_code == 422
+
+    big_mol = [{"catalog_id": "BIG1", "chemical_name": "Huge alkane", "canonical_smiles": "C" * 120}]
+    assert client.post("/api/pipeline/stage2", json={"candidates": big_mol}).status_code == 422
+    assert client.post("/api/pipeline/stage3", json={"candidates": big_mol, "run_gmx_solvate": False}).status_code == 422
+    assert client.post("/api/pipeline/stage4", json={"candidates": big_mol}).status_code == 422
+
+    s1_big = client.post(
+        "/api/pipeline/stage1",
+        json={"csv_text": f"catalog_id,chemical_name,smiles\nB1,Huge,{'C' * 120}\nOK1,DMSO,CS(C)=O\n"},
+    )
+    assert s1_big.status_code == 200
+    s1_body = s1_big.json()
+    assert len(s1_body["candidates"]) == 1
+    assert s1_body["quarantined"][0]["reason_code"] == "TOO_LARGE"
+

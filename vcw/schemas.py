@@ -120,11 +120,24 @@ class Stage1FilterRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    csv_text: str | None = None
+    csv_text: str | None = Field(default=None, max_length=2_000_000)
     max_penetrating_mw: float = Field(default=180.0, gt=20.0, le=500.0)
     max_penetrating_logp: float = Field(default=0.5, ge=-10.0, le=5.0)
     min_h_bonds: int = Field(default=1, ge=0, le=20)
     max_extracellular_mw: float = Field(default=600.0, gt=100.0, le=2000.0)
+
+
+def _validate_candidate_smiles_lengths(candidates: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    if not candidates:
+        return candidates
+    for idx, cand in enumerate(candidates):
+        if not isinstance(cand, dict):
+            raise ValueError(f"Candidate entry at index {idx} must be a JSON object.")
+        for key in ("canonical_smiles", "smiles", "input_smiles"):
+            val = cand.get(key)
+            if val is not None and len(str(val)) > 500:
+                raise ValueError(f"Candidate at index {idx} has {key} longer than 500 characters.")
+    return candidates
 
 
 class CuratedCandidate(BaseModel):
@@ -171,7 +184,7 @@ class Stage2SolvationRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    candidates: list[dict[str, Any]] | None = None
+    candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
     temps_k: list[float] = Field(default_factory=lambda: [298.15, 253.15])
     solute_mole_fraction: float = Field(default=0.20, gt=0.0, lt=1.0)
     ternary_cpa_wt_pct: float = Field(default=30.0, gt=0.0, lt=90.0)
@@ -183,6 +196,11 @@ class Stage2SolvationRequest(BaseModel):
     uploaded_sigma_profiles: dict[str, str] | None = None
     # Experimental: run a local ORCA binary on the generated input deck (local requests only)
     run_orca: bool = False
+
+    @field_validator("candidates")
+    @classmethod
+    def _check_candidates(cls, value: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+        return _validate_candidate_smiles_lengths(value)
 
     @field_validator("temps_k")
     @classmethod
@@ -276,10 +294,15 @@ class Stage3PrepRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    candidates: list[dict[str, Any]] | None = None
+    candidates: list[dict[str, Any]] | None = Field(default=None, max_length=100)
     run_gmx_solvate: bool = False
     run_gmx_em: bool = True
     box_nm: float = Field(default=3.0, ge=2.0, le=8.0)
+
+    @field_validator("candidates")
+    @classmethod
+    def _check_candidates(cls, value: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+        return _validate_candidate_smiles_lengths(value)
 
 
 class Stage3CocktailMDRequest(BaseModel):
@@ -301,7 +324,12 @@ class Stage3CocktailMDRequest(BaseModel):
     temp_k: float = Field(default=253.15, ge=180.0, le=340.0)
     npt_steps: int = Field(default=100, ge=0, le=2500)
     run_gmx_md: bool = True
-    candidates: list[dict[str, Any]] | None = None
+    candidates: list[dict[str, Any]] | None = Field(default=None, max_length=100)
+
+    @field_validator("candidates")
+    @classmethod
+    def _check_candidates(cls, value: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+        return _validate_candidate_smiles_lengths(value)
 
 
 class Stage3ConformerRecord(BaseModel):
@@ -425,11 +453,16 @@ class Stage4ActiveLearningRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    candidates: list[dict[str, Any]] | None = None
+    candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
     solvation_records: list[dict[str, Any]] | None = None
-    uploaded_plate_csv: str | None = None
+    uploaded_plate_csv: str | None = Field(default=None, max_length=2_000_000)
     exploration_beta: float = Field(default=1.2, ge=0.0, le=5.0)
     viability_floor_pct: float = Field(default=70.0, ge=0.0, le=100.0)
+
+    @field_validator("candidates")
+    @classmethod
+    def _check_candidates(cls, value: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+        return _validate_candidate_smiles_lengths(value)
 
 
 class Stage4CustomMixRequest(BaseModel):
@@ -447,11 +480,16 @@ class Stage4CustomMixRequest(BaseModel):
     extracellular_sugar_smiles: str = Field(default="", max_length=500)
     extracellular_sugar_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     water_pct: float | None = Field(default=None, ge=0.0, le=100.0)
-    candidates: list[dict[str, Any]] | None = None
+    candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
     solvation_records: list[dict[str, Any]] | None = None
-    uploaded_plate_csv: str | None = None
+    uploaded_plate_csv: str | None = Field(default=None, max_length=2_000_000)
     exploration_beta: float = Field(default=1.2, ge=0.0, le=5.0)
     viability_floor_pct: float = Field(default=70.0, ge=0.0, le=100.0)
+
+    @field_validator("candidates")
+    @classmethod
+    def _check_candidates(cls, value: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+        return _validate_candidate_smiles_lengths(value)
 
 
 class PlateWellRecommendation(BaseModel):

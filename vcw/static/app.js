@@ -218,13 +218,17 @@
       const doc = new DOMParser().parseFromString(rawSvg, "image/svg+xml");
       const svgEl = doc.querySelector("svg");
       if (!svgEl) return "";
-      doc.querySelectorAll("script, foreignObject, iframe, object, embed").forEach(function (n) {
+      doc.querySelectorAll(
+        "script, foreignObject, iframe, object, embed, style, animate, set, animateTransform, animateMotion, use, a"
+      ).forEach(function (n) {
         n.remove();
       });
-      svgEl.querySelectorAll("*").forEach(function (el) {
-        Array.from(el.attributes).forEach(function (attr) {
+      [svgEl].concat(Array.from(svgEl.querySelectorAll("*"))).forEach(function (el) {
+        Array.from(el.attributes || []).forEach(function (attr) {
           const name = attr.name.toLowerCase();
-          if (name.startsWith("on") || (name.endsWith("href") && attr.value.trim().toLowerCase().startsWith("javascript:"))) {
+          const val = String(attr.value || "").trim();
+          const isHref = name === "href" || name === "xlink:href" || name.endsWith(":href");
+          if (name.startsWith("on") || name === "attributename" || (isHref && !val.startsWith("#"))) {
             el.removeAttribute(attr.name);
           }
         });

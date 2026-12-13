@@ -161,8 +161,13 @@ def _solute_descriptors(smiles: str) -> tuple[float, float, float, int]:
 def _resolve_smiles(name: str, explicit_smiles: str = "", *, strict: bool = False) -> str:
     """Resolve canonical SMILES from explicit input or known cryoprotectant names."""
     if explicit_smiles.strip():
-        mol = Chem.MolFromSmiles(explicit_smiles.strip())
+        clean_exp = explicit_smiles.strip()
+        if len(clean_exp) > 500:
+            raise ValueError(f"SMILES length exceeds 500 characters for solute {name!r}.")
+        mol = Chem.MolFromSmiles(clean_exp)
         if mol is not None and mol.GetNumAtoms() > 0:
+            if int(mol.GetNumHeavyAtoms()) > 100:
+                raise ValueError(f"Solute {name!r} has {mol.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
             return Chem.MolToSmiles(mol, canonical=True)
         if strict:
             raise ValueError(f"Invalid SMILES {explicit_smiles!r} for solute {name!r}.")
@@ -554,9 +559,13 @@ def _extract_solute_palettes(
         role = str(cand.get("cryo_role") or "penetrating_solute")
         if not name or not smi:
             continue
+        if len(smi) > 500:
+            raise ValueError(f"Candidate {name!r} SMILES exceeds 500 characters.")
         mol = Chem.MolFromSmiles(smi)
         if mol is None:
             continue
+        if int(mol.GetNumHeavyAtoms()) > 100:
+            raise ValueError(f"Candidate {name!r} has {mol.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
         can_smi = Chem.MolToSmiles(mol, canonical=True)
         if role == "extracellular_protectant":
             sugar_list.append((name, can_smi))
@@ -2210,9 +2219,13 @@ def score_custom_formulation(
             if pct_val <= 1e-6:
                 return "None", "", 0.0
         if smi_clean:
+            if len(smi_clean) > 500:
+                raise ValueError(f"SMILES length exceeds 500 characters for {label}.")
             mol = Chem.MolFromSmiles(smi_clean)
             if mol is None or mol.GetNumAtoms() == 0:
                 raise ValueError(f"Invalid SMILES {smi_clean!r} for {label}.")
+            if int(mol.GetNumHeavyAtoms()) > 100:
+                raise ValueError(f"Solute for {label} has {mol.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
             can_smi = Chem.MolToSmiles(mol, canonical=True)
         else:
             can_smi = candidate_smiles_by_name.get(name_clean.lower()) or _resolve_smiles(name_clean, "")

@@ -927,11 +927,15 @@ def evaluate_solvation_stage(
             cat_id = str(cand.get("catalog_id") or f"CAND_{idx + 1:03d}")
             chem_name = str(cand.get("chemical_name") or cat_id)
             raw_smi = str(cand.get("canonical_smiles") or cand.get("smiles") or "").strip()
+            if len(raw_smi) > 500:
+                raise ValueError(f"SMILES length exceeds 500 characters for {cat_id}.")
             cas_hint = str(cand.get("cas_number") or cand.get("cas") or "").strip() or None
             role = str(cand.get("cryo_role") or "penetrating_solute")
             mol = Chem.MolFromSmiles(raw_smi) if raw_smi else None
             if mol is None or mol.GetNumAtoms() == 0:
                 raise ValueError(f"Cannot evaluate solvation for invalid SMILES '{raw_smi}' ({cat_id}).")
+            if int(mol.GetNumHeavyAtoms()) > 100:
+                raise ValueError(f"Molecule {cat_id} has {mol.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
             canonical_smiles = Chem.MolToSmiles(mol, canonical=True)
             mol_ik = Chem.MolToInchiKey(mol) or ""
             orca_filename, orca_deck = _build_orca6_cpcm_input(cat_id, chem_name, canonical_smiles)
