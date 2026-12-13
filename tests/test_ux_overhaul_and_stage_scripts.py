@@ -2388,6 +2388,278 @@ def test_phase5_os_specific_paths_drawer_reset_and_ui_labels(tmp_path: Path) -> 
     assert 'state.activeDrawerView = "live";' in drawer_block
 
 
+def test_stage2_orca_progress_button_and_auto_clearing_live_strip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = make_isolated_app(tmp_path, monkeypatch)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+
+    # 1. Remote tunnel visitors are blocked with 403 ORCA_LOCAL_ONLY on per-molecule ORCA endpoint
+    r_remote = client.post(
+        "/api/pipeline/stage2/run-orca-one",
+        json={"catalog_id": "C_09", "chemical_name": "3-Methoxy-1,2-propanediol", "canonical_smiles": "COCC(O)CO"},
+        headers={"X-Forwarded-For": "203.0.113.42"},
+    )
+    assert r_remote.status_code == 403
+    assert r_remote.json()["detail"] == "ORCA_LOCAL_ONLY"
+
+    # 2. Local malformed / ionic solutes are rejected with 422 INVALID_SOLUTE
+    r_ion = client.post(
+        "/api/pipeline/stage2/run-orca-one",
+        json={"catalog_id": "BAD", "chemical_name": "Salt", "canonical_smiles": "[Na+].[Cl-]"},
+    )
+    assert r_ion.status_code == 422
+    assert r_ion.json()["detail"] == "INVALID_SOLUTE"
+
+    # 3. Runtime ORCA failure returns 409 ORCA_EXECUTION_FAILED (never 503 preflight-modal hijack)
+    import vcw.stage2_solvation as s2_mod
+
+    monkeypatch.setattr(s2_mod, "_find_orca_binary", lambda: None)
+    r_missing_bin = client.post(
+        "/api/pipeline/stage2/run-orca-one",
+        json={"catalog_id": "C_09", "chemical_name": "3-Methoxy-1,2-propanediol", "canonical_smiles": "COCC(O)CO"},
+    )
+    assert r_missing_bin.status_code == 409
+    assert r_missing_bin.json()["detail"] == "ORCA_EXECUTION_FAILED"
+
+    # 4. When no CPCM water reference exists yet in VCW_ORCACOSMO_DIR, run_single_orca_profile solves water ("O") first
+    empty_orca_dir = tmp_path / "fresh_orca_cache"
+    empty_orca_dir.mkdir()
+    monkeypatch.setenv("VCW_ORCACOSMO_DIR", str(empty_orca_dir))
+    monkeypatch.setattr(s2_mod, "_find_orca_binary", lambda: "/usr/local/bin/orca")
+    orca_invocations: list[str] = []
+
+    def _fake_orca_run(_bin: str, inp_filename: str, _inp_text: str, out_dir: Path, timeout_s: int = 3600) -> Path:
+        orca_invocations.append(inp_filename)
+        out_p = out_dir / f"{Path(inp_filename).stem}.orcacosmo"
+        out_p.write_text("placeholder", encoding="utf-8")
+        return out_p
+
+    monkeypatch.setattr(s2_mod, "_run_orca_for_profile", _fake_orca_run)
+    r_auto_wat = client.post(
+        "/api/pipeline/stage2/run-orca-one",
+        json={"catalog_id": "C_09", "chemical_name": "3-Methoxy-1,2-propanediol", "canonical_smiles": "COCC(O)CO"},
+    )
+    assert r_auto_wat.status_code == 200
+    assert orca_invocations == ["h2o_solvent_orca6_cpcm.inp", "c_09_orca6_cpcm.inp"]
+    assert (empty_orca_dir / "h2o_solvent_orca6_cpcm.orcacosmo").is_file()
+    assert (empty_orca_dir / "c_09_orca6_cpcm.orcacosmo").is_file()
+
+    # 5. Frontend VM verification of Stage-2-gated ORCA button, live % + status strip, and auto-removal on finish
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+    vm_script = """
+    const fs = require("fs");
+    const vm = require("vm");
+    const html = fs.readFileSync("vcw/static/index.html", "utf8");
+    const rawJs = fs.readFileSync("vcw/static/app.js", "utf8");
+    const js = rawJs.replace(/\\}\\)\\(\\);\\s*$/, "globalThis.__buildLive = buildLiveStagePythonScript;\\n})();");
+
+    const elements = {};
+    function makeClassList(el) {
+      const set = new Set((el.className || "").split(/\\s+/).filter(Boolean));
+      function sync() { el.className = Array.from(set).join(" "); }
+      return {
+        add(c) { set.add(c); sync(); },
+        remove(c) { set.delete(c); sync(); },
+        toggle(c, force) {
+          const next = force === undefined ? !set.has(c) : Boolean(force);
+          if (next) set.add(c); else set.delete(c);
+          sync();
+          return next;
+        },
+        contains(c) { return set.has(c); }
+      };
+    }
+    function makeEl(id) {
+      const el = {
+        id,
+        hidden: id === "btn-stage2-run-orca" || id === "s2-orca-live-progress" || id.endsWith("-modal"),
+        disabled: id === "btn-stage2-run-orca" || id === "btn-next-stage3",
+        value: "",
+        checked: false,
+        textContent: "",
+        innerHTML: "",
+        title: "",
+        className: "",
+        style: { width: "0%", setProperty(){}, getPropertyValue(){ return ""; } },
+        dataset: {},
+        options: [],
+        listeners: {},
+        addEventListener(ev, fn) { this.listeners[ev] = fn; },
+        click() { if (!this.disabled && this.listeners.click) return this.listeners.click({ preventDefault(){}, stopPropagation(){}, target: this }); },
+        setAttribute(){},
+        getAttribute(){ return ""; },
+        getBoundingClientRect(){ return { width: 640, height: 64, left: 0, top: 0 }; },
+        getContext(){
+          return new Proxy({}, { get: () => () => ({ addColorStop(){}, width: 20 }) });
+        },
+        querySelector(){ return makeEl(""); },
+        querySelectorAll(){ return []; },
+        appendChild(){},
+        remove(){}
+      };
+      el.classList = makeClassList(el);
+      return el;
+    }
+    for (const m of html.matchAll(/\\bid="([^"]+)"/g)) {
+      elements[m[1]] = makeEl(m[1]);
+    }
+
+    const s1Candidates = [
+      { catalog_id: "C_08", chemical_name: "Acetamide", canonical_smiles: "CC(N)=O", cryo_role: "penetrating_solute", mw: 59.1, logp: -1.1, tpsa: 43.1, hbd: 1, hba: 1, svg_2d: "" },
+      { catalog_id: "C_09", chemical_name: "3-Methoxy-1,2-propanediol", canonical_smiles: "COCC(O)CO", cryo_role: "penetrating_solute", mw: 106.1, logp: -0.9, tpsa: 49.7, hbd: 2, hba: 3, svg_2d: "" }
+    ];
+    const initialS2 = {
+      records: [
+        {
+          catalog_id: "C_08", chemical_name: "Acetamide", canonical_smiles: "CC(N)=O", status: "cosmo_sac_vt2005", provenance: "cosmo_sac_vt2005",
+          headline_engine: "cosmo_sac_vt2005", hbd_area_a2: 10.5, nonpolar_area_a2: 69.5, hba_area_a2: 17.2,
+          sigma_profile: new Array(51).fill(1.0), cosmo_sac_ln_gamma_298k: -0.093, cosmo_sac_ln_gamma_253k: -0.156,
+          opencosmors_ln_gamma_298k: -0.549, opencosmors_ln_gamma_253k: -0.943, opencosmors: { available: true, qc_level: "COSMO" },
+          orca_inp_content: "! DFT BP86 def2-TZVPD CPCM"
+        },
+        {
+          catalog_id: "C_09", chemical_name: "3-Methoxy-1,2-propanediol", canonical_smiles: "COCC(O)CO", status: "pending_external_qc", provenance: "pending_external_qc",
+          headline_engine: null, hbd_area_a2: null, nonpolar_area_a2: null, hba_area_a2: null,
+          sigma_profile: null, cosmo_sac_ln_gamma_298k: null, cosmo_sac_ln_gamma_253k: null,
+          opencosmors_ln_gamma_298k: null, opencosmors_ln_gamma_253k: null, opencosmors: { available: false },
+          orca_inp_content: "! DFT BP86 def2-TZVPD CPCM"
+        }
+      ],
+      water_sigma_profile: new Array(51).fill(0.5),
+      ternary_cocktails: [{ cocktail_id: "TERN_001", penetrating_cpa_name: "3-Methoxy-1,2-propanediol", amide_modulator_name: "Acetamide", status: "pending_external_qc" }],
+      summary: { ternary_verified_count: 0, ternary_cocktails_evaluated: 1 }
+    };
+    const finalS2 = {
+      records: [
+        {
+          catalog_id: "C_08", chemical_name: "Acetamide", canonical_smiles: "CC(N)=O", status: "cosmo_sac_vt2005", provenance: "cosmo_sac_vt2005",
+          headline_engine: "cosmo_sac_vt2005", hbd_area_a2: 10.5, nonpolar_area_a2: 69.5, hba_area_a2: 17.2,
+          sigma_profile: new Array(51).fill(1.0), cosmo_sac_ln_gamma_298k: -0.093, cosmo_sac_ln_gamma_253k: -0.156,
+          opencosmors_ln_gamma_298k: -0.549, opencosmors_ln_gamma_253k: -0.943, opencosmors: { available: true, qc_level: "CPCM" },
+          orca_inp_content: "! DFT BP86 def2-TZVPD CPCM"
+        },
+        {
+          catalog_id: "C_09", chemical_name: "3-Methoxy-1,2-propanediol", canonical_smiles: "COCC(O)CO", status: "opencosmors_orca", provenance: "opencosmors_orca",
+          headline_engine: "opencosmors_orca", hbd_area_a2: 9.8, nonpolar_area_a2: 117.7, hba_area_a2: 24.6,
+          sigma_profile: new Array(51).fill(1.2), cosmo_sac_ln_gamma_298k: null, cosmo_sac_ln_gamma_253k: null,
+          opencosmors_ln_gamma_298k: 0.312, opencosmors_ln_gamma_253k: 0.076, opencosmors: { available: true, qc_level: "CPCM" },
+          orca_inp_content: "! DFT BP86 def2-TZVPD CPCM"
+        }
+      ],
+      water_sigma_profile: new Array(51).fill(0.5),
+      ternary_cocktails: [{
+        cocktail_id: "TERN_001", penetrating_cpa_name: "3-Methoxy-1,2-propanediol", amide_modulator_name: "Acetamide",
+        status: "opencosmors_orca", engine: "opencosmors_orca", ln_gamma_cpa_253k: 0.42, ln_gamma_amide_253k: -0.35,
+        water_activity_253k: 0.81, excess_gibbs_ge_rt_253k: 0.02, synergy_delta_lng_cpa_253k: 0.09
+      }],
+      summary: { ternary_verified_count: 1, ternary_cocktails_evaluated: 1 }
+    };
+
+    const observedDuringOrca = [];
+    const orcaOneCalls = [];
+
+    const sandbox = {
+      console, setImmediate,
+      Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Date, RegExp, Error, Promise,
+      parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      requestAnimationFrame: () => 1,
+      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      location: { host: "127.0.0.1:8765", protocol: "http:", href: "http://127.0.0.1:8765/" },
+      navigator: { clipboard: { writeText: async () => {} }, platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" },
+      window: { devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900, scrollTo(){}, matchMedia: () => ({ matches: true }), addEventListener(){} },
+      document: {
+        documentElement: makeEl("html"),
+        body: makeEl("body"),
+        getElementById: (id) => (elements[id] = elements[id] || makeEl(id)),
+        createElement: (tag) => makeEl(tag),
+        createElementNS: (_ns, tag) => makeEl(tag),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {}
+      },
+      fetch: async (url, opts) => {
+        const u = String(url);
+        const body = opts && opts.body ? JSON.parse(opts.body) : {};
+        const mkResp = (obj) => ({
+          ok: true,
+          status: 200,
+          headers: { get: () => "application/json" },
+          json: async () => obj
+        });
+        if (u.startsWith("/api/system/status")) {
+          return mkResp({
+            server_boot_id: "b1", is_localhost: true, rdkit_available: true, lightgbm_available: true,
+            vt2005_available: true, gromacs_available: true, opencosmors_available: true,
+            water_orcacosmo_available: true, orca_available: true, orca_mode: "binary_ready",
+            preflight: { ready_to_work: true, verified: true }, engines: {}
+          });
+        }
+        if (u.startsWith("/api/demo-data")) {
+          return mkResp({ vendor_catalog_csv: "catalog_id,chemical_name,smiles\\nC_08,Acetamide,CC(N)=O\\n" });
+        }
+        if (u === "/api/pipeline/stage1") {
+          return mkResp({ candidates: s1Candidates, quarantined: [], summary: {} });
+        }
+        if (u === "/api/pipeline/stage2/run-orca-one") {
+          orcaOneCalls.push(body.canonical_smiles);
+          observedDuringOrca.push({
+            progressHidden: elements["s2-orca-live-progress"].hidden,
+            headline: elements["s2-orca-live-headline"].textContent,
+            pct: elements["s2-orca-live-pct"].textContent,
+            btnLabel: elements["s2-orca-btn-label"].textContent,
+            nextDisabled: elements["btn-next-stage3"].disabled
+          });
+          return mkResp({ status: "ok", cached: false });
+        }
+        if (u === "/api/pipeline/stage2") {
+          return mkResp(body.run_orca ? finalS2 : initialS2);
+        }
+        return mkResp({});
+      }
+    };
+    sandbox.window.document = sandbox.document;
+    vm.runInNewContext(js, sandbox);
+
+    (async () => {
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+
+      // Before Stage 2 runs: ORCA button is visible on localhost, disabled, and live progress strip is hidden
+      if (elements["btn-stage2-run-orca"].hidden !== false) process.exit(11);
+      if (elements["btn-stage2-run-orca"].disabled !== true) process.exit(12);
+      if (elements["s2-orca-live-progress"].hidden !== true) process.exit(13);
+
+      // Run Stage 1 + Stage 2 (fast cached databases): Move to Stage 3 stays enabled AND Run ORCA locally unlocks!
+      await elements["btn-run-stage2"].click();
+      if (elements["btn-next-stage3"].disabled !== false) process.exit(14);
+      if (elements["btn-stage2-run-orca"].disabled !== false) process.exit(15);
+      if (sandbox.__buildLive("stage2").includes("RUN_ORCA_LOCALLY = True")) process.exit(16);
+
+      // Click Run ORCA locally: progresses molecule-by-molecule with visible live indicator, then removes indicator at 100%
+      await elements["btn-stage2-run-orca"].click();
+      if (orcaOneCalls.length !== 2) process.exit(17);
+      if (!observedDuringOrca.every((s) => s.progressHidden === false && s.nextDisabled === true && s.btnLabel.includes("Running ORCA..."))) {
+        process.exit(18);
+      }
+      if (!observedDuringOrca[1].headline.includes("3-Methoxy-1,2-propanediol")) process.exit(19);
+      if (elements["s2-orca-live-progress"].hidden !== true) process.exit(20);
+      if (elements["btn-next-stage3"].disabled !== false) process.exit(21);
+      if (elements["btn-stage2-run-orca"].disabled !== true) process.exit(22);
+      if (!elements["s2-orca-btn-label"].textContent.includes("ORCA 6 complete (2/2)")) process.exit(23);
+      if (!sandbox.__buildLive("stage2").includes("RUN_ORCA_LOCALLY = True")) process.exit(24);
+    })().catch((err) => { console.error(err); process.exit(99); });
+    """
+    proc = subprocess.run([node_bin, "-e", vm_script], cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=15)
+    assert proc.returncode == 0, f"Stage 2 ORCA progress button VM check failed (exit {proc.returncode}):\n{proc.stderr}"
+
+
+
 
 
 

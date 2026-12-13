@@ -252,6 +252,16 @@ class Stage2SolvationRequest(BaseModel):
         return self
 
 
+class Stage2OrcaSingleRequest(BaseModel):
+    """Parameters for running or loading a single local ORCA 6 CPCM profile during Stage 2."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    catalog_id: str = Field(default="CAND_001", min_length=1, max_length=80)
+    chemical_name: str = Field(default="Solute", min_length=1, max_length=160)
+    canonical_smiles: str = Field(..., min_length=1, max_length=500)
+
+
 class SolvationRecord(BaseModel):
     """Solvation and surface charge record for a single candidate."""
 

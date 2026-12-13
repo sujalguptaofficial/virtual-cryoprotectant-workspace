@@ -989,6 +989,104 @@ def _build_orca6_cpcm_input(catalog_id: str, chemical_name: str, canonical_smile
     return filename, deck
 
 
+def run_single_orca_profile(
+    catalog_id: str,
+    chemical_name: str,
+    canonical_smiles: str,
+    timeout_s: int = 3600,
+) -> dict[str, Any]:
+    """Run or reuse one local ORCA 6 CPCM quantum surface profile for step-by-step UI progress."""
+    import time
+    from vcw.stage1_curation import _ALLOWED_ATOMIC_NUMS, normalize_dipolar_sulfoxides
+
+    cat_id = re.sub(r"[\r\n]+", " ", str(catalog_id or "CAND_001")).strip() or "CAND_001"
+    chem_name = re.sub(r"[\r\n]+", " ", str(chemical_name or cat_id)).strip() or cat_id
+    raw_smi = str(canonical_smiles or "").strip()
+    if not raw_smi or len(raw_smi) > 500 or any(ch.isspace() for ch in raw_smi):
+        raise ValueError(f"Invalid or multi-token SMILES for {cat_id}.")
+    mol = Chem.MolFromSmiles(raw_smi)
+    if mol is None or mol.GetNumAtoms() == 0:
+        raise ValueError(f"Cannot parse SMILES '{raw_smi}' ({cat_id}).")
+    heavy_atoms = int(mol.GetNumHeavyAtoms())
+    if heavy_atoms < 1 or heavy_atoms > 100:
+        raise ValueError(f"Molecule {cat_id} heavy-atom count ({heavy_atoms}) must lie between 1 and 100.")
+    mol = normalize_dipolar_sulfoxides(mol)
+    if len(Chem.GetMolFrags(mol)) > 1:
+        raise ValueError(f"Molecule {cat_id} is a disconnected salt or mixture; submit single neutral solutes.")
+    if Chem.GetFormalCharge(mol) != 0 or any(a.GetNumRadicalElectrons() > 0 for a in mol.GetAtoms()):
+        raise ValueError(f"Molecule {cat_id} carries a net ionic charge or radical electron.")
+    bad_el = sorted({a.GetSymbol() for a in mol.GetAtoms() if int(a.GetAtomicNum()) not in _ALLOWED_ATOMIC_NUMS})
+    if bad_el:
+        raise ValueError(f"Molecule {cat_id} contains unsupported element(s): {', '.join(bad_el)}.")
+    can_smi = Chem.MolToSmiles(mol, canonical=True)
+
+    orca_bin = _find_orca_binary()
+    if not orca_bin:
+        raise RuntimeError("Local ORCA 6 binary was not detected on this computer.")
+
+    t0 = time.monotonic()
+    env_dir = resolve_orcacosmo_dir()
+    use_gen_cache = bool(
+        os.environ.get("VCW_ORCACOSMO_DIR") is None
+        and os.environ.get("VCW_DISABLE_ORCA_AUTODETECT") != "1"
+    )
+    existing_map: dict[str, list[dict[str, Any]]] = {}
+    if env_dir is not None:
+        for k_smi, v_list in _scan_orcacosmo_dir_entries(env_dir).items():
+            existing_map.setdefault(k_smi, []).extend(v_list)
+    if use_gen_cache and DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir():
+        for k_smi, v_list in _scan_orcacosmo_dir_entries(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR).items():
+            existing_map.setdefault(k_smi, []).extend(v_list)
+
+    def _persist_generated_orca(produced_file: Path) -> None:
+        if use_gen_cache:
+            DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            cached_target = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / produced_file.name
+            shutil.copyfile(produced_file, cached_target)
+            _ORCACOSMO_DIR_CACHE.pop(str(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve()), None)
+        elif env_dir is not None and env_dir.is_dir():
+            cached_target = env_dir / produced_file.name
+            shutil.copyfile(produced_file, cached_target)
+            _ORCACOSMO_DIR_CACHE.pop(str(env_dir.resolve()), None)
+
+    has_cpcm_water = any(e.get("qc_level") == "CPCM" for e in existing_map.get("O", ()))
+    if can_smi != "O" and not has_cpcm_water and (use_gen_cache or (env_dir is not None and env_dir.is_dir())):
+        w_fn, w_deck = _build_orca6_cpcm_input("H2O_SOLVENT", "Water", "O")
+        with tempfile.TemporaryDirectory(prefix="vcw_orca_wat_") as wat_tmp:
+            wat_prod = _run_orca_for_profile(orca_bin, w_fn, w_deck, Path(wat_tmp), timeout_s=timeout_s)
+            if wat_prod is not None:
+                _persist_generated_orca(wat_prod)
+
+    existing_entries = existing_map.get(can_smi, [])
+    cpcm_hit = next((e for e in existing_entries if e.get("qc_level") == "CPCM"), None)
+    if cpcm_hit is not None:
+        return {
+            "catalog_id": cat_id,
+            "chemical_name": chem_name,
+            "canonical_smiles": can_smi,
+            "cached": True,
+            "orcacosmo_filename": str(cpcm_hit.get("label") or Path(cpcm_hit["path"]).name),
+            "elapsed_s": round(time.monotonic() - t0, 3),
+        }
+
+    orca_filename, orca_deck = _build_orca6_cpcm_input(cat_id, chem_name, can_smi)
+    with tempfile.TemporaryDirectory(prefix="vcw_orca_one_") as out_tmp:
+        produced = _run_orca_for_profile(orca_bin, orca_filename, orca_deck, Path(out_tmp), timeout_s=timeout_s)
+        if produced is None:
+            raise RuntimeError(f"ORCA 6 calculation for {chem_name} ({cat_id}) did not produce a valid CPCM surface.")
+        _persist_generated_orca(produced)
+        out_name = produced.name
+
+    return {
+        "catalog_id": cat_id,
+        "chemical_name": chem_name,
+        "canonical_smiles": can_smi,
+        "cached": False,
+        "orcacosmo_filename": out_name,
+        "elapsed_s": round(time.monotonic() - t0, 2),
+    }
+
+
 def _compute_rdkit_cavity_volume_a3(canonical_smiles: str) -> float:
     """Compute a 3D molecular cavity volume in A^3 from an RDKit MMFF94 conformer when an uploaded profile omits Vcosmo."""
     mol = Chem.MolFromSmiles(canonical_smiles)
@@ -1235,6 +1333,54 @@ def evaluate_solvation_stage(
     }
     used_orca_sigma_histogram = False
     try:
+        if run_orca and orca_bin and not any(e.get("qc_level") == "CPCM" for e in water_orca_entries):
+            w_fn, w_deck = _build_orca6_cpcm_input("H2O_SOLVENT", "Water", "O")
+            try:
+                wat_prod = _run_orca_for_profile(orca_bin, w_fn, w_deck, work_dir)
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                wat_prod = None
+                warnings_out.append(f"ORCA run for water solvent failed: {exc}")
+            if wat_prod is not None:
+                if use_gen_orca_cache:
+                    try:
+                        DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(wat_prod, DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / wat_prod.name)
+                        _ORCACOSMO_DIR_CACHE.pop(str(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve()), None)
+                    except OSError:
+                        pass
+                try:
+                    p_wat = _parse_orcacosmo_text(wat_prod.read_text(encoding="utf-8", errors="replace"))
+                    wat_qc = _extract_qc_level(p_wat.get("method", ""), p_wat.get("body_qc_level", ""))
+                    wat_chg = p_wat.get("charge_set", "uncorrected")
+                except Exception:
+                    wat_qc, wat_chg = "CPCM", "uncorrected"
+                wat_entry = {
+                    "path": wat_prod,
+                    "label": wat_prod.name,
+                    "qc_level": wat_qc,
+                    "charge_set": wat_chg,
+                    "depth": 0,
+                    "uploaded": True,
+                }
+                water_bucket = orca_profiles.setdefault("O", [])
+                water_bucket.append(wat_entry)
+                water_bucket.sort(key=_orca_entry_sort_key)
+                water_orca_entries = water_bucket
+                water_orca = water_orca_entries[0] if water_orca_entries else None
+                if water_vt is None and water_orca is not None:
+                    w_parsed = _parse_orcacosmo_text(water_orca["path"].read_text(encoding="utf-8", errors="replace"))
+                    w_sig_avg = _averaged_sigma(w_parsed["seg_pos_a"], w_parsed["seg_area_a2"], w_parsed["seg_sigma_raw"])
+                    w_prof = _profile_on_vt2005_grid(w_sig_avg, w_parsed["seg_area_a2"])
+                    w_hbd, w_np, w_hba = _surface_area_split(w_sig_avg, w_parsed["seg_area_a2"])
+                    water_sigma_profile = [round(float(v), 6) for v in w_prof]
+                    water_sigma_source = water_orca["label"]
+                    water_areas_dict = {
+                        "total_area_a2": round(float(w_parsed["seg_area_a2"].sum()), 3),
+                        "hbd_area_a2": round(w_hbd, 3),
+                        "nonpolar_area_a2": round(w_np, 3),
+                        "hba_area_a2": round(w_hba, 3),
+                    }
+
         for idx, cand in enumerate(candidates):
             cat_id = str(cand.get("catalog_id") or f"CAND_{idx + 1:03d}")
             chem_name = re.sub(r"[\r\n]+", " ", str(cand.get("chemical_name") or cat_id)).strip()
@@ -1373,13 +1519,15 @@ def evaluate_solvation_stage(
                 else:
                     warnings_out.append(f"ORCA run for {cat_id} produced no .orcacosmo file.")
 
+            solute_orca_entries = orca_profiles.get(canonical_smiles, [])
+            has_cpcm_profile = any(e.get("qc_level") == "CPCM" for e in solute_orca_entries)
             crs_block: dict[str, Any] = {
                 "available": False,
+                "has_cpcm_profile": has_cpcm_profile,
                 "ln_gamma_298k": None,
                 "ln_gamma_253k": None,
                 "ln_gamma_by_temp_k": {f"{t:.2f}": None for t in temps_list},
             }
-            solute_orca_entries = orca_profiles.get(canonical_smiles, [])
             matched_sol, matched_wat, match_err = _select_matching_orca_pair(solute_orca_entries, water_orca_entries)
             if engine is None and matched_sol is not None:
                 crs_block["reason"] = "opencosmorspy is not installed (optional, pip install opencosmorspy)."
@@ -1389,6 +1537,7 @@ def evaluate_solvation_stage(
                 crs_vals = _opencosmors_ln_gamma(engine, matched_sol["path"], matched_wat["path"], eval_temps, x_solute)
                 crs_block = {
                     "available": True,
+                    "has_cpcm_profile": has_cpcm_profile,
                     "engine": "opencosmors_orca",
                     "model": f"openCOSMO-RS, parameter set openCOSMORS24a ({matched_sol['qc_level']})",
                     "qc_level": matched_sol["qc_level"],

@@ -73,7 +73,7 @@ uv run vcw off
 
 1. `COSMO-SAC` (`vcw/cosmo_sac.py`): pure-Python Lin and Sandler (2002) solver resolving NIST `VT-2005` (`1,432` CAS entries, Mullins et al. 2006) and sibling University of Delaware `UD-2017` (`2,260` `InChIKey` `.sigma` files, Fingerhut et al. 2017, including protonation-checked enantiomer `InChIKey` matching without cross-matching diastereomers) DMol3 quantum surface profiles from `~/.vcw_local/COSMOSAC` or `VCW_VT2005_DIR`.
 2. `openCOSMO-RS` (optional): computes `openCOSMORS24a` `ln(gamma)` with strict solute/water QC-level pairing (`DFT_CPCM` with `CPCM` water, `DFT_COSMO` with `COSMO` water) when `opencosmorspy` and real `ORCA` `.orcacosmo` profiles (`~/.vcw_local/openCOSMO-RS_py/tests/COSMO_ORCA`, `VCW_ORCACOSMO_DIR`, or browser upload including water mapped to `O`) are present.
-3. Uncached structures (`pending_external_qc`): molecules without a cached quantum surface profile (such as non-volatile disaccharides absent from gas-phase databases) leave `ln(gamma)` blank without synthetic estimates, and export an `ORCA 6` `BP86 def2-TZVPD CPCM` `.inp` calculation deck.
+3. Uncached structures (`pending_external_qc`): molecules without a cached quantum surface profile (such as non-volatile disaccharides absent from gas-phase databases) leave `ln(gamma)` blank without synthetic estimates, export an `ORCA 6` `BP86 def2-TZVPD CPCM` `.inp` calculation deck, and can be solved interactively with live molecule-by-molecule progress via **Run ORCA locally (slow)** whenever `ORCA 6` is installed on the host.
 
 ### Stage 3: 3D conformers, viscosity & `Tg`, and live GROMACS `TIP4P/Ice` (`vcw/stage3_gromacs.py`)
 

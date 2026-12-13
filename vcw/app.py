@@ -37,6 +37,7 @@ from starlette.concurrency import run_in_threadpool
 try:
     from vcw.schemas import (
         Stage1FilterRequest,
+        Stage2OrcaSingleRequest,
         Stage2SolvationRequest,
         Stage3CocktailMDRequest,
         Stage3PrepRequest,
@@ -76,6 +77,12 @@ except (ModuleNotFoundError, ImportError):
             if self.ternary_cpa_wt_pct + self.ternary_amide_wt_pct > 95.0:
                 raise ValueError("ternary_cpa_wt_pct + ternary_amide_wt_pct must not exceed 95.0 wt%.")
             return self
+
+    class Stage2OrcaSingleRequest(BaseModel):  # type: ignore[no-redef]
+        model_config = ConfigDict(extra="ignore")
+        catalog_id: str = Field(default="CAND_001", min_length=1, max_length=80)
+        chemical_name: str = Field(default="Solute", min_length=1, max_length=160)
+        canonical_smiles: str = Field(..., min_length=1, max_length=500)
 
     class Stage3PrepRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
@@ -1367,6 +1374,39 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                     sub["orcacosmo_dir"] = None
                     sub["orca_binary"] = None
         return out
+
+    @app.post("/api/pipeline/stage2/run-orca-one")
+    async def pipeline_stage2_run_orca_one(
+        request: Request,
+        payload: Stage2OrcaSingleRequest,
+    ) -> dict[str, Any]:
+        validate_same_origin_request(request)
+        localhost = is_trusted_local_request(request)
+        if not localhost:
+            raise VCWAPIError(
+                403,
+                "ORCA_LOCAL_ONLY",
+                "Running ORCA is allowed only from a browser on the machine running the workspace.",
+            )
+        monitor = get_monitor()
+        run_single_orca_profile = _require_stage_callable(
+            "vcw.stage2_solvation",
+            "run_single_orca_profile",
+            ("rdkit", "numpy"),
+            localhost=localhost,
+            monitor=monitor,
+        )
+        try:
+            return await run_in_threadpool(
+                run_single_orca_profile,
+                payload.catalog_id,
+                payload.chemical_name,
+                payload.canonical_smiles,
+            )
+        except ValueError as exc:
+            raise VCWAPIError(422, "INVALID_SOLUTE", str(exc)) from exc
+        except RuntimeError as exc:
+            raise VCWAPIError(409, "ORCA_EXECUTION_FAILED", str(exc)) from exc
 
     @app.post("/api/pipeline/stage3")
     async def pipeline_stage3(
