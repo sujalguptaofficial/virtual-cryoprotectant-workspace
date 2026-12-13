@@ -33,10 +33,23 @@ Running the command above automatically sets up and verifies every requirement b
 ### Step 3: work in the browser (`http://127.0.0.1:8765`)
 
 - If your browser does not open automatically, paste `http://127.0.0.1:8765` into your address bar.
-- To launch again later from inside `virtual-cryoprotectant-workspace`, run `uv run vcw` (or `./start_mac.command` on macOS, `./start_linux.sh` on Linux, `.\start_windows.bat` on Windows).
-- You can upload your own vendor `.csv` catalog or lab plate `.csv`, or click any **Stage 01** to **Stage 04** execution button right away to run the built-in demo sample datasets (`data/demo_vendor_catalog.csv` and `data/sample_96well_upload.csv`).
-- Your active stage, inputs, and computed results persist automatically across browser refreshes (`Cmd+R` / `Ctrl+R`). Once all four stages have been executed, click **Start new run** in Stage 4 or Stage 1 to clear the session and start fresh.
-- Click **System check** in the fixed frosted-glass top header at any time to inspect live runtime engine status and copy-paste recovery commands.
+- Upload your own vendor `.csv` catalog or lab plate `.csv`, or click any **Stage 01** to **Stage 04** execution button right away to run the built-in demo datasets (`data/demo_vendor_catalog.csv`, `data/pubchem_cryo_benchmark.csv`, and `data/sample_96well_upload.csv`).
+- Changing any parameter in Stage 1 to Stage 4 updates that stage's **Preview Stage Python script** (`Live run script (.py)`) in real time and carries your Stage 1 curated molecules and bounds forward across Stages 2, 3, and 4 (with an explicit carryover banner and one-click sync whenever upstream inputs change).
+- Your active stage, inputs, and computed results stay saved in your browser across page refreshes (`Cmd+R` / `Ctrl+R`) and server restarts. Once all four stages have been executed, click **Start new run** in Stage 4 or Stage 1 to clear the session and start fresh.
+- Click **System check** in the fixed top header at any time to inspect live runtime engine status and copy-paste recovery commands.
+
+## Daily use: reopening after a restart and turning the server off
+
+Because Virtual Cryoprotectant Workspace runs privately on your own computer (`127.0.0.1:8765`) with zero cloud uploads, pasting `http://127.0.0.1:8765` into Chrome after restarting your computer or closing the server will show "site cannot be reached" until you turn the local server back on:
+
+| System | Reopen anytime (1 click or 1 command) | Keep running after closing Terminal | Turn off cleanly |
+| :--- | :--- | :--- | :--- |
+| **macOS** | Double-click `start_mac.command` in Finder, or run `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Click **Turn off server** in the top header, double-click `stop_mac.command`, press `Ctrl+C`, or run `uv run vcw --stop` |
+| **Windows** | Double-click `start_windows.bat` in File Explorer, or run `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Click **Turn off server** in the top header, double-click `stop_windows.bat`, press `Ctrl+C`, or run `uv run vcw --stop` |
+| **Linux / WSL2** | Run `./start_linux.sh` or `cd virtual-cryoprotectant-workspace && uv run vcw` | `cd virtual-cryoprotectant-workspace && uv run vcw --background` | Click **Turn off server** in the top header, run `./stop_linux.sh`, press `Ctrl+C`, or run `uv run vcw --stop` |
+
+- Check whether the local server is online at any time from Terminal or Command Prompt with `uv run vcw --status`.
+- Re-running `start_mac.command`, `start_windows.bat`, or `uv run vcw` while the server is already online simply opens `http://127.0.0.1:8765` in your browser without starting a duplicate copy.
 
 ## Four-stage computational workflow
 
@@ -80,8 +93,8 @@ virtual-cryoprotectant-workspace/
 |-- data/                 # Cited literature vitrification seed, Hopkins 2012 CWR, PubChem & demo catalogs
 |-- tests/                # Full pytest + Node VM verification suite (science honesty, parity, security)
 |-- .github/              # CI workflow, CONTRIBUTING.md, and SECURITY.md
-|-- start_mac.command     # Platform launchers (alongside start_linux.sh, start_windows.bat, install.sh/.ps1)
-|-- run_workspace.py      # Local 127.0.0.1 launcher, auto-preflight setup, and --share tunnel guard
+|-- start_mac.command     # 1-click start & stop launchers (start/stop_mac.command, _linux.sh, _windows.bat)
+|-- run_workspace.py      # Local 127.0.0.1 launcher (--background, --status, --stop, --share)
 `-- CITATION.cff          # Machine-readable citation metadata (alongside LICENSE and NOTICE)
 ```
 

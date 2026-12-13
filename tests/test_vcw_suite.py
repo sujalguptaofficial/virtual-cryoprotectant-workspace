@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -133,6 +134,9 @@ def test_repository_isolation_zero_external_paths_or_undeclared_imports(
         "start_mac.command",
         "start_linux.sh",
         "start_windows.bat",
+        "stop_mac.command",
+        "stop_linux.sh",
+        "stop_windows.bat",
     ):
         shipping_files.append(REPO_ROOT / root_name)
 
@@ -256,6 +260,9 @@ def test_ascii_dash_hygiene_and_static_ui_serving(
         "start_mac.command",
         "start_linux.sh",
         "start_windows.bat",
+        "stop_mac.command",
+        "stop_linux.sh",
+        "stop_windows.bat",
     ):
         root_file = REPO_ROOT / root_name
         assert root_file.is_file(), f"Expected root file {root_name} to exist"
@@ -545,3 +552,478 @@ def test_css_uniform_fraunces_typography_and_frosted_glass_surfaces() -> None:
     assert card_match is not None
     assert "backdrop-filter: blur(" in card_match.group(1)
     assert "-webkit-backdrop-filter: blur(" in card_match.group(1)
+
+
+def test_dynamic_live_stage_scripts_and_manual_tab_carryover_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        pytest.skip("Node.js not installed for frontend VM harness")
+
+    monkeypatch.setenv("VCW_DISABLE_VT2005_AUTODETECT", "1")
+    monkeypatch.setenv("VCW_DISABLE_ORCA_AUTODETECT", "1")
+    ctx = make_isolated_app(tmp_path, monkeypatch, subdir="live_scripts_rt")
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+
+    status_json = client.get("/api/system/status").json()
+    demo_json = client.get("/api/demo-data").json()
+    code_s1_json = client.get("/api/code/stage1").json()
+
+    from vcw.pipeline_al import run_active_learning_plate
+    from vcw.stage1_curation import curate_catalog_csv
+    from vcw.stage2_solvation import evaluate_solvation_stage
+    from vcw.stage3_gromacs import prepare_3d_solvation_stage
+
+    pubchem_csv = demo_json["pubchem_cryo_benchmark_csv"]
+    s1_200 = curate_catalog_csv(pubchem_csv, max_penetrating_mw=200.0)
+    s1_90 = curate_catalog_csv(pubchem_csv, max_penetrating_mw=90.0)
+    assert any(
+        c["chemical_name"] == "D-Sorbitol" and c["cryo_role"] == "penetrating_solute"
+        for c in s1_200["candidates"]
+    )
+    assert len(s1_90["candidates"]) < len(s1_200["candidates"])
+
+    s2_200 = evaluate_solvation_stage(s1_200["candidates"][:4])
+    s2_90 = evaluate_solvation_stage(s1_90["candidates"][:4])
+    s3_200 = prepare_3d_solvation_stage(s1_200["candidates"][:2], run_gmx_solvate=False)
+    s4_200 = run_active_learning_plate(candidates=s1_200["candidates"], solvation_records=s2_200["records"])
+    s4_90 = run_active_learning_plate(candidates=s1_90["candidates"], solvation_records=s2_90["records"])
+
+    import json as _json
+
+    fixtures_path = tmp_path / "vm_fixtures.json"
+    out_scripts_path = tmp_path / "generated_scripts.json"
+    fixtures_path.write_text(
+        _json.dumps(
+            {
+                "status": status_json,
+                "demo": demo_json,
+                "code_stage1": code_s1_json,
+                "s1_200": s1_200,
+                "s1_90": s1_90,
+                "s2_200": s2_200,
+                "s2_90": s2_90,
+                "s3_200": s3_200,
+                "s4_200": s4_200,
+                "s4_90": s4_90,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    vm_driver = f"""
+    const fs = require("fs");
+    const vm = require("vm");
+    const fixtures = JSON.parse(fs.readFileSync({_json.dumps(str(fixtures_path))}, "utf8"));
+    const html = fs.readFileSync("vcw/static/index.html", "utf8");
+    const js = fs.readFileSync("vcw/static/app.js", "utf8");
+
+    const elements = {{}};
+    function makeClassList(el) {{
+      const set = new Set((el.className || "").split(/\\s+/).filter(Boolean));
+      function sync() {{ el.className = Array.from(set).join(" "); }}
+      return {{
+        add(c) {{ set.add(c); sync(); }},
+        remove(c) {{ set.delete(c); sync(); }},
+        toggle(c, force) {{
+          const next = force === undefined ? !set.has(c) : Boolean(force);
+          if (next) set.add(c); else set.delete(c);
+          sync();
+          return next;
+        }},
+        contains(c) {{ return set.has(c); }}
+      }};
+    }}
+    function makeEl(id, initVal, initHidden) {{
+      const el = {{
+        id,
+        hidden: Boolean(initHidden),
+        textContent: "",
+        innerHTML: "",
+        value: initVal || "",
+        checked: false,
+        disabled: false,
+        open: false,
+        className: "",
+        attrs: {{}},
+        style: {{ setProperty(){{}} }},
+        dataset: {{}},
+        options: [],
+        selectedOptions: [],
+        listeners: {{}},
+        addEventListener(ev, fn) {{ this.listeners[ev] = fn; }},
+        click() {{ if (this.listeners.click) return this.listeners.click({{ preventDefault(){{}}, stopPropagation(){{}}, target: this }}); }},
+        setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+        getAttribute(k) {{ return this.attrs[k] || ""; }},
+        querySelectorAll() {{ return []; }},
+        appendChild() {{}},
+        removeChild() {{}},
+        closest() {{ return null; }},
+        getBoundingClientRect() {{ return {{ width: 800, height: 360, left: 0, top: 0 }}; }},
+        getContext() {{
+          return {{
+            setTransform(){{}}, clearRect(){{}}, fillRect(){{}}, beginPath(){{}}, moveTo(){{}}, lineTo(){{}},
+            stroke(){{}}, fill(){{}}, arc(){{}}, save(){{}}, restore(){{}}, translate(){{}}, rotate(){{}},
+            fillText(){{}}, setLineDash(){{}}, closePath(){{}},
+            createRadialGradient(){{ return {{ addColorStop(){{}} }}; }}
+          }};
+        }}
+      }};
+      el.classList = makeClassList(el);
+      return el;
+    }}
+
+    for (const m of html.matchAll(/<([a-zA-Z0-9]+)([^>]*\\bid="([^"]+)"[^>]*)>/g)) {{
+      const rawAttrs = m[2];
+      const id = m[3];
+      const valMatch = rawAttrs.match(/\\bvalue="([^"]*)"/);
+      const isHidden = /\\bhidden\\b/.test(rawAttrs);
+      elements[id] = makeEl(id, valMatch ? valMatch[1] : "", isHidden);
+    }}
+
+    const stageTabBtns = ["stage1", "stage2", "stage3", "stage4"].map((st) => {{
+      const b = elements["tab-" + st];
+      b.setAttribute("data-tab", st);
+      return b;
+    }});
+    const codePreviewBtns = ["stage1", "stage2", "stage3", "stage4"].map((st) => {{
+      const b = makeEl("preview-" + st, "", false);
+      b.setAttribute("data-code-module", st);
+      return b;
+    }});
+    const drawerViewBtns = ["live", "engine"].map((v) => {{
+      const b = makeEl("dview-" + v, "", false);
+      b.setAttribute("data-drawer-view", v);
+      b.closest = (sel) => sel === "[data-drawer-view]" ? b : null;
+      return b;
+    }});
+
+    const store = {{}};
+    const s4Payloads = [];
+    const sandbox = {{
+      window: {{ innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, addEventListener(){{}}, scrollTo(){{}}, matchMedia(){{ return {{ matches: true }}; }} }},
+      document: {{
+        readyState: "complete",
+        hidden: false,
+        documentElement: {{ style: {{ setProperty(){{}} }}, setAttribute(){{}} }},
+        body: makeEl("body", "", false),
+        getElementById(id) {{ if (!elements[id]) elements[id] = makeEl(id, "", false); return elements[id]; }},
+        querySelectorAll(sel) {{
+          if (sel === ".stage-tab") return stageTabBtns;
+          if (sel === ".btn-code-preview") return codePreviewBtns;
+          if (sel === "[data-drawer-view]") return drawerViewBtns;
+          return [];
+        }},
+        createElement(t) {{ return makeEl(t, "", false); }},
+        createElementNS(_ns, t) {{ return makeEl(t, "", false); }},
+        addEventListener() {{}}
+      }},
+      localStorage: {{ getItem(k){{ return store[k] || null; }}, setItem(k, v){{ store[k] = String(v); }}, removeItem(k){{ delete store[k]; }} }},
+      navigator: {{ platform: "MacIntel" }},
+      requestAnimationFrame() {{ return 1; }},
+      setTimeout(fn) {{ return 1; }},
+      clearTimeout() {{}},
+      setInterval() {{ return 1; }},
+      clearInterval() {{}},
+      DOMParser: class {{ parseFromString() {{ return {{ querySelector() {{ return null; }}, querySelectorAll() {{ return []; }} }}; }} }},
+      URL: class {{ constructor(u){{ this.href = u; this.protocol = "http:"; }} static createObjectURL(){{ return "blob:1"; }} static revokeObjectURL(){{}} }},
+      Blob: class {{ constructor(p){{ this.parts = p; }} }},
+      fetch: async (url, opts) => {{
+        const body = opts && opts.body ? JSON.parse(opts.body) : {{}};
+        let resp = {{}};
+        if (url.includes("/api/system/status")) resp = fixtures.status;
+        else if (url.includes("/api/demo-data")) resp = fixtures.demo;
+        else if (url.includes("/api/code/stage1")) resp = fixtures.code_stage1;
+        else if (url.includes("/api/pipeline/stage1")) {{
+          resp = Number(body.max_penetrating_mw) <= 100 ? fixtures.s1_90 : fixtures.s1_200;
+        }} else if (url.includes("/api/pipeline/stage2")) {{
+          resp = (body.candidates && body.candidates.length === fixtures.s1_90.candidates.length) ? fixtures.s2_90 : fixtures.s2_200;
+        }} else if (url.includes("/api/pipeline/stage3")) {{
+          resp = fixtures.s3_200;
+        }} else if (url.includes("/api/pipeline/stage4")) {{
+          s4Payloads.push(body);
+          resp = (body.candidates && body.candidates.length === fixtures.s1_90.candidates.length) ? fixtures.s4_90 : fixtures.s4_200;
+        }}
+        return {{ ok: true, status: 200, headers: {{ get: () => "application/json" }}, json: async () => resp }};
+      }}
+    }};
+
+    vm.runInNewContext(js, sandbox);
+    const flush = async () => {{ for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); }};
+
+    (async () => {{
+      await flush();
+      // 1. Open Stage 1 code drawer: default view is Live run script with MAX_PENETRATING_MW = 180.0
+      await codePreviewBtns[0].click();
+      await flush();
+      if (!elements["code-drawer-code"].textContent.includes("MAX_PENETRATING_MW = 180.0")) process.exit(11);
+
+      // Switch to Backend engine module and back to Live run script
+      elements["code-drawer-view-group"].listeners.click({{ target: drawerViewBtns[1] }});
+      await flush();
+      if (!elements["code-drawer-code"].textContent.includes("def curate_catalog_csv(")) process.exit(12);
+      elements["code-drawer-view-group"].listeners.click({{ target: drawerViewBtns[0] }});
+      await flush();
+
+      // 2. Load 32-row PubChem catalog and change MW 180 -> 200: live script updates immediately before Execute!
+      await elements["btn-load-pubchem-catalog"].click();
+      elements["s1-max-pen-mw"].value = "200.0";
+      elements["s1-max-pen-mw"].listeners.input();
+      if (!elements["code-drawer-code"].textContent.includes("MAX_PENETRATING_MW = 200.0")) process.exit(13);
+      if (!elements["code-drawer-code"].textContent.includes("pubchem_cryo_benchmark.csv")) process.exit(14);
+
+      // 3. Execute Stage 1 -> Move to Stage 2 -> Move to Stage 3 -> Move to Stage 4
+      await elements["btn-run-stage1"].click();
+      await elements["btn-next-stage2"].click();
+      await elements["btn-next-stage3"].click();
+      await elements["btn-next-stage4"].click();
+      await flush();
+
+      if (!elements["s2-carryover-strip"].className.includes("is-synced")) process.exit(15);
+      if (!elements["s3-carryover-strip"].className.includes("is-synced")) process.exit(16);
+      if (!elements["s4-carryover-strip"].className.includes("is-synced")) process.exit(17);
+      if (!elements["s2-candidate-source"].textContent.includes("200.0")) process.exit(18);
+
+      // Capture live scripts for Stages 1..4 at MAX_PENETRATING_MW = 200.0
+      const scripts = {{}};
+      for (let i = 0; i < 4; i++) {{
+        const key = "stage" + (i + 1);
+        await codePreviewBtns[i].click();
+        await flush();
+        scripts[key] = elements["code-drawer-code"].textContent;
+        if (!scripts[key].includes("MAX_PENETRATING_MW = 200.0")) process.exit(20 + i);
+      }}
+
+      // 4. Return to Stage 1, edit MW 200 -> 90 WITHOUT clicking Execute yet, and manually click top Stage 02 and Stage 04 tabs!
+      stageTabBtns[0].click();
+      elements["s1-max-pen-mw"].value = "90.0";
+      elements["s1-max-pen-mw"].listeners.change();
+      stageTabBtns[1].click();
+      if (!elements["s2-carryover-strip"].className.includes("is-stale")) process.exit(25);
+      if (elements["btn-sync-stage2"].hidden !== false) process.exit(26);
+
+      stageTabBtns[3].click();
+      if (!elements["s4-carryover-strip"].className.includes("is-stale")) process.exit(27);
+      if (elements["btn-sync-stage4"].hidden !== false) process.exit(28);
+
+      // 5. Click Sync & run Stage 4: must cascade Stage 1 (90.0) -> Stage 2 (refresh solvation_records) -> Stage 4!
+      await elements["btn-sync-stage4"].click();
+      await flush();
+      if (!elements["s4-carryover-strip"].className.includes("is-synced")) process.exit(29);
+      if (elements["btn-sync-stage4"].hidden !== true) process.exit(30);
+      const lastS4 = s4Payloads[s4Payloads.length - 1];
+      if (!lastS4.solvation_records || lastS4.solvation_records.length !== fixtures.s2_90.records.length) process.exit(31);
+
+      fs.writeFileSync({_json.dumps(str(out_scripts_path))}, JSON.stringify(scripts), "utf8");
+    }})();
+    """
+
+    vm_res = subprocess.run(
+        [node_bin, "-e", vm_driver],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert vm_res.returncode == 0, f"Dynamic script & carryover VM check failed (exit {vm_res.returncode}): {vm_res.stderr}"
+
+    generated_scripts = _json.loads(out_scripts_path.read_text(encoding="utf-8"))
+    env = {
+        **dict(os.environ),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "VCW_DISABLE_VT2005_AUTODETECT": "1",
+        "VCW_DISABLE_ORCA_AUTODETECT": "1",
+    }
+    for stage_key, script_body in generated_scripts.items():
+        script_file = tmp_path / f"run_{stage_key}_live.py"
+        script_file.write_text(script_body, encoding="utf-8")
+        run_proc = subprocess.run(
+            [sys.executable, "-B", str(script_file)],
+            cwd=str(REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+            check=False,
+        )
+        assert run_proc.returncode == 0, f"{stage_key} generated script failed:\n{run_proc.stderr}\n{run_proc.stdout}"
+    assert "D-Sorbitol (penetrating_solute)" in subprocess.run(
+        [sys.executable, "-B", str(tmp_path / "run_stage1_live.py")],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=True,
+    ).stdout
+
+
+def test_local_server_lifecycle_background_status_stop_and_recycled_pid_safety(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json as _json
+    import os as _os
+    import socket as _socket
+
+    # 1. Endpoint guards: /api/system/shutdown and live_script_source in /api/code/open-terminal
+    share_ctx = make_isolated_app(tmp_path, monkeypatch, subdir="shutdown_share_rt", share_mode=True)
+    tunnel_client = TestClient(share_ctx.app, base_url="https://demo.trycloudflare.com")
+    tunnel_hdrs = {
+        "X-Forwarded-For": "203.0.113.55",
+        "X-Forwarded-Proto": "https",
+        "Host": "demo.trycloudflare.com",
+        "Origin": "https://demo.trycloudflare.com",
+    }
+    r_tunnel_stop = tunnel_client.post("/api/system/shutdown", json={"dry_run": True}, headers=tunnel_hdrs)
+    assert r_tunnel_stop.status_code == 403
+    assert r_tunnel_stop.json()["detail"] == "SHUTDOWN_LOCAL_ONLY"
+
+    local_ctx = make_isolated_app(tmp_path, monkeypatch, subdir="shutdown_local_rt")
+    local_client = TestClient(local_ctx.app, base_url="http://127.0.0.1:8765")
+    r_csrf_stop = local_client.post(
+        "/api/system/shutdown",
+        json={"dry_run": True},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert r_csrf_stop.status_code == 403
+
+    r_ok_stop = local_client.post(
+        "/api/system/shutdown",
+        json={"dry_run": True},
+        headers={"Origin": "http://127.0.0.1:8765"},
+    )
+    assert r_ok_stop.status_code == 200
+    assert r_ok_stop.json()["status"] == "dry_run"
+
+    r_live_term = local_client.post(
+        "/api/code/open-terminal",
+        json={
+            "module_name": "stage1",
+            "show_source": True,
+            "dry_run": True,
+            "platform_name": "darwin",
+            "live_script_source": "MAX_PENETRATING_MW = 200.0\nprint(MAX_PENETRATING_MW)\n",
+        },
+        headers={"Origin": "http://127.0.0.1:8765"},
+    )
+    assert r_live_term.status_code == 200
+    term_body = r_live_term.json()
+    assert term_body["target_file"].endswith("run_stage1_live.py")
+    assert Path(term_body["target_file"]).is_file()
+    assert term_body["target_directory"] == str(REPO_ROOT)
+
+    # 2. Full CLI lifecycle: --status (OFFLINE) -> --background -> --status (ONLINE) -> --stop -> --status (OFFLINE)
+    with _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        free_port = int(sock.getsockname()[1])
+
+    rt_dir = tmp_path / "cli_lifecycle_rt"
+    rt_dir.mkdir(parents=True, exist_ok=True)
+    cli_env = {
+        **dict(_os.environ),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "VCW_RUNTIME_DIR": str(rt_dir),
+        "VCW_SKIP_AUTO_SETUP": "1",
+        "VCW_DISABLE_VT2005_AUTODETECT": "1",
+        "VCW_DISABLE_ORCA_AUTODETECT": "1",
+    }
+
+    st_before = subprocess.run(
+        [sys.executable, "-B", "run_workspace.py", "--status", "--port", str(free_port)],
+        cwd=str(REPO_ROOT),
+        env=cli_env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert st_before.returncode == 1
+    assert "OFFLINE" in st_before.stdout
+
+    bg_start = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "run_workspace.py",
+            "--background",
+            "--no-browser",
+            "--no-auto-setup",
+            "--port",
+            str(free_port),
+        ],
+        cwd=str(REPO_ROOT),
+        env=cli_env,
+        capture_output=True,
+        text=True,
+        timeout=25,
+        check=False,
+    )
+    try:
+        assert bg_start.returncode == 0, f"--background failed:\n{bg_start.stderr}\n{bg_start.stdout}"
+        st_online = subprocess.run(
+            [sys.executable, "-B", "run_workspace.py", "--status", "--port", str(free_port)],
+            cwd=str(REPO_ROOT),
+            env=cli_env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert st_online.returncode == 0
+        assert "ONLINE" in st_online.stdout
+    finally:
+        stop_proc = subprocess.run(
+            [sys.executable, "-B", "run_workspace.py", "--stop", "--port", str(free_port)],
+            cwd=str(REPO_ROOT),
+            env=cli_env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert stop_proc.returncode == 0
+
+    st_after = subprocess.run(
+        [sys.executable, "-B", "run_workspace.py", "--status", "--port", str(free_port)],
+        cwd=str(REPO_ROOT),
+        env=cli_env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert st_after.returncode == 1
+    assert "OFFLINE" in st_after.stdout
+
+    # 3. Recycled-PID safety: stale server_state.json pointing to an unrelated live process must NOT kill it
+    sleeper = subprocess.Popen([sys.executable, "-B", "-c", "import time; time.sleep(30)"])
+    try:
+        (rt_dir / "server_state.json").write_text(
+            _json.dumps(
+                {
+                    "pid": sleeper.pid,
+                    "host": "127.0.0.1",
+                    "port": free_port,
+                    "url": f"http://127.0.0.1:{free_port}",
+                    "mode": "background",
+                }
+            ),
+            encoding="utf-8",
+        )
+        stale_stop = subprocess.run(
+            [sys.executable, "-B", "run_workspace.py", "--stop", "--port", str(free_port)],
+            cwd=str(REPO_ROOT),
+            env=cli_env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        assert stale_stop.returncode == 0
+        assert sleeper.poll() is None, "Recycled-PID safety failed: --stop killed an unrelated process!"
+        assert not (rt_dir / "server_state.json").exists()
+    finally:
+        sleeper.terminate()
+        sleeper.wait(timeout=5)

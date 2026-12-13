@@ -17,8 +17,10 @@ import os
 import platform
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Callable
 
@@ -228,6 +230,13 @@ class OpenTerminalRequest(BaseModel):
     show_source: bool = False
     dry_run: bool = False
     platform_name: str | None = None
+    live_script_source: str | None = None
+
+
+class ShutdownRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    dry_run: bool = False
 
 
 class Stage2Request(Stage2SolvationRequest):
@@ -247,10 +256,11 @@ def build_terminal_command(
     *,
     show_source: bool = False,
     launcher_dir: Path | None = None,
+    workdir_override: Path | None = None,
 ) -> list[str]:
     """Argument vector (for shell=False) that opens a terminal in target_file's folder or prints its code."""
     target_resolved = Path(target_file)
-    parent_str = str(target_resolved.parent)
+    parent_str = str(Path(workdir_override)) if workdir_override is not None else str(target_resolved.parent)
     file_str = str(target_resolved)
     plat = (platform_name or sys.platform).lower()
 
@@ -1517,7 +1527,8 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
         validate_same_origin_request(request)
         monitor = get_monitor()
 
-        target_path = ALLOWED_CODE_MODULES.get(payload.module_name.strip())
+        clean_mod = payload.module_name.strip()
+        target_path = ALLOWED_CODE_MODULES.get(clean_mod)
         if target_path is None:
             raise VCWAPIError(
                 404, "UNKNOWN_CODE_MODULE", f"Module '{payload.module_name}' is not in the authorized module list."
@@ -1533,13 +1544,35 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                 runtime_dir=monitor.runtime_dir,
             )
 
+        workdir_override: Path | None = None
+        effective_show_source = payload.show_source
+        if payload.live_script_source is not None and payload.live_script_source.strip():
+            raw_live = payload.live_script_source
+            if "\x00" in raw_live:
+                raise VCWAPIError(422, "INVALID_LIVE_SCRIPT", "Live Python script contains invalid null bytes.")
+            if len(raw_live.encode("utf-8")) > 262_144:
+                raise VCWAPIError(413, "LIVE_SCRIPT_TOO_LARGE", "Live Python script exceeds 256 KB.")
+            live_dir = monitor.runtime_dir / "live_scripts"
+            live_dir.mkdir(parents=True, exist_ok=True)
+            safe_mod = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in clean_mod) or "stage"
+            live_file = live_dir / f"run_{safe_mod}_live.py"
+            live_file.write_text(raw_live, encoding="utf-8")
+            try:
+                os.chmod(live_file, 0o600)
+            except OSError:
+                pass
+            target_path = live_file
+            workdir_override = WORKSPACE_ROOT
+            effective_show_source = True
+
         effective_platform = payload.platform_name or sys.platform
         try:
             argv = build_terminal_command(
                 target_path,
                 platform_name=effective_platform,
-                show_source=payload.show_source,
+                show_source=effective_show_source,
                 launcher_dir=monitor.runtime_dir / "terminal_viewers",
+                workdir_override=workdir_override,
             )
         except ValueError as exc:
             raise VCWAPIError(400, "UNSUPPORTED_PLATFORM", str(exc)) from exc
@@ -1551,20 +1584,53 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             except OSError as exc:
                 raise VCWAPIError(500, "TERMINAL_LAUNCH_FAILED", f"Could not launch system terminal: {exc}") from exc
 
+        target_dir_str = str(workdir_override if workdir_override is not None else target_path.parent)
         return {
             "status": "dry_run" if is_dry_run else "launched",
             "module_name": payload.module_name,
-            "show_source": payload.show_source,
+            "show_source": effective_show_source,
             "target_file": str(target_path),
-            "target_directory": str(target_path.parent),
+            "target_directory": target_dir_str,
             "platform": effective_platform,
             "command": argv,
             "shell": False,
             "message": (
                 f"Opened {target_path.name} inside the system terminal."
-                if payload.show_source
-                else f"Opened {target_path.parent} in the system terminal."
+                if effective_show_source
+                else f"Opened {target_dir_str} in the system terminal."
             ),
+        }
+
+    @app.post("/api/system/shutdown")
+    async def shutdown_local_server(
+        request: Request,
+        payload: ShutdownRequest = Body(default_factory=ShutdownRequest),
+    ) -> dict[str, Any]:
+        if not is_trusted_local_request(request):
+            raise VCWAPIError(
+                403,
+                "SHUTDOWN_LOCAL_ONLY",
+                "Stopping the local workspace server is allowed only from a browser or terminal on this machine.",
+            )
+        validate_same_origin_request(request)
+        is_dry_run = bool(payload.dry_run or os.environ.get("VCW_SHUTDOWN_DRY_RUN") == "1")
+        if not is_dry_run:
+
+            def _trigger_shutdown() -> None:
+                try:
+                    signal.raise_signal(signal.SIGINT)
+                except Exception:
+                    try:
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    except OSError:
+                        pass
+
+            timer = threading.Timer(0.25, _trigger_shutdown)
+            timer.daemon = True
+            timer.start()
+        return {
+            "status": "dry_run" if is_dry_run else "shutting_down",
+            "message": "Local workspace server is turning off.",
         }
 
     return app

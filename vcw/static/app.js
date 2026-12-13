@@ -84,12 +84,17 @@
     customMixBusy: false,
     flowAdvancing: false,
     stage1RunId: 0,
+    stage2RunId: 0,
     stage1Signature: "",
     stage2Signature: "",
     stage3Signature: "",
+    stage4Signature: "",
     stage2ForRunId: -1,
     stage3ForRunId: -1,
+    stage3CocktailForRunId: -1,
     stage4ForRunId: -1,
+    stage4ForStage2RunId: -1,
+    stage1ExecutedBounds: null,
     stage1Result: null,
     stage2Result: null,
     stage3Result: null,
@@ -114,7 +119,12 @@
     },
     orcaFiles: [],
     activeDrawerModule: "stage1",
+    activeDrawerView: "live",
     currentDrawerSource: "",
+    currentDrawerFilename: "run_stage1_live.py",
+    cachedEngineSources: {},
+    serverOffline: false,
+    offlinePollTimer: null,
     currentOrcaDeck: { filename: "solute_orca6.inp", content: "" },
     stage2InspectAll: false,
     sigmaHoverX: null,
@@ -934,12 +944,18 @@
       s1MinHbonds: $("s1-min-hbonds") ? $("s1-min-hbonds").value : "1",
       s1MaxExtraMw: $("s1-max-extra-mw") ? $("s1-max-extra-mw").value : "600.0",
       stage1RunId: state.stage1RunId,
+      stage2RunId: state.stage2RunId,
       stage1Signature: state.stage1Signature,
       stage2Signature: state.stage2Signature,
       stage3Signature: state.stage3Signature,
+      stage4Signature: state.stage4Signature,
       stage2ForRunId: state.stage2ForRunId,
       stage3ForRunId: state.stage3ForRunId,
+      stage3CocktailForRunId: state.stage3CocktailForRunId,
       stage4ForRunId: state.stage4ForRunId,
+      stage4ForStage2RunId: state.stage4ForStage2RunId,
+      stage1ExecutedBounds: state.stage1ExecutedBounds,
+      activeDrawerView: state.activeDrawerView || "live",
       stage1Result: state.stage1Result,
       stage2Result: state.stage2Result,
       stage3Result: state.stage3Result,
@@ -1106,12 +1122,24 @@
     if (snap.s1MaxExtraMw !== undefined && $("s1-max-extra-mw")) $("s1-max-extra-mw").value = String(snap.s1MaxExtraMw);
 
     state.stage1RunId = Number.isFinite(Number(snap.stage1RunId)) ? Number(snap.stage1RunId) : 0;
+    state.stage2RunId = Number.isFinite(Number(snap.stage2RunId)) ? Number(snap.stage2RunId) : (snap.stage2Result ? 1 : 0);
     state.stage1Signature = typeof snap.stage1Signature === "string" ? snap.stage1Signature : "";
     state.stage2Signature = typeof snap.stage2Signature === "string" ? snap.stage2Signature : "";
     state.stage3Signature = typeof snap.stage3Signature === "string" ? snap.stage3Signature : "";
+    state.stage4Signature = typeof snap.stage4Signature === "string" ? snap.stage4Signature : "";
     state.stage2ForRunId = Number.isFinite(Number(snap.stage2ForRunId)) ? Number(snap.stage2ForRunId) : -1;
     state.stage3ForRunId = Number.isFinite(Number(snap.stage3ForRunId)) ? Number(snap.stage3ForRunId) : -1;
+    state.stage3CocktailForRunId = Number.isFinite(Number(snap.stage3CocktailForRunId)) ? Number(snap.stage3CocktailForRunId) : -1;
     state.stage4ForRunId = Number.isFinite(Number(snap.stage4ForRunId)) ? Number(snap.stage4ForRunId) : -1;
+    state.stage4ForStage2RunId = Number.isFinite(Number(snap.stage4ForStage2RunId))
+      ? Number(snap.stage4ForStage2RunId)
+      : (snap.stage2Result ? state.stage2RunId : 0);
+    state.stage1ExecutedBounds = (snap.stage1ExecutedBounds && typeof snap.stage1ExecutedBounds === "object")
+      ? snap.stage1ExecutedBounds
+      : null;
+    if (snap.activeDrawerView === "engine" || snap.activeDrawerView === "live") {
+      state.activeDrawerView = snap.activeDrawerView;
+    }
 
     if (snap.stage1Result && typeof snap.stage1Result === "object") {
       state.stage1Result = snap.stage1Result;
@@ -1769,6 +1797,14 @@
         : (gmxOk ? "TIP4P/Ice: pre-MD shell (local gmx only)" : "TIP4P/Ice: pre-MD shell (gmx optional)");
       $("stage2-run-orca-wrap").hidden = !(orcaOk && state.systemStatus.isLocalhost);
       $("btn-open-terminal").hidden = !state.systemStatus.isLocalhost;
+      if ($("btn-stop-server")) {
+        $("btn-stop-server").hidden = !state.systemStatus.isLocalhost;
+      }
+      const wasOffline = Boolean(state.serverOffline);
+      setServerOfflineUi(false);
+      if (wasOffline) {
+        showBanner("Reconnected to the local workspace server.", "ok");
+      }
 
       const preflight = data.preflight || null;
       const readyNow = preflight
@@ -1824,9 +1860,76 @@
       return data;
     } catch (err) {
       if (err.status === undefined) {
-        showBanner("Cannot reach the local workspace API. Check that run_workspace.py is running.", "error");
+        setServerOfflineUi(true);
+        if (!options.fromOfflinePoll) {
+          showBanner("Local workspace server is turned off. Follow the reopen steps at the top of the page.", "error");
+        }
       }
       return null;
+    }
+  }
+
+  function stopOfflineReconnectPolling() {
+    if (state.offlinePollTimer !== null) {
+      clearInterval(state.offlinePollTimer);
+      state.offlinePollTimer = null;
+    }
+  }
+
+  function setServerOfflineUi(isOffline, customMessage) {
+    const nextOffline = Boolean(isOffline);
+    state.serverOffline = nextOffline;
+    const card = $("server-offline-card");
+    const stopBtn = $("btn-stop-server");
+    const fb = $("server-offline-feedback");
+    if (card) card.hidden = !nextOffline;
+    if (!nextOffline) {
+      stopOfflineReconnectPolling();
+      if (fb) fb.textContent = "";
+      syncFixedHeaderOffset();
+      return;
+    }
+    if (stopBtn) stopBtn.hidden = true;
+    if (customMessage && $("server-offline-note")) {
+      $("server-offline-note").textContent = customMessage;
+    }
+    if (state.offlinePollTimer === null && typeof setInterval === "function") {
+      state.offlinePollTimer = setInterval(function () {
+        if (!state.serverOffline) {
+          stopOfflineReconnectPolling();
+          return;
+        }
+        refreshSystemStatus({ fromOfflinePoll: true });
+      }, 3000);
+    }
+    syncFixedHeaderOffset();
+  }
+
+  async function shutdownLocalServerFromUi() {
+    if (!state.systemStatus.isLocalhost) return;
+    const btn = $("btn-stop-server");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Turning off...";
+    }
+    try {
+      await apiFetch("/api/system/shutdown", { method: "POST", body: {} });
+      setServerOfflineUi(
+        true,
+        "The local workspace server has been turned off cleanly. Your stage inputs and results remain saved in this browser and will reconnect automatically whenever you start the server again."
+      );
+      showBanner("Local workspace server turned off.", "ok");
+    } catch (err) {
+      if (err && err.status === undefined) {
+        setServerOfflineUi(true);
+      } else if (!isQuietError(err)) {
+        showBanner(err.message || "Could not turn off the local server.", "error");
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Turn off server";
+      }
     }
   }
 
@@ -1903,6 +2006,233 @@
       state.stage1Signature &&
       state.stage1Signature === currentStage1Signature()
     );
+  }
+
+  function currentStage4Signature() {
+    const upCsv = state.stage4Mode === "upload" && $("s4-plate-csv-input")
+      ? $("s4-plate-csv-input").value.trim()
+      : "";
+    return JSON.stringify([
+      state.stage1RunId,
+      state.stage2Result ? state.stage2RunId : 0,
+      state.stage4Mode || "literature",
+      upCsv,
+      parseNumericField("s4-beta", 1.2, false),
+      parseNumericField("s4-viability-floor", 70.0, false)
+    ]);
+  }
+
+  function isStage4Ready() {
+    const wells = state.stage4Result && Array.isArray(state.stage4Result.wells) ? state.stage4Result.wells : [];
+    const s2LinkedOk = !state.stage2Result || (isStage2Ready() && state.stage4ForStage2RunId === state.stage2RunId);
+    const s4SigOk = !state.stage4Signature || state.stage4Signature === currentStage4Signature();
+    return Boolean(
+      isStage1Ready() &&
+      state.stage4Result &&
+      wells.length > 0 &&
+      state.stage4ForRunId === state.stage1RunId &&
+      s2LinkedOk &&
+      s4SigOk
+    );
+  }
+
+  function currentStage1Params() {
+    const curCsv = ($("stage1-csv-input") && $("stage1-csv-input").value.trim()) || "";
+    const demo1 = String(state.demoData.vendorCatalogCsv || "").trim();
+    const demo2 = String(state.demoData.pubchemBenchmarkCsv || "").trim();
+    let catalogLabel = "22-compound demo catalog";
+    let catalogFile = "demo_vendor_catalog.csv";
+    if (state.userCatalogUploaded || (curCsv && curCsv !== demo1 && curCsv !== demo2)) {
+      catalogLabel = "custom catalog CSV";
+      catalogFile = "";
+    } else if (curCsv && demo2 && curCsv === demo2) {
+      catalogLabel = "32-row PubChem benchmark";
+      catalogFile = "pubchem_cryo_benchmark.csv";
+    }
+    return {
+      catalogLabel: catalogLabel,
+      catalogFile: catalogFile,
+      csvText: curCsv,
+      maxPenMw: parseNumericField("s1-max-pen-mw", 180.0, false),
+      maxLogp: parseNumericField("s1-max-logp", 0.5, false),
+      minHbonds: parseNumericField("s1-min-hbonds", 1, true),
+      maxExtraMw: parseNumericField("s1-max-extra-mw", 600.0, false)
+    };
+  }
+
+  function formatStage1BoundsSummary(p) {
+    return (
+      "Pen MW < " + Number(p.maxPenMw).toFixed(1) + " g/mol, " +
+      "LogP < " + Number(p.maxLogp).toFixed(2) + ", " +
+      "H-bonds >= " + Number(p.minHbonds) + ", " +
+      "Extra MW <= " + Number(p.maxExtraMw).toFixed(1) + " g/mol"
+    );
+  }
+
+  function syncCarryoverProvenanceStrips() {
+    const p = currentStage1Params();
+    const boundsTxt = formatStage1BoundsSummary(p);
+    const s1HasResult = Boolean(state.stage1Result);
+    const s1Fresh = isStage1SignatureFresh();
+    const cands = stage1Candidates() || [];
+    const penCands = cands.filter(function (c) { return c.cryo_role === "penetrating_solute"; });
+    const extraCount = cands.filter(function (c) { return c.cryo_role === "extracellular_protectant"; }).length;
+    const busy = Boolean(state.pipelineBusy || state.flowAdvancing || state.customMixBusy || state.cocktailBusy);
+
+    // 1. Stage 1 live parameter & boundary feedback strip
+    const s1Strip = $("s1-boundary-strip");
+    const s1Badge = $("s1-boundary-badge");
+    const s1Note = $("s1-boundary-note");
+    if (s1Strip && s1Badge && s1Note) {
+      if (s1HasResult && s1Fresh) {
+        s1Strip.className = "carryover-strip is-synced";
+        s1Badge.className = "prov-badge prov-cosmosac";
+        s1Badge.textContent = "Applied (Run #" + state.stage1RunId + ")";
+        let heaviestPen = null;
+        penCands.forEach(function (c) {
+          if (isNum(c.mw) && (!heaviestPen || Number(c.mw) > Number(heaviestPen.mw))) {
+            heaviestPen = { name: c.chemical_name || c.catalog_id, mw: Number(c.mw) };
+          }
+        });
+        if (p.catalogFile === "demo_vendor_catalog.csv" && heaviestPen) {
+          s1Note.textContent =
+            "Active Stage 1 bounds (" + p.catalogLabel + "): " + boundsTxt +
+            " -> " + cands.length + " retained (" + penCands.length + " penetrating, " + extraCount +
+            " extracellular; heaviest penetrating solute here is " + heaviestPen.name + " at " +
+            heaviestPen.mw.toFixed(1) + " g/mol; lower Pen MW below 106 g/mol or load the 32-row PubChem benchmark where D-Sorbitol is 182.2 g/mol to test 180 to 200 g/mol shifts).";
+        } else {
+          s1Note.textContent =
+            "Active Stage 1 bounds (" + p.catalogLabel + "): " + boundsTxt +
+            " -> " + cands.length + " retained (" + penCands.length + " penetrating, " + extraCount + " extracellular).";
+        }
+      } else if (s1HasResult && !s1Fresh) {
+        s1Strip.className = "carryover-strip is-stale";
+        s1Badge.className = "prov-badge prov-pending";
+        s1Badge.textContent = "Edit pending";
+        s1Note.textContent =
+          "Edited Stage 1 bounds (" + p.catalogLabel + "): " + boundsTxt +
+          ". Preview Stage 1 to 4 Python scripts already reflect this change; click Execute Stage 1 filter (or run any downstream stage) to apply.";
+      } else {
+        s1Strip.className = "carryover-strip is-info";
+        s1Badge.className = "prov-badge prov-lit";
+        s1Badge.textContent = "Live Stage 1 parameters";
+        s1Note.textContent =
+          "Current bounds (" + p.catalogLabel + "): " + boundsTxt +
+          ". Changing any parameter updates the Stage 1 to 4 live Python scripts immediately.";
+      }
+    }
+
+    const activeSummary = s1HasResult && s1Fresh
+      ? ("Stage 1 Run #" + state.stage1RunId + " (" + p.catalogLabel + "): " + cands.length +
+         " curated compounds (" + penCands.length + " penetrating, " + extraCount + " extracellular) | " + boundsTxt)
+      : ("Pending Stage 1 parameters (" + p.catalogLabel + "): " + boundsTxt);
+
+    // 2. Stage 2 carryover strip
+    const s2Strip = $("s2-carryover-strip");
+    const s2Badge = $("s2-carryover-badge");
+    const s2Text = $("s2-candidate-source");
+    const s2SyncBtn = $("btn-sync-stage2");
+    if (s2Strip && s2Badge && s2Text) {
+      const s2HasResult = Boolean(state.stage2Result && getStage2Records().length > 0);
+      const s2Synced = isStage2Ready();
+      if (s2HasResult && s2Synced) {
+        s2Strip.className = "carryover-strip is-synced";
+        s2Badge.className = "prov-badge prov-cosmosac";
+        s2Badge.textContent = "Stage 1 data active";
+        s2Text.textContent = "Carried forward from " + activeSummary + ".";
+        if (s2SyncBtn) s2SyncBtn.hidden = true;
+      } else if (s2HasResult && !s2Synced) {
+        s2Strip.className = "carryover-strip is-stale";
+        s2Badge.className = "prov-badge prov-pending";
+        s2Badge.textContent = "Stage 1 updated";
+        s2Text.textContent =
+          "Stage 1 inputs changed (" + boundsTxt + "). Table below shows an earlier run; click Execute Stage 2 solvation or Sync & run Stage 2 to update.";
+        if (s2SyncBtn) {
+          s2SyncBtn.hidden = false;
+          s2SyncBtn.disabled = busy;
+        }
+      } else {
+        s2Strip.className = "carryover-strip";
+        s2Badge.className = "prov-badge prov-lit";
+        s2Badge.textContent = "Stage 1 carryover";
+        s2Text.textContent =
+          "Ready to evaluate " + activeSummary + ". Clicking Execute Stage 2 solvation carries your Stage 1 data forward automatically.";
+        if (s2SyncBtn) s2SyncBtn.hidden = true;
+      }
+    }
+
+    // 3. Stage 3 carryover strip
+    const s3Strip = $("s3-carryover-strip");
+    const s3Badge = $("s3-carryover-badge");
+    const s3Text = $("s3-candidate-source");
+    const s3SyncBtn = $("btn-sync-stage3");
+    if (s3Strip && s3Badge && s3Text) {
+      const s3HasResult = Boolean(state.stage3Result && getStage3Records().length > 0);
+      const s3Synced = isStage3Ready();
+      if (s3HasResult && s3Synced) {
+        s3Strip.className = "carryover-strip is-synced";
+        s3Badge.className = "prov-badge prov-cosmosac";
+        s3Badge.textContent = "Stage 1 data active";
+        s3Text.textContent = "Carried forward from " + activeSummary + ".";
+        if (s3SyncBtn) s3SyncBtn.hidden = true;
+      } else if (s3HasResult && !s3Synced) {
+        s3Strip.className = "carryover-strip is-stale";
+        s3Badge.className = "prov-badge prov-pending";
+        s3Badge.textContent = "Stage 1 updated";
+        s3Text.textContent =
+          "Stage 1 inputs changed (" + boundsTxt + "). Conformer and rheology table below shows an earlier run; click Run Stage 3 GROMACS & viscosity or Sync & run Stage 3 to update.";
+        if (s3SyncBtn) {
+          s3SyncBtn.hidden = false;
+          s3SyncBtn.disabled = busy;
+        }
+      } else {
+        s3Strip.className = "carryover-strip";
+        s3Badge.className = "prov-badge prov-lit";
+        s3Badge.textContent = "Stage 1 carryover";
+        s3Text.textContent =
+          "Ready to analyze " + activeSummary + ". Clicking Run Stage 3 GROMACS & viscosity carries your Stage 1 data forward automatically.";
+        if (s3SyncBtn) s3SyncBtn.hidden = true;
+      }
+    }
+
+    // 4. Stage 4 carryover strip (tracks Stage 1 + Stage 2 + Stage 4 sliders)
+    const s4Strip = $("s4-carryover-strip");
+    const s4Badge = $("s4-carryover-badge");
+    const s4Text = $("s4-candidate-source");
+    const s4SyncBtn = $("btn-sync-stage4");
+    if (s4Strip && s4Badge && s4Text) {
+      const s4HasResult = Boolean(state.stage4Result && Array.isArray(state.stage4Result.wells) && state.stage4Result.wells.length > 0);
+      const s4Synced = isStage4Ready();
+      const s2LinkNote = isStage2Ready()
+        ? (" + Stage 2 solvation (" + getStage2Records().length + " ln(gamma) records linked)")
+        : (state.stage2Result ? " + Stage 2 solvation (out of sync; click Sync & run Stage 4 to refresh)" : " (Stage 2 optional solvation not yet run)");
+      if (s4HasResult && s4Synced) {
+        s4Strip.className = "carryover-strip is-synced";
+        s4Badge.className = "prov-badge prov-cosmosac";
+        s4Badge.textContent = "Stage 1 & 2 active";
+        s4Text.textContent = "Carried forward from " + activeSummary + s2LinkNote + ".";
+        if (s4SyncBtn) s4SyncBtn.hidden = true;
+      } else if (s4HasResult && !s4Synced) {
+        s4Strip.className = "carryover-strip is-stale";
+        s4Badge.className = "prov-badge prov-pending";
+        s4Badge.textContent = "Upstream or slider edit";
+        s4Text.textContent =
+          "Upstream Stage 1/2 data or Stage 4 parameters changed (" + boundsTxt + "). Plate below shows an earlier run; click Sync & run Stage 4 (or Generate 96-well recipes) to update.";
+        if (s4SyncBtn) {
+          s4SyncBtn.hidden = false;
+          s4SyncBtn.disabled = busy;
+        }
+      } else {
+        s4Strip.className = "carryover-strip";
+        s4Badge.className = "prov-badge prov-lit";
+        s4Badge.textContent = "Stage 1 & 2 carryover";
+        s4Text.textContent =
+          "Ready to synthesize 96 recipes from " + activeSummary + s2LinkNote + ".";
+        if (s4SyncBtn) s4SyncBtn.hidden = true;
+      }
+    }
+
+    refreshOpenCodeDrawerLiveScript();
   }
 
   const SIGMA_MULTI_PALETTE = [
@@ -2027,6 +2357,7 @@
       const quarRows = state.stage1Result && Array.isArray(state.stage1Result.quarantined) ? state.stage1Result.quarantined : [];
       dlQuar.disabled = busy || !isStage1SignatureFresh() || quarRows.length === 0 || !(state.stage1Result && state.stage1Result.quarantined_csv);
     }
+    syncCarryoverProvenanceStrips();
   }
 
   function updateStageTabProgress() {
@@ -2037,7 +2368,7 @@
     const s2Verified = s2Recs.filter(function (r) { return recordProvenance(r) !== "pending_external_qc"; }).length;
     const s3Fresh = isStage3Ready();
     const s3Count = s3Fresh ? getStage3Records().length : 0;
-    const s4Fresh = Boolean(state.stage4Result && state.stage4ForRunId === state.stage1RunId && s1Fresh);
+    const s4Fresh = isStage4Ready();
     const s4Count = s4Fresh && Array.isArray(state.stage4Result.wells) ? state.stage4Result.wells.length : 0;
 
     const specs = [
@@ -2093,12 +2424,17 @@
     state.userCatalogUploaded = false;
     state.userPlateUploaded = false;
     state.stage1RunId = 0;
+    state.stage2RunId = 0;
     state.stage1Signature = "";
     state.stage2Signature = "";
     state.stage3Signature = "";
+    state.stage4Signature = "";
     state.stage2ForRunId = -1;
     state.stage3ForRunId = -1;
+    state.stage3CocktailForRunId = -1;
     state.stage4ForRunId = -1;
+    state.stage4ForStage2RunId = -1;
+    state.stage1ExecutedBounds = null;
     state.stage1Result = null;
     state.stage2Result = null;
     state.stage3Result = null;
@@ -2465,6 +2801,7 @@
         state.stage1Result = res;
         state.stage1RunId += 1;
         state.stage1Signature = sig;
+        state.stage1ExecutedBounds = currentStage1Params();
         renderStage1Result(res);
         refreshSmilesDatalist();
         syncCustomPourSoluteOptions();
@@ -2688,8 +3025,9 @@
     return { profiles: out, unmapped: unmapped, duplicates: duplicates };
   }
 
-  async function executeStage2() {
+  async function executeStage2(opts) {
     if (state.pipelineBusy) return false;
+    const options = opts && typeof opts === "object" && !opts.target ? opts : {};
     const uploads = buildUploadedProfiles();
     if (uploads.unmapped.length > 0) {
       showBanner("Pick a SMILES for each .orcacosmo file before running Stage 2: " + uploads.unmapped.join(", "), "error");
@@ -2702,7 +3040,7 @@
       );
       return false;
     }
-    if (isUsingBuiltInDemoCatalog()) {
+    if (!options.fromDownstreamStage && isUsingBuiltInDemoCatalog()) {
       notifyDemoSampleExecution("Stage 2");
     }
     if (!(await ensureFreshStage1ForButton("btn-run-stage2", "Execute Stage 2 solvation"))) return false;
@@ -2719,6 +3057,7 @@
       function (res) {
         state.stage2InspectAll = false;
         state.stage2Result = res;
+        state.stage2RunId += 1;
         state.stage2ForRunId = activeRunId;
         state.stage2Signature = activeS2Sig;
         renderStage2Result(res);
@@ -3786,7 +4125,9 @@
         }
       });
       state.stage3CocktailResult = res;
+      state.stage3CocktailForRunId = state.stage1RunId;
       renderCocktailResult(res);
+      refreshOpenCodeDrawerLiveScript();
       ensureViewer3dLoop();
       saveWorkspaceSnapshotNow();
       showBanner(
@@ -4124,10 +4465,13 @@
     const activeRunId = state.stage1RunId;
     const betaVal = parseNumericField("s4-beta", 1.2, false);
     const viabVal = parseNumericField("s4-viability-floor", 70.0, false);
-    const stage2Recs = (
+    const s2FreshNow = (
       state.stage2ForRunId === state.stage1RunId &&
       state.stage2Signature === currentStage2Signature()
-    ) ? getStage2Records() : [];
+    );
+    const stage2Recs = s2FreshNow ? getStage2Records() : [];
+    const activeStage2RunId = s2FreshNow ? state.stage2RunId : (state.stage2Result ? -1 : 0);
+    const activeS4Sig = currentStage4Signature();
     const payload = {
       candidates: stage1Candidates(),
       solvation_records: stage2Recs.length > 0 ? stage2Recs : null,
@@ -4140,6 +4484,8 @@
       function (res) {
         state.stage4Result = res;
         state.stage4ForRunId = activeRunId;
+        state.stage4ForStage2RunId = activeStage2RunId;
+        state.stage4Signature = activeS4Sig;
         state.s4CustomConsoleLog = "";
         state.plateAnim.filledCol = 12;
         state.plateAnim.tempC = -140;
@@ -4148,6 +4494,19 @@
         saveWorkspaceSnapshotNow();
       },
       function (res) { return "Stage 4 complete: " + (res.wells || []).length + " recipes generated across A1..H12."; });
+  }
+
+  async function syncAndRunStage4() {
+    if (state.pipelineBusy || state.flowAdvancing) return false;
+    if (!(await ensureFreshStage1ForButton("btn-sync-stage4", "Sync & run Stage 4"))) return false;
+    if (state.stage2Result && !isStage2Ready()) {
+      const up = buildUploadedProfiles();
+      if (up.unmapped.length === 0 && up.duplicates.length === 0) {
+        const ok2 = await executeStage2({ fromDownstreamStage: true });
+        if (!ok2) return false;
+      }
+    }
+    return await executeStage4();
   }
 
   async function ensureFreshStage1ForButton(targetBtnId, targetIdleText) {
@@ -5511,7 +5870,349 @@
     updateVesselLayersSvg(0, 0, 0, 100, !options.noAnimate);
   }
 
-  /* Stage-focused Python script drawer */
+  /* Stage-focused Python script drawer (dynamic live script + read-only backend module) */
+  const BACKEND_MODULE_FILENAMES = {
+    stage1: "stage1_curation.py",
+    stage2: "stage2_solvation.py",
+    stage3: "stage3_gromacs.py",
+    stage4: "pipeline_al.py"
+  };
+
+  function pyJsonLiteral(val) {
+    return "json.loads(" + JSON.stringify(JSON.stringify(val)) + ")";
+  }
+
+  function pyStage1LoaderBlock(p) {
+    const lines = [
+      "# Live Stage 1 curation parameters carried across the pipeline",
+      "MAX_PENETRATING_MW = " + Number(p.maxPenMw).toFixed(1),
+      "MAX_PENETRATING_LOGP = " + Number(p.maxLogp).toFixed(2),
+      "MIN_H_BONDS = " + Number(p.minHbonds),
+      "MAX_EXTRACELLULAR_MW = " + Number(p.maxExtraMw).toFixed(1)
+    ];
+    if (p.catalogFile) {
+      lines.push('CATALOG_PATH = resolve_data_dir() / "' + p.catalogFile + '"');
+      lines.push('CATALOG_CSV_TEXT = CATALOG_PATH.read_text(encoding="utf-8")');
+    } else {
+      lines.push("CATALOG_CSV_TEXT = " + pyJsonLiteral(p.csvText || ""));
+    }
+    return lines;
+  }
+
+  function buildLiveStagePythonScript(moduleName) {
+    const mod = moduleName || state.activeTab || "stage1";
+    const p = currentStage1Params();
+    const header = [
+      "# Virtual Cryoprotectant Workspace | Live reproducible Python script (" + mod.toUpperCase() + ")",
+      "# Updates dynamically whenever you change parameters or carry data across Stages 1 to 4.",
+      "# Run from the workspace folder: uv run python run_" + mod + "_live.py",
+      "",
+      "from __future__ import annotations",
+      "",
+      "import json"
+    ];
+
+    if (mod === "stage1") {
+      return header.concat([
+        "from vcw.stage1_curation import curate_catalog_csv",
+        "from vcw.system_preflight import resolve_data_dir",
+        ""
+      ], pyStage1LoaderBlock(p), [
+        "",
+        "stage1_out = curate_catalog_csv(",
+        "    csv_text=CATALOG_CSV_TEXT,",
+        "    max_penetrating_mw=MAX_PENETRATING_MW,",
+        "    max_penetrating_logp=MAX_PENETRATING_LOGP,",
+        "    min_h_bonds=MIN_H_BONDS,",
+        "    max_extracellular_mw=MAX_EXTRACELLULAR_MW,",
+        ")",
+        'candidates = stage1_out["candidates"]',
+        'quarantined = stage1_out["quarantined"]',
+        "print(",
+        '    f"Stage 1 retained {len(candidates)} / {stage1_out[\'total_rows\']} compounds "',
+        '    f"(Pen MW < {MAX_PENETRATING_MW:.1f} g/mol, LogP < {MAX_PENETRATING_LOGP:.2f}, "',
+        '    f"H-bonds >= {MIN_H_BONDS}, Extra MW <= {MAX_EXTRACELLULAR_MW:.1f} g/mol; "',
+        '    f"{len(quarantined)} quarantined)."',
+        ")",
+        "for row in candidates:",
+        '    print(f"  - {row[\'chemical_name\']} ({row[\'cryo_role\']}): MW={row[\'mw\']:.1f}, LogP={row[\'logp\']:.2f}")',
+        ""
+      ]).join("\n");
+    }
+
+    if (mod === "stage2") {
+      const uploads = buildUploadedProfiles();
+      const hasUploads = Object.keys(uploads.profiles).length > 0;
+      const runOrcaFlag = Boolean(state.systemStatus.orcaAvailable && $("stage2-run-orca") && $("stage2-run-orca").checked);
+      return header.concat([
+        "from vcw.stage1_curation import curate_catalog_csv",
+        "from vcw.stage2_solvation import evaluate_solvation_stage",
+        "from vcw.system_preflight import resolve_data_dir",
+        ""
+      ], pyStage1LoaderBlock(p), [
+        "",
+        "TEMPS_K = [298.15, 253.15]",
+        "RUN_ORCA_LOCALLY = " + (runOrcaFlag ? "True" : "False"),
+        "UPLOADED_ORCACOSMO = " + (hasUploads ? pyJsonLiteral(uploads.profiles) : "None"),
+        "",
+        "stage1_out = curate_catalog_csv(",
+        "    csv_text=CATALOG_CSV_TEXT,",
+        "    max_penetrating_mw=MAX_PENETRATING_MW,",
+        "    max_penetrating_logp=MAX_PENETRATING_LOGP,",
+        "    min_h_bonds=MIN_H_BONDS,",
+        "    max_extracellular_mw=MAX_EXTRACELLULAR_MW,",
+        ")",
+        "stage2_out = evaluate_solvation_stage(",
+        '    candidates=stage1_out["candidates"],',
+        "    temps_k=TEMPS_K,",
+        "    uploaded_orcacosmo=UPLOADED_ORCACOSMO,",
+        "    run_orca=RUN_ORCA_LOCALLY,",
+        ")",
+        'records = stage2_out["records"]',
+        'ternary = stage2_out.get("ternary_cocktails", [])',
+        'print(f"Stage 2 evaluated {len(records)} Stage 1 candidates and {len(ternary)} ternary 253.15 K pairs.")',
+        "for rec in records:",
+        '    print(f"  - {rec[\'chemical_name\']}: status={rec.get(\'status\')}, ln_gamma_253k={rec.get(\'ln_gamma_253k\')}")',
+        ""
+      ]).join("\n");
+    }
+
+    if (mod === "stage3") {
+      const gmxOk = Boolean(state.systemStatus.gmxAvailable && state.systemStatus.isLocalhost);
+      const ckPcts = syncCocktailWaterLabel();
+      let ckCpaName = ($("s3-ck-cpa-select") && $("s3-ck-cpa-select").value) || "None";
+      let ckAmName = ($("s3-ck-amide-select") && $("s3-ck-amide-select").value) || "None";
+      let ckSugName = ($("s3-ck-sugar-select") && $("s3-ck-sugar-select").value) || "None";
+      if (ckPcts.cpa <= 0) ckCpaName = "None";
+      if (ckPcts.am <= 0) ckAmName = "None";
+      if (ckPcts.sug <= 0) ckSugName = "None";
+      const ckCpaSmiles = ckCpaName !== "None" ? selectedOptionSmiles("s3-ck-cpa-select", ckCpaName) : "";
+      const ckAmSmiles = ckAmName !== "None" ? selectedOptionSmiles("s3-ck-amide-select", ckAmName) : "";
+      const ckSugSmiles = ckSugName !== "None" ? selectedOptionSmiles("s3-ck-sugar-select", ckSugName) : "";
+      return header.concat([
+        "from vcw.stage1_curation import curate_catalog_csv",
+        "from vcw.stage3_gromacs import prepare_3d_solvation_stage, simulate_cocktail_md_box",
+        "from vcw.system_preflight import resolve_data_dir",
+        ""
+      ], pyStage1LoaderBlock(p), [
+        "",
+        "RUN_GMX_LOCAL = " + (gmxOk ? "True" : "False"),
+        "COCKTAIL_CPA_NAME = " + pyJsonLiteral(ckCpaName),
+        "COCKTAIL_CPA_SMILES = " + pyJsonLiteral(ckCpaSmiles),
+        "COCKTAIL_CPA_WT_PCT = " + Number(ckPcts.cpa).toFixed(1),
+        "COCKTAIL_AMIDE_NAME = " + pyJsonLiteral(ckAmName),
+        "COCKTAIL_AMIDE_SMILES = " + pyJsonLiteral(ckAmSmiles),
+        "COCKTAIL_AMIDE_WT_PCT = " + Number(ckPcts.am).toFixed(1),
+        "COCKTAIL_SUGAR_NAME = " + pyJsonLiteral(ckSugName),
+        "COCKTAIL_SUGAR_SMILES = " + pyJsonLiteral(ckSugSmiles),
+        "COCKTAIL_SUGAR_WT_PCT = " + Number(ckPcts.sug).toFixed(1),
+        "COCKTAIL_WATER_WT_PCT = " + Number(ckPcts.wat).toFixed(1),
+        "",
+        "stage1_out = curate_catalog_csv(",
+        "    csv_text=CATALOG_CSV_TEXT,",
+        "    max_penetrating_mw=MAX_PENETRATING_MW,",
+        "    max_penetrating_logp=MAX_PENETRATING_LOGP,",
+        "    min_h_bonds=MIN_H_BONDS,",
+        "    max_extracellular_mw=MAX_EXTRACELLULAR_MW,",
+        ")",
+        "stage3_out = prepare_3d_solvation_stage(",
+        '    candidates=stage1_out["candidates"],',
+        "    run_gmx_solvate=RUN_GMX_LOCAL,",
+        ")",
+        'print(f"Stage 3 prepared {len(stage3_out[\'records\'])} conformer and rheology packages.")',
+        "if COCKTAIL_CPA_WT_PCT + COCKTAIL_AMIDE_WT_PCT + COCKTAIL_SUGAR_WT_PCT > 0.1 and COCKTAIL_WATER_WT_PCT >= 5.0:",
+        "    cocktail_out = simulate_cocktail_md_box(",
+        "        penetrating_cpa_name=COCKTAIL_CPA_NAME,",
+        "        penetrating_cpa_smiles=COCKTAIL_CPA_SMILES,",
+        "        penetrating_cpa_pct=COCKTAIL_CPA_WT_PCT,",
+        "        amide_modulator_name=COCKTAIL_AMIDE_NAME,",
+        "        amide_modulator_smiles=COCKTAIL_AMIDE_SMILES,",
+        "        amide_modulator_pct=COCKTAIL_AMIDE_WT_PCT,",
+        "        extracellular_sugar_name=COCKTAIL_SUGAR_NAME,",
+        "        extracellular_sugar_smiles=COCKTAIL_SUGAR_SMILES,",
+        "        extracellular_sugar_pct=COCKTAIL_SUGAR_WT_PCT,",
+        "        water_pct=COCKTAIL_WATER_WT_PCT,",
+        "        box_nm=2.6,",
+        "        npt_steps=250,",
+        "        run_gmx_md=RUN_GMX_LOCAL,",
+        '        candidates=stage1_out["candidates"],',
+        "    )",
+        "    print(",
+        '        f"Cocktail 253.15 K rheology: eta_25C={cocktail_out[\'est_viscosity_298k_mpas\']:.2f} mPa.s, "',
+        '        f"Tg={cocktail_out[\'est_tg_c\']:.1f} C, gmx_md={cocktail_out[\'gmx_md_executed\']}"',
+        "    )",
+        ""
+      ]).join("\n");
+    }
+
+    // stage4
+    const betaVal = parseNumericField("s4-beta", 1.2, false);
+    const viabVal = parseNumericField("s4-viability-floor", 70.0, false);
+    const isUploadMode = state.stage4Mode === "upload";
+    const rawPlateTxt = ($("s4-plate-csv-input") && $("s4-plate-csv-input").value.trim()) || "";
+    const sampleTrim = String(state.demoData.samplePlateCsv || "").trim();
+    const hopkinsTrim = String(state.demoData.hopkinsCwrCsv || "").trim();
+    const plateLines = [];
+    if (!isUploadMode) {
+      plateLines.push("UPLOADED_PLATE_CSV = None");
+    } else if (!state.userPlateUploaded && (!rawPlateTxt || (sampleTrim && rawPlateTxt === sampleTrim))) {
+      plateLines.push('UPLOADED_PLATE_CSV = (resolve_data_dir() / "sample_96well_upload.csv").read_text(encoding="utf-8")');
+    } else if (!state.userPlateUploaded && hopkinsTrim && rawPlateTxt === hopkinsTrim) {
+      plateLines.push('UPLOADED_PLATE_CSV = (resolve_data_dir() / "hopkins2012_cwr_benchmark.csv").read_text(encoding="utf-8")');
+    } else {
+      plateLines.push("UPLOADED_PLATE_CSV = " + pyJsonLiteral(rawPlateTxt));
+    }
+
+    const pourCpaPct = parseFloat(($("pour-cpa") && $("pour-cpa").value) || "0") || 0;
+    const pourAmPct = parseFloat(($("pour-amide") && $("pour-amide").value) || "0") || 0;
+    const pourSugPct = parseFloat(($("pour-sugar") && $("pour-sugar").value) || "0") || 0;
+    const pourWaterPct = Math.max(0, Number((100.0 - pourCpaPct - pourAmPct - pourSugPct).toFixed(1)));
+    let pourCpaName = ($("pour-cpa-select") && $("pour-cpa-select").value) || "None";
+    let pourAmName = ($("pour-amide-select") && $("pour-amide-select").value) || "None";
+    let pourSugName = ($("pour-sugar-select") && $("pour-sugar-select").value) || "None";
+    if (pourCpaPct <= 0) pourCpaName = "None";
+    if (pourAmPct <= 0) pourAmName = "None";
+    if (pourSugPct <= 0) pourSugName = "None";
+    const pourCpaSmi = pourCpaName !== "None" ? selectedOptionSmiles("pour-cpa-select", pourCpaName) : "";
+    const pourAmSmi = pourAmName !== "None" ? selectedOptionSmiles("pour-amide-select", pourAmName) : "";
+    const pourSugSmi = pourSugName !== "None" ? selectedOptionSmiles("pour-sugar-select", pourSugName) : "";
+
+    return header.concat([
+      "from vcw.pipeline_al import run_active_learning_plate, score_custom_formulation",
+      "from vcw.stage1_curation import curate_catalog_csv",
+      "from vcw.stage2_solvation import evaluate_solvation_stage",
+      "from vcw.system_preflight import resolve_data_dir",
+      ""
+    ], pyStage1LoaderBlock(p), [
+      "",
+      "INCLUDE_STAGE2_SOLVATION = " + (state.stage2Result ? "True" : "False"),
+      "EXPLORATION_BETA = " + Number(betaVal).toFixed(2),
+      "VIABILITY_FLOOR_PCT = " + Number(viabVal).toFixed(1)
+    ], plateLines, [
+      "",
+      "stage1_out = curate_catalog_csv(",
+      "    csv_text=CATALOG_CSV_TEXT,",
+      "    max_penetrating_mw=MAX_PENETRATING_MW,",
+      "    max_penetrating_logp=MAX_PENETRATING_LOGP,",
+      "    min_h_bonds=MIN_H_BONDS,",
+      "    max_extracellular_mw=MAX_EXTRACELLULAR_MW,",
+      ")",
+      'solvation_records = evaluate_solvation_stage(stage1_out["candidates"])["records"] if INCLUDE_STAGE2_SOLVATION else None',
+      "stage4_out = run_active_learning_plate(",
+      '    candidates=stage1_out["candidates"],',
+      "    solvation_records=solvation_records,",
+      "    uploaded_plate_csv=UPLOADED_PLATE_CSV,",
+      "    exploration_beta=EXPLORATION_BETA,",
+      "    viability_floor_pct=VIABILITY_FLOOR_PCT,",
+      ")",
+      'top_well = stage4_out["wells"][0]',
+      "print(",
+      '    f"Stage 4 generated {len(stage4_out[\'wells\'])} recipes (top well {top_well[\'well_id\']}: "',
+      '    f"P(glass)={top_well[\'pred_glass_prob\']:.3f}, CWR={top_well[\'est_cwr_c_min\']} C/min)."',
+      ")",
+      "CUSTOM_CPA_WT_PCT = " + Number(pourCpaPct).toFixed(1),
+      "CUSTOM_AMIDE_WT_PCT = " + Number(pourAmPct).toFixed(1),
+      "CUSTOM_SUGAR_WT_PCT = " + Number(pourSugPct).toFixed(1),
+      "CUSTOM_WATER_WT_PCT = " + Number(pourWaterPct).toFixed(1),
+      "if CUSTOM_CPA_WT_PCT + CUSTOM_AMIDE_WT_PCT + CUSTOM_SUGAR_WT_PCT > 0.0:",
+      "    custom_out = score_custom_formulation(",
+      "        penetrating_cpa_name=" + pyJsonLiteral(pourCpaName) + ",",
+      "        penetrating_cpa_smiles=" + pyJsonLiteral(pourCpaSmi) + ",",
+      "        penetrating_cpa_pct=CUSTOM_CPA_WT_PCT,",
+      "        amide_modulator_name=" + pyJsonLiteral(pourAmName) + ",",
+      "        amide_modulator_smiles=" + pyJsonLiteral(pourAmSmi) + ",",
+      "        amide_modulator_pct=CUSTOM_AMIDE_WT_PCT,",
+      "        extracellular_sugar_name=" + pyJsonLiteral(pourSugName) + ",",
+      "        extracellular_sugar_smiles=" + pyJsonLiteral(pourSugSmi) + ",",
+      "        extracellular_sugar_pct=CUSTOM_SUGAR_WT_PCT,",
+      "        water_pct=CUSTOM_WATER_WT_PCT,",
+      '        candidates=stage1_out["candidates"],',
+      "        solvation_records=solvation_records,",
+      "        uploaded_plate_csv=UPLOADED_PLATE_CSV,",
+      "        exploration_beta=EXPLORATION_BETA,",
+      "        viability_floor_pct=VIABILITY_FLOOR_PCT,",
+      "    )",
+      '    w = custom_out["well"]',
+      '    print(f"Active cryovial mix: P(glass)={w[\'pred_glass_prob\']:.3f}, state={w[\'predicted_state\']}, Osm={w[\'osmolality_osm_kg\']}")',
+      ""
+    ]).join("\n");
+  }
+
+  function updateCodeDrawerSyncBadge() {
+    const badge = $("code-drawer-sync-badge");
+    if (!badge) return;
+    if (state.activeDrawerView === "engine") {
+      badge.className = "prov-badge prov-lit";
+      badge.textContent = "Backend module (read-only)";
+      return;
+    }
+    const mod = state.activeDrawerModule || "stage1";
+    const synced = (
+      (mod === "stage1" && isStage1Ready()) ||
+      (mod === "stage2" && isStage2Ready()) ||
+      (mod === "stage3" && isStage3Ready()) ||
+      (mod === "stage4" && isStage4Ready())
+    );
+    if (synced) {
+      badge.className = "prov-badge prov-cosmosac";
+      badge.textContent = "Synced with executed run";
+    } else {
+      badge.className = "prov-badge prov-pending";
+      badge.textContent = "Live UI parameters (draft)";
+    }
+  }
+
+  function refreshOpenCodeDrawerLiveScript() {
+    const drawer = $("code-drawer");
+    if (!drawer || drawer.hidden || state.activeDrawerView !== "live") return;
+    const mod = state.activeDrawerModule || state.activeTab || "stage1";
+    const liveSrc = buildLiveStagePythonScript(mod);
+    state.currentDrawerSource = liveSrc;
+    state.currentDrawerFilename = "run_" + mod + "_live.py";
+    if ($("code-drawer-code")) {
+      $("code-drawer-code").textContent = liveSrc;
+    }
+    updateCodeDrawerSyncBadge();
+  }
+
+  async function renderCodeDrawerActiveView() {
+    const mod = state.activeDrawerModule || state.activeTab || "stage1";
+    document.querySelectorAll("[data-drawer-view]").forEach(function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-drawer-view") === state.activeDrawerView);
+    });
+    updateCodeDrawerSyncBadge();
+    $("btn-open-terminal").hidden = !state.systemStatus.isLocalhost;
+
+    if (state.activeDrawerView === "live") {
+      const liveSrc = buildLiveStagePythonScript(mod);
+      state.currentDrawerSource = liveSrc;
+      state.currentDrawerFilename = "run_" + mod + "_live.py";
+      $("code-drawer-code").textContent = liveSrc;
+      return;
+    }
+
+    state.currentDrawerFilename = BACKEND_MODULE_FILENAMES[mod] || (mod + ".py");
+    if (state.cachedEngineSources[mod]) {
+      state.currentDrawerSource = state.cachedEngineSources[mod];
+      $("code-drawer-code").textContent = state.currentDrawerSource;
+      return;
+    }
+    $("code-drawer-code").textContent = "Loading backend engine module...";
+    try {
+      const data = await apiFetch("/api/code/" + encodeURIComponent(mod));
+      const src = pick(data, ["source_code", "content", "source"]) || "";
+      state.cachedEngineSources[mod] = src;
+      if (state.activeDrawerModule === mod && state.activeDrawerView === "engine") {
+        state.currentDrawerSource = src;
+        $("code-drawer-code").textContent = src;
+      }
+      const localOk = data.is_localhost === undefined ? state.systemStatus.isLocalhost : Boolean(data.is_localhost);
+      $("btn-open-terminal").hidden = !localOk;
+    } catch (err) {
+      $("code-drawer-code").textContent = "Could not load script: " + err.message;
+    }
+  }
+
   async function openCodeDrawer(moduleName) {
     const mod = moduleName || state.activeTab || "stage1";
     state.activeDrawerModule = mod;
@@ -5525,27 +6226,20 @@
     openModal("code-drawer");
 
     $("code-drawer-content").hidden = false;
-    $("code-drawer-code").textContent = "Loading stage Python script...";
-
-    try {
-      const data = await apiFetch("/api/code/" + encodeURIComponent(state.activeDrawerModule));
-      const src = pick(data, ["source_code", "content", "source"]) || "";
-      state.currentDrawerSource = src;
-      $("code-drawer-code").textContent = src;
-      const localOk = data.is_localhost === undefined ? state.systemStatus.isLocalhost : Boolean(data.is_localhost);
-      $("btn-open-terminal").hidden = !localOk;
-    } catch (err) {
-      $("code-drawer-code").textContent = "Could not load script: " + err.message;
-    }
+    await renderCodeDrawerActiveView();
   }
 
   async function launchSystemTerminal() {
     const fb = $("terminal-feedback");
     fb.textContent = "Opening system terminal with script...";
+    const body = { module_name: state.activeDrawerModule, show_source: true };
+    if (state.activeDrawerView === "live") {
+      body.live_script_source = buildLiveStagePythonScript(state.activeDrawerModule);
+    }
     try {
       const res = await apiFetch("/api/code/open-terminal", {
         method: "POST",
-        body: { module_name: state.activeDrawerModule, show_source: true }
+        body: body
       });
       fb.textContent = res.message || "Opened complete Python script inside system terminal.";
     } catch (err) {
@@ -5685,6 +6379,26 @@
     $("btn-verify-system").addEventListener("click", async function () {
       await refreshSystemStatus({ openManualCheck: true });
     });
+    const stopServerBtn = $("btn-stop-server");
+    if (stopServerBtn) {
+      stopServerBtn.addEventListener("click", shutdownLocalServerFromUi);
+    }
+    const reconnectBtn = $("btn-reconnect-server");
+    if (reconnectBtn) {
+      reconnectBtn.addEventListener("click", async function () {
+        const fb = $("server-offline-feedback");
+        if (fb) fb.textContent = "Checking 127.0.0.1...";
+        reconnectBtn.disabled = true;
+        try {
+          const ok = await refreshSystemStatus({ fromRecheck: true });
+          if (!ok && fb) {
+            fb.textContent = "Still offline. Start the server first, then click Reconnect now.";
+          }
+        } finally {
+          reconnectBtn.disabled = false;
+        }
+      });
+    }
     $("btn-preflight-recheck").addEventListener("click", async function () {
       const btn = $("btn-preflight-recheck");
       if (btn) btn.textContent = "Checking...";
@@ -5815,6 +6529,9 @@
     $("btn-next-stage2").addEventListener("click", advanceToStage2);
     $("btn-next-stage3").addEventListener("click", advanceToStage3);
     $("btn-next-stage4").addEventListener("click", advanceToStage4);
+    if ($("btn-sync-stage2")) $("btn-sync-stage2").addEventListener("click", executeStage2);
+    if ($("btn-sync-stage3")) $("btn-sync-stage3").addEventListener("click", executeStage3);
+    if ($("btn-sync-stage4")) $("btn-sync-stage4").addEventListener("click", syncAndRunStage4);
     $("btn-download-clean-csv").addEventListener("click", function () {
       if (state.stage1Result && state.stage1Result.clean_csv) {
         downloadTextFile("vcw_curated_candidates.csv", state.stage1Result.clean_csv, "text/csv;charset=utf-8");
@@ -5973,21 +6690,25 @@
     });
     $("s3-cocktail-preset").addEventListener("change", function (ev) {
       applyCocktailPreset(ev.target.value);
+      refreshOpenCodeDrawerLiveScript();
       saveWorkspaceSnapshotNow();
     });
     ["s3-ck-cpa-pct", "s3-ck-amide-pct", "s3-ck-sugar-pct"].forEach(function (inpId) {
       $(inpId).addEventListener("input", function () {
         handleCocktailBuilderInput(inpId, "input");
+        refreshOpenCodeDrawerLiveScript();
         scheduleWorkspaceSave();
       });
       $(inpId).addEventListener("change", function () {
         handleCocktailBuilderInput(inpId, "change");
+        refreshOpenCodeDrawerLiveScript();
         saveWorkspaceSnapshotNow();
       });
     });
     ["s3-ck-cpa-select", "s3-ck-amide-select", "s3-ck-sugar-select"].forEach(function (selId) {
       $(selId).addEventListener("change", function () {
         handleCocktailBuilderInput(selId, "change");
+        refreshOpenCodeDrawerLiveScript();
         saveWorkspaceSnapshotNow();
       });
     });
@@ -6128,6 +6849,7 @@
         $("s4-mode-caption").textContent = state.stage4Mode === "upload"
           ? "Upload measured 96-well outcomes (glass, haze, ice, empty) to re-fit the ensemble and rank the next experimental plate."
           : "Pre-lab mode calibrates binary wt% glass thresholds on 23 published cryobiology measurements (Hopkins et al., Cryobiology 2012) and synthesizes 96 candidate mixtures from your Stage 1 solutes.";
+        updateStageTabProgress();
         saveWorkspaceSnapshotNow();
       });
     });
@@ -6138,6 +6860,7 @@
       if (!cur || (s1 && cur === s1) || (s2 && cur === s2)) {
         state.userPlateUploaded = false;
       }
+      updateStageTabProgress();
       scheduleWorkspaceSave();
     });
     $("btn-load-hopkins-plate").addEventListener("click", async function () {
@@ -6145,6 +6868,7 @@
       if (d && state.demoData.hopkinsCwrCsv) {
         state.userPlateUploaded = false;
         $("s4-plate-csv-input").value = state.demoData.hopkinsCwrCsv;
+        updateStageTabProgress();
         saveWorkspaceSnapshotNow();
         showBanner("Loaded the 38-row Hopkins et al. (Cryobiology 2012, PMC3500404) CWR benchmark plate.", "ok");
       }
@@ -6154,16 +6878,19 @@
       if (d && state.demoData.samplePlateCsv) {
         state.userPlateUploaded = false;
         $("s4-plate-csv-input").value = state.demoData.samplePlateCsv;
+        updateStageTabProgress();
         saveWorkspaceSnapshotNow();
         showBanner("Loaded the example plate format (illustrative values).", "ok");
       }
     });
     $("s4-beta").addEventListener("input", function (ev) {
       $("s4-beta-val").textContent = parseFloat(ev.target.value).toFixed(1);
+      updateStageTabProgress();
       scheduleWorkspaceSave();
     });
     $("s4-viability-floor").addEventListener("input", function (ev) {
       $("s4-viability-val").textContent = ev.target.value + "%";
+      updateStageTabProgress();
       scheduleWorkspaceSave();
     });
     $("btn-run-stage4").addEventListener("click", executeStage4);
@@ -6197,11 +6924,13 @@
     ["pour-cpa", "pour-amide", "pour-sugar"].forEach(function (sliderId) {
       $(sliderId).addEventListener("input", function () {
         handleCustomPourSliders(sliderId);
+        refreshOpenCodeDrawerLiveScript();
       });
     });
     ["pour-cpa-select", "pour-amide-select", "pour-sugar-select"].forEach(function (selectId) {
       $(selectId).addEventListener("change", function () {
         handleCustomPourSliders(selectId);
+        refreshOpenCodeDrawerLiveScript();
       });
     });
     $("btn-score-custom-pour").addEventListener("click", scoreCustomMix);
@@ -6275,12 +7004,26 @@
         openCodeDrawer(btn.getAttribute("data-code-module"));
       });
     });
+    const drawerViewGroup = $("code-drawer-view-group");
+    if (drawerViewGroup) {
+      drawerViewGroup.addEventListener("click", function (ev) {
+        const viewBtn = ev.target && ev.target.closest ? ev.target.closest("[data-drawer-view]") : null;
+        if (!viewBtn) return;
+        const nextView = viewBtn.getAttribute("data-drawer-view");
+        if (nextView && nextView !== state.activeDrawerView) {
+          state.activeDrawerView = nextView;
+          $("terminal-feedback").textContent = "";
+          renderCodeDrawerActiveView();
+          saveWorkspaceSnapshotNow();
+        }
+      });
+    }
     $("btn-copy-python").addEventListener("click", function () {
       if (!state.currentDrawerSource) return;
       if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
         Promise.resolve(navigator.clipboard.writeText(state.currentDrawerSource)).then(
           function () {
-            $("terminal-feedback").textContent = "Copied Python script.";
+            $("terminal-feedback").textContent = "Copied Python script (" + (state.currentDrawerFilename || "script.py") + ").";
           },
           function () {
             $("terminal-feedback").textContent = "Select and copy the Python script shown below.";
@@ -6290,11 +7033,25 @@
         $("terminal-feedback").textContent = "Select and copy the Python script shown below.";
       }
     });
+    const dlPyBtn = $("btn-download-python");
+    if (dlPyBtn) {
+      dlPyBtn.addEventListener("click", function () {
+        if (!state.currentDrawerSource) return;
+        const fname = state.currentDrawerFilename || ("run_" + (state.activeDrawerModule || "stage1") + "_live.py");
+        downloadTextFile(fname, state.currentDrawerSource, "text/x-python;charset=utf-8");
+        $("terminal-feedback").textContent = "Downloaded " + fname + ".";
+      });
+    }
     $("btn-open-terminal").addEventListener("click", launchSystemTerminal);
   }
 
   async function init() {
     document.documentElement.setAttribute("data-theme", "light");
+    if ($("server-offline-card")) $("server-offline-card").hidden = true;
+    if ($("btn-stop-server")) $("btn-stop-server").hidden = true;
+    ["btn-sync-stage2", "btn-sync-stage3", "btn-sync-stage4"].forEach(function (id) {
+      if ($(id)) $(id).hidden = true;
+    });
     const wf = $("vcw-webfonts");
     if (wf && wf.media === "print") {
       wf.media = "all";

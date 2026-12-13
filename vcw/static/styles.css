@@ -3049,3 +3049,94 @@ details.audit-details[open] > .audit-summary > span:first-child::before {
     transition: none;
   }
 }
+
+/* Cross-Stage Carryover Provenance Strips & Local Server Offline Card */
+.carryover-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+}
+
+.carryover-strip.is-synced {
+  border-color: rgba(15, 118, 110, 0.36);
+  background: rgba(236, 253, 245, 0.56);
+}
+
+.carryover-strip.is-stale {
+  border-color: rgba(180, 83, 9, 0.45);
+  background: #fffbeb;
+}
+
+.carryover-strip-main {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.carryover-strip-text {
+  font-size: 0.81rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.server-offline-card {
+  margin-bottom: 18px;
+  border: 1.5px solid rgba(180, 83, 9, 0.45);
+  background: #fffdf7;
+}
+
+.server-offline-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.server-offline-head > div:first-child {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.server-offline-title {
+  margin-top: 6px;
+}
+
+.server-offline-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.server-offline-step {
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline);
+  background: #ffffff;
+}
+
+.server-offline-step strong {
+  display: block;
+  font-size: 0.82rem;
+  margin-bottom: 4px;
+  color: var(--ink-primary);
+}
+
+@media (max-width: 900px) {
+  .server-offline-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -13,8 +13,10 @@ import json
 import os
 import platform
 import shutil
+import signal
 import socket
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -150,18 +152,270 @@ def _wait_and_open_browser(host: str, port: int, timeout_seconds: float = 8.0) -
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Launch the Virtual Cryoprotectant Workspace web application.")
+    parser = argparse.ArgumentParser(description="Launch or manage the Virtual Cryoprotectant Workspace web application.")
+    parser.add_argument(
+        "action",
+        nargs="?",
+        choices=("start", "background", "status", "stop"),
+        default=None,
+        help="Optional lifecycle command: start (default), background, status, or stop.",
+    )
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1, this computer only).")
     parser.add_argument("--port", type=int, default=8765, help="TCP port (default: 8765).")
     parser.add_argument("--no-browser", action="store_true", help="Do not open the browser automatically.")
     parser.add_argument("--no-auto-setup", action="store_true", help="Skip automatic download of missing optional profiles.")
     parser.add_argument("--reload", action="store_true", help="Reload when Python files change (development).")
     parser.add_argument(
+        "--background",
+        action="store_true",
+        help="Start the local server quietly in the background so you can close the terminal window.",
+    )
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Check whether the local workspace server is currently running.",
+    )
+    parser.add_argument(
+        "--stop",
+        action="store_true",
+        help="Gracefully turn off the running local workspace server.",
+    )
+    parser.add_argument(
+        "--_daemon-child",
+        dest="daemon_child",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
         "--share",
         action="store_true",
         help="Sharing mode for a reviewer behind a tunnel. Prints tunnel instructions; never starts one.",
     )
     return parser
+
+
+SERVER_STATE_FILENAME = "server_state.json"
+SERVER_LOG_FILENAME = "vcw_server.log"
+
+
+def _effective_runtime_dir(runtime_dir: Path | None = None) -> Path:
+    if runtime_dir is not None:
+        return Path(runtime_dir)
+    return Path(os.environ.get("VCW_RUNTIME_DIR") or DEFAULT_RUNTIME_DIR)
+
+
+def _read_server_state(runtime_dir: Path | None = None) -> dict[str, object] | None:
+    state_file = _effective_runtime_dir(runtime_dir) / SERVER_STATE_FILENAME
+    if not state_file.is_file():
+        return None
+    with contextlib.suppress(OSError, ValueError):
+        raw = json.loads(state_file.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return raw
+    return None
+
+
+def _write_server_state(
+    host: str,
+    port: int,
+    pid: int,
+    mode: str,
+    runtime_dir: Path | None = None,
+) -> Path:
+    rt_dir = _effective_runtime_dir(runtime_dir)
+    rt_dir.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(rt_dir, 0o700)
+    state_file = rt_dir / SERVER_STATE_FILENAME
+    payload = {
+        "pid": int(pid),
+        "host": host,
+        "port": int(port),
+        "url": f"http://{_url_host(host)}:{port}",
+        "mode": mode,
+        "started_at": int(time.time()),
+    }
+    state_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    with contextlib.suppress(OSError):
+        os.chmod(state_file, 0o600)
+    return state_file
+
+
+def _clear_server_state(expected_pid: int | None = None, runtime_dir: Path | None = None) -> None:
+    rt_dir = _effective_runtime_dir(runtime_dir)
+    state_file = rt_dir / SERVER_STATE_FILENAME
+    if not state_file.is_file():
+        return
+    if expected_pid is not None:
+        cur = _read_server_state(rt_dir)
+        if cur and isinstance(cur.get("pid"), int) and int(cur["pid"]) != int(expected_pid):
+            return
+    with contextlib.suppress(OSError):
+        state_file.unlink()
+
+
+def _request_http_shutdown(host: str, port: int, timeout_seconds: float = 2.0) -> bool:
+    base_url = f"http://{_url_host(host)}:{port}"
+    req = urllib.request.Request(
+        f"{base_url}/api/system/shutdown",
+        data=b"{}",
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Origin": base_url,
+        },
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout_seconds) as resp:
+            return resp.status == 200
+    except (OSError, urllib.error.URLError):
+        return False
+
+
+def get_server_status(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    runtime_dir: Path | None = None,
+) -> dict[str, object]:
+    """Probe whether Virtual Cryoprotectant Workspace is online on host:port or the saved runtime port."""
+    saved = _read_server_state(runtime_dir)
+    candidates: list[tuple[str, int, int | None, str]] = []
+    if saved and isinstance(saved.get("port"), int):
+        s_host = str(saved.get("host") or host)
+        s_port = int(saved["port"])
+        s_pid = int(saved["pid"]) if isinstance(saved.get("pid"), int) else None
+        s_mode = str(saved.get("mode") or "foreground")
+        candidates.append((s_host, s_port, s_pid, s_mode))
+    if not any(h == host and p == port for h, p, _, _ in candidates):
+        candidates.append((host, port, None, "foreground"))
+
+    for c_host, c_port, c_pid, c_mode in candidates:
+        if _is_vcw_running_at(c_host, c_port):
+            return {
+                "online": True,
+                "host": c_host,
+                "port": c_port,
+                "url": f"http://{_url_host(c_host)}:{c_port}",
+                "pid": c_pid,
+                "mode": c_mode,
+            }
+    return {
+        "online": False,
+        "host": host,
+        "port": port,
+        "url": f"http://{_url_host(host)}:{port}",
+        "pid": None,
+        "mode": None,
+    }
+
+
+def stop_local_server(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    runtime_dir: Path | None = None,
+) -> int:
+    """Safely turn off a running local Virtual Cryoprotectant Workspace server without touching unrelated PIDs."""
+    rt_dir = _effective_runtime_dir(runtime_dir)
+    info = get_server_status(host=host, port=port, runtime_dir=rt_dir)
+    if not info["online"]:
+        _clear_server_state(runtime_dir=rt_dir)
+        print("Virtual Cryoprotectant Workspace is already turned off.")
+        return 0
+
+    active_host = str(info["host"])
+    active_port = int(info["port"])  # type: ignore[arg-type]
+    active_url = str(info["url"])
+    saved_pid = int(info["pid"]) if isinstance(info.get("pid"), int) else None
+
+    _request_http_shutdown(active_host, active_port)
+    deadline = time.monotonic() + 4.0
+    while time.monotonic() < deadline:
+        if not _is_port_listening(active_host, active_port):
+            _clear_server_state(runtime_dir=rt_dir)
+            print(f"Virtual Cryoprotectant Workspace at {active_url} has been turned off.")
+            return 0
+        time.sleep(0.12)
+
+    if saved_pid and saved_pid > 1 and saved_pid != os.getpid() and _is_vcw_running_at(active_host, active_port):
+        if platform.system().lower() == "windows":
+            subprocess.run(
+                ["taskkill", "/PID", str(saved_pid), "/T", "/F"],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=False,
+            )
+        else:
+            with contextlib.suppress(OSError):
+                os.kill(saved_pid, signal.SIGTERM)
+        kill_deadline = time.monotonic() + 3.0
+        while time.monotonic() < kill_deadline:
+            if not _is_port_listening(active_host, active_port):
+                break
+            time.sleep(0.12)
+
+    if not _is_port_listening(active_host, active_port):
+        _clear_server_state(runtime_dir=rt_dir)
+        print(f"Virtual Cryoprotectant Workspace at {active_url} has been turned off.")
+        return 0
+
+    print(f"Warning: server at {active_url} is still closing. Press Ctrl+C in its terminal window if it remains open.")
+    return 1
+
+
+def _spawn_background_server(
+    host: str,
+    port: int,
+    share: bool,
+    runtime_dir: Path | None = None,
+) -> tuple[bool, int | None, Path]:
+    """Launch a detached local server process and wait until /api/system/status responds HTTP 200."""
+    rt_dir = _effective_runtime_dir(runtime_dir)
+    rt_dir.mkdir(parents=True, exist_ok=True)
+    log_path = rt_dir / SERVER_LOG_FILENAME
+    cmd = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--host",
+        host,
+        "--port",
+        str(port),
+        "--no-browser",
+        "--no-auto-setup",
+        "--_daemon-child",
+    ]
+    if share:
+        cmd.append("--share")
+
+    env = os.environ.copy()
+    env["VCW_RUNTIME_DIR"] = str(rt_dir)
+    env["VCW_WELCOME_SHOWN"] = "1"
+    popen_kwargs: dict[str, object] = {
+        "cwd": str(WORKSPACE_ROOT),
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+    }
+    if platform.system().lower() == "windows":
+        creation_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
+            subprocess, "DETACHED_PROCESS", 0
+        )
+        popen_kwargs["creationflags"] = creation_flags
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    with open(log_path, "ab") as log_handle:
+        proc = subprocess.Popen(cmd, stdout=log_handle, stderr=log_handle, **popen_kwargs)  # type: ignore[arg-type]
+
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return False, None, log_path
+        if _is_vcw_running_at(host, port):
+            _write_server_state(host, port, proc.pid, mode="background", runtime_dir=rt_dir)
+            return True, proc.pid, log_path
+        time.sleep(0.15)
+    return _is_vcw_running_at(host, port), proc.pid, log_path
 
 
 def format_welcome_banner() -> str:
@@ -659,7 +913,30 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
-    if os.environ.get("VCW_WELCOME_SHOWN", "").strip() != "1":
+    want_status = bool(args.status or args.action == "status")
+    want_stop = bool(args.stop or args.action == "stop")
+    want_background = bool(args.background or args.action == "background")
+
+    if sum((want_status, want_stop, want_background)) > 1:
+        parser.error("Choose only one of --status, --stop, or --background.")
+
+    rt_dir = _effective_runtime_dir()
+
+    if want_status:
+        info = get_server_status(host=args.host, port=args.port, runtime_dir=rt_dir)
+        if info["online"]:
+            pid_note = f" (PID {info['pid']}, {info['mode']})" if info.get("pid") else ""
+            print(f"Virtual Cryoprotectant Workspace is ONLINE at {info['url']}{pid_note}")
+            print("Open that address in your browser, or run 'uv run vcw --stop' to turn it off.")
+            return 0
+        print(f"Virtual Cryoprotectant Workspace is OFFLINE on {args.host}:{args.port}.")
+        print("Start it with 'uv run vcw' (or 'uv run vcw --background' to keep it running after closing Terminal).")
+        return 1
+
+    if want_stop:
+        return stop_local_server(host=args.host, port=args.port, runtime_dir=rt_dir)
+
+    if not args.daemon_child and os.environ.get("VCW_WELCOME_SHOWN", "").strip() != "1":
         print(format_welcome_banner())
 
     downloaded = parse_auto_downloaded_items(os.environ.get("VCW_AUTO_DOWNLOADED"))
@@ -731,20 +1008,50 @@ def main(argv: list[str] | None = None) -> int:
             webbrowser.open(browser_url)
         return 0
 
-    print(f"Virtual Cryoprotectant Workspace starting at {browser_url}")
+    if want_background and not args.daemon_child:
+        ok_bg, bg_pid, log_path = _spawn_background_server(
+            host=args.host,
+            port=args.port,
+            share=bool(args.share),
+            runtime_dir=rt_dir,
+        )
+        if not ok_bg:
+            print(f"Error: background server did not become ready. Check log at {log_path}")
+            return 1
+        print(f"Virtual Cryoprotectant Workspace is running in the background at {browser_url} (PID {bg_pid}).")
+        print("You can close this terminal window and keep working in your browser.")
+        print("Check status anytime with 'uv run vcw --status' or turn it off with 'uv run vcw --stop'.")
+        if not args.no_browser:
+            webbrowser.open(browser_url)
+        return 0
 
-    if not args.no_browser:
+    if not args.daemon_child:
+        print(f"Virtual Cryoprotectant Workspace starting at {browser_url}")
+        print("Keep this terminal open while working (or use 'uv run vcw --background'), and press Ctrl+C to turn it off.")
+
+    if not args.no_browser and not args.daemon_child:
         threading.Thread(target=_wait_and_open_browser, args=(args.host, args.port), daemon=True).start()
 
-    uvicorn.run(
-        "vcw.app:app",
-        host=args.host,
-        port=args.port,
-        reload=args.reload,
-        proxy_headers=False,
-        server_header=False,
-        log_level="info",
+    current_pid = os.getpid()
+    _write_server_state(
+        args.host,
+        args.port,
+        current_pid,
+        mode="background" if args.daemon_child else "foreground",
+        runtime_dir=rt_dir,
     )
+    try:
+        uvicorn.run(
+            "vcw.app:app",
+            host=args.host,
+            port=args.port,
+            reload=args.reload,
+            proxy_headers=False,
+            server_header=False,
+            log_level="info",
+        )
+    finally:
+        _clear_server_state(expected_pid=current_pid, runtime_dir=rt_dir)
     return 0
 
 
