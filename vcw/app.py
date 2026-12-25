@@ -16,6 +16,7 @@ import json
 import math
 import os
 import platform
+import re
 import shlex
 import shutil
 import signal
@@ -90,9 +91,20 @@ except (ModuleNotFoundError, ImportError):
         candidates: list[dict[str, Any]] = Field(..., min_length=1, max_length=500)
         queue: list[Stage2OrcaSingleRequest] | None = Field(default=None, max_length=500)
         temps_k: list[float] = Field(default_factory=lambda: [298.15, 253.15], min_length=1, max_length=8)
+        solute_mole_fraction: float = Field(default=0.20, gt=0.0, lt=1.0)
+        ternary_cpa_wt_pct: float = Field(default=30.0, gt=0.0, lt=90.0)
+        ternary_amide_wt_pct: float = Field(default=20.0, gt=0.0, lt=90.0)
         uploaded_orcacosmo: dict[str, str] | None = None
+        uploaded_vt2005: dict[str, str] | None = None
+        uploaded_sigma_profiles: dict[str, str] | None = None
         stage1_run_id: int = Field(default=1, ge=0)
         stage1_snapshot: dict[str, Any] | None = None
+
+        @model_validator(mode="after")
+        def _check_job_ternary_sum(self) -> Stage2OrcaJobStartRequest:
+            if self.ternary_cpa_wt_pct + self.ternary_amide_wt_pct > 95.0:
+                raise ValueError("ternary_cpa_wt_pct + ternary_amide_wt_pct must not exceed 95.0 wt%.")
+            return self
 
     class Stage3PrepRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
@@ -868,6 +880,41 @@ def _load_default_curated_candidates(localhost: bool = False, monitor: Preflight
     return list(curate_catalog_csv(demo_csv).get("candidates", []))
 
 
+def _sanitize_host_paths(raw_text: str) -> str:
+    """Scrub local workstation paths, workspace roots, and temp directories from error strings."""
+    cleaned = str(raw_text or "")
+    for base_p, token in ((WORKSPACE_ROOT, "<workspace>"), (Path.home(), "<user_home>")):
+        for candidate in (str(base_p), str(base_p).replace("\\", "/")):
+            if candidate and len(candidate) > 3:
+                cleaned = cleaned.replace(candidate, token)
+        try:
+            res_str = str(base_p.resolve())
+            for candidate in (res_str, res_str.replace("\\", "/")):
+                if candidate and len(candidate) > 3:
+                    cleaned = cleaned.replace(candidate, token)
+        except OSError:
+            pass
+    cleaned = re.sub(
+        r"[A-Za-z]:[\\/](?:[^\r\n:'\"]*?[\\/])?(?:AppData[\\/]Local[\\/]Temp|Temp)[\\/][^\s:'\"]+",
+        "<temp_sandbox>",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\r\n:'\"]+(?=[\\/])",
+        "<user_home>",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\s:'\"\\/]+",
+        "<user_home>",
+        cleaned,
+    )
+    cleaned = re.sub(r"/(?:Users|home)/[^\s:/'\"]+", "<user_home>", cleaned)
+    cleaned = re.sub(r"/(?:private/)?var/folders/[^\s:'\"]+", "<temp_sandbox>", cleaned)
+    cleaned = re.sub(r"/(?:private/)?tmp/vcw_[^\s:'\"]+", "<temp_sandbox>", cleaned)
+    return cleaned
+
+
 def _accepted_kwargs(func: Callable[..., Any], candidates: dict[str, Any]) -> dict[str, Any]:
     params = inspect.signature(func).parameters
     return {k: v for k, v in candidates.items() if k in params}
@@ -878,7 +925,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
     server_boot_id = uuid.uuid4().hex[:16]
     app = FastAPI(
         title="Virtual Cryoprotectant Workspace",
-        version="1.9.0",
+        version="1.9.1",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -1162,7 +1209,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             "status": "ok",
             "server_boot_id": server_boot_id,
             "product": "Virtual Cryoprotectant Workspace",
-            "version": "1.9.0",
+            "version": "1.9.1",
             "license": "AGPL-3.0-only",
             "author": "Sujal Gupta",
             "contact_email": AUTHOR_EMAIL,
@@ -1460,6 +1507,16 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             )
         monitor = get_monitor()
         uploaded = validate_uploaded_orcacosmo(payload.uploaded_orcacosmo, allow_cas_keys=False, localhost=localhost)
+        merged_vt_raw: dict[str, str] = {}
+        if payload.uploaded_sigma_profiles:
+            merged_vt_raw.update(payload.uploaded_sigma_profiles)
+        if payload.uploaded_vt2005:
+            merged_vt_raw.update(payload.uploaded_vt2005)
+        uploaded_vt = validate_uploaded_orcacosmo(
+            merged_vt_raw or None,
+            allow_cas_keys=True,
+            localhost=localhost,
+        )
         validate_single_orca_solute = _require_stage_callable(
             "vcw.stage2_solvation",
             "validate_single_orca_solute",
@@ -1542,6 +1599,9 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
 
         candidates_copy = [dict(c) for c in payload.candidates]
         temps_copy = list(payload.temps_k)
+        solute_mole_fraction_val = float(payload.solute_mole_fraction)
+        ternary_cpa_val = float(payload.ternary_cpa_wt_pct)
+        ternary_amide_val = float(payload.ternary_amide_wt_pct)
 
         def _orca_worker() -> None:
             completed_names: list[str] = []
@@ -1595,7 +1655,12 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                     {
                         "candidates": candidates_copy,
                         "temps_k": temps_copy,
+                        "solute_mole_fraction": solute_mole_fraction_val,
+                        "ternary_cpa_wt_pct": ternary_cpa_val,
+                        "ternary_amide_wt_pct": ternary_amide_val,
                         "uploaded_orcacosmo": uploaded,
+                        "uploaded_vt2005": uploaded_vt,
+                        "uploaded_sigma_profiles": None,
                         "run_orca": True,
                     },
                 )
@@ -1617,7 +1682,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                     orca_job_state.update(
                         {
                             "status": "failed",
-                            "error": str(exc),
+                            "error": _sanitize_host_paths(str(exc)),
                             "btn_label": "Run ORCA locally (slow)",
                         }
                     )

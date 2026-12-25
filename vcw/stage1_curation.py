@@ -37,10 +37,12 @@ DATA_DIR = resolve_data_dir(PACKAGE_ROOT)
 _PEROXIDE_SMARTS = Chem.MolFromSmarts("[OX2][OX2]")
 _EPOXIDE_SMARTS = Chem.MolFromSmarts("C1OC1")
 _AZIRIDINE_SMARTS = Chem.MolFromSmarts("[NX3]1[CX4][CX4]1")
+_THIIRANE_SMARTS = Chem.MolFromSmarts("[SX2]1[CX4][CX4]1")
 _ACYL_HALIDE_SMARTS = Chem.MolFromSmarts("[CX3](=O)[F,Cl,Br,I]")
 _ALDEHYDE_SMARTS = Chem.MolFromSmarts("[CX3;$([CX3]=[OX1]);!$([CX3](=[OX1])([#6])[#6]);!$([CX3](=[OX1])[!#6;!#1])]")
 _TERMINAL_ENOL_SMARTS = Chem.MolFromSmarts("[CX3;!a]=[CX3;!a;H1,H2][OX2H1]")
 _MICHAEL_ACCEPTOR_SMARTS = Chem.MolFromSmarts("[CX3]=[CX3][CX3]=[OX1]")
+_PRIMARY_ALKYL_HALIDE_SMARTS = Chem.MolFromSmarts("[CH2X4,CH3X4][Cl,Br,I]")
 _ANHYDRIDE_SMARTS = Chem.MolFromSmarts("[CX3](=O)[OX2][CX3](=O)")
 _ISOCYANATE_SMARTS = Chem.MolFromSmarts("[NX2]=[CX2]=[OX1,SX1]")
 _ALLOWED_ATOMIC_NUMS = frozenset({1, 6, 7, 8, 9, 15, 16, 17, 35, 53})
@@ -85,6 +87,33 @@ def normalize_dipolar_sulfoxides(mol: Chem.Mol) -> Chem.Mol:
         except Exception:
             break
     return cur
+
+
+def validate_neutral_organic_mol(
+    mol: Chem.Mol,
+    label: str,
+    *,
+    allowed_atomic_nums: frozenset[int] = _ALLOWED_ATOMIC_NUMS,
+) -> Chem.Mol:
+    """Normalize dipolar sulfoxides and enforce single-fragment, neutral, closed-shell, heavy-atom, and element bounds."""
+    heavy_atoms = int(mol.GetNumHeavyAtoms())
+    if heavy_atoms < 1:
+        raise ValueError(f"Molecule {label} contains no heavy atoms.")
+    if heavy_atoms > 100:
+        raise ValueError(f"Molecule {label} has {heavy_atoms} heavy atoms (limit is 100).")
+    mol = normalize_dipolar_sulfoxides(mol)
+    if len(Chem.GetMolFrags(mol)) > 1:
+        raise ValueError(f"Molecule {label} is a disconnected salt or mixture; submit single neutral solutes.")
+    if Chem.GetFormalCharge(mol) != 0 or any(a.GetNumRadicalElectrons() > 0 for a in mol.GetAtoms()):
+        raise ValueError(
+            f"Molecule {label} carries a net ionic charge or radical electron; submit neutral closed-shell solutes."
+        )
+    bad_el = sorted({a.GetSymbol() for a in mol.GetAtoms() if int(a.GetAtomicNum()) not in allowed_atomic_nums})
+    if bad_el:
+        raise ValueError(
+            f"Molecule {label} contains disallowed inorganic/metal elements: {', '.join(bad_el)}."
+        )
+    return mol
 
 
 def _sanitize_csv_cell(val: Any) -> Any:
@@ -480,6 +509,19 @@ def curate_catalog_csv(
             )
             continue
 
+        if _THIIRANE_SMARTS is not None and mol.HasSubstructMatch(_THIIRANE_SMARTS):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "REACTIVE_THIIRANE",
+                "Contains strained three-membered thiirane ring (alkylating hazard).",
+                "SMARTS:[SX2]1[CX4][CX4]1",
+            )
+            continue
+
         if _ACYL_HALIDE_SMARTS is not None and mol.HasSubstructMatch(_ACYL_HALIDE_SMARTS):
             record_quarantine(
                 idx,
@@ -521,6 +563,19 @@ def curate_catalog_csv(
                 "REACTIVE_MICHAEL_ACCEPTOR",
                 "Contains conjugated alpha,beta-unsaturated carbonyl Michael acceptor electrophile.",
                 "SMARTS:[CX3]=[CX3][CX3]=[OX1]",
+            )
+            continue
+
+        if _PRIMARY_ALKYL_HALIDE_SMARTS is not None and mol.HasSubstructMatch(_PRIMARY_ALKYL_HALIDE_SMARTS):
+            record_quarantine(
+                idx,
+                cat_id,
+                chem_name,
+                raw_smiles,
+                canonical_smiles,
+                "REACTIVE_ALKYL_HALIDE",
+                "Contains primary alkyl halide leaving group (SN2 alkylating hazard).",
+                "SMARTS:[CH2X4,CH3X4][Cl,Br,I]",
             )
             continue
 

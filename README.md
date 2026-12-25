@@ -66,7 +66,7 @@ uv run vcw off
 
 ### Stage 1: catalog curation (`vcw/stage1_curation.py`)
 
-`curate_catalog_csv` normalizes vendor CSV catalogs in `RDKit` (with delimiter sniffing and header validation), deduplicates structures by canonical `SMILES` and stereochemical `InChIKey`, enforces a `{H,C,N,O,S,P,F,Cl,Br,I}` organic element allowlist and heavy-atom limit (`<= 100`), and quarantines malformed strings, salts or mixtures (`SALT_OR_MIXTURE`), charged or radical species, `PAINS` alerts, peroxides, epoxides, aziridines, acyl halides, free aldehydes (including formaldehyde and terminal aldehyde enols), Michael acceptors, anhydrides, and isocyanates/isothiocyanates. Unreactive amides (`Formamide`, `Acetamide`) pass cleanly. Retained molecules are split into `penetrating_solute` and `extracellular_protectant` (`D-(+)-Trehalose`, `Sucrose`, `D-Sorbitol`, `D-Raffinose`).
+`curate_catalog_csv` normalizes vendor CSV catalogs in `RDKit` (with delimiter sniffing and header validation), deduplicates structures by canonical `SMILES` and stereochemical `InChIKey`, enforces a `{H,C,N,O,S,P,F,Cl,Br,I}` organic element allowlist and heavy-atom limit (`<= 100`), and quarantines malformed strings, salts or mixtures (`SALT_OR_MIXTURE`), charged or radical species, `PAINS` alerts, peroxides, epoxides, aziridines, thiiranes, acyl halides, free aldehydes (including formaldehyde and terminal aldehyde enols), Michael acceptors, primary alkyl halides, anhydrides, and isocyanates/isothiocyanates. Unreactive amides (`Formamide`, `Acetamide`) pass cleanly. Retained molecules are split into `penetrating_solute` and `extracellular_protectant` (`D-(+)-Trehalose`, `Sucrose`, `D-Sorbitol`, `D-Raffinose`).
 
 ### Stage 2: sigma-profile and ternary solvation (`vcw/stage2_solvation.py`)
 

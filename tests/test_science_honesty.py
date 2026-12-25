@@ -879,12 +879,15 @@ def test_stage4_orca_mixture_fallback_ud2017_stereo_cwr_sucrose_and_metadata_aud
     assert all(float(r["est_tg_c"]) < 0.0 for r in csv_rows)
 
     # 5. Live openCOSMO-RS Stage 4 G^E/RT + flat PC_004 lookup when self-owned ORCA 6 cache + opencosmorspy exist
+    h2o_cache = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "h2o_solvent_xlyofnoqvpjjnp-uhfffaoysa-n_orca6_cpcm.orcacosmo"
+    dmso_cache = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_001_iazdpxiomuyvgz-uhfffaoysa-n_orca6_cpcm.orcacosmo"
+    tre_cache = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_011_hdtrylnuvzcqoy-lizsdcnhsa-n_orca6_cpcm.orcacosmo"
     if (
         _load_opencosmors_engine() is not None
         and DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir()
-        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "h2o_solvent_orca6_cpcm.orcacosmo").is_file()
-        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_011_orca6_cpcm.orcacosmo").is_file()
-        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_001_orca6_cpcm.orcacosmo").is_file()
+        and h2o_cache.is_file()
+        and tre_cache.is_file()
+        and dmso_cache.is_file()
     ):
         monkeypatch.setenv("VCW_ORCACOSMO_DIR", str(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR))
         if VT2005_SIBLING_DIR.is_dir():
@@ -945,17 +948,21 @@ def test_stage4_orca_mixture_fallback_ud2017_stereo_cwr_sucrose_and_metadata_aud
         assert len(orca_only_wells) > 0
         assert all(w["solute_ln_gamma_source"] == "opencosmors_orca" for w in orca_only_wells)
 
-    # 6. README Stage 1 accuracy, UI tooltip hygiene, and CITATION.cff ORCiD + affiliation checks
+    # 6. README Stage 1 accuracy, UI tooltip hygiene, honest default disclosure, and CITATION.cff ORCiD + affiliation
     readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "thiiranes" not in readme_text.lower()
-    assert "primary alkyl halides" not in readme_text.lower()
+    assert "thiiranes" in readme_text.lower()
+    assert "primary alkyl halides" in readme_text.lower()
 
     html_text = (REPO_ROOT / "vcw" / "static" / "index.html").read_text(encoding="utf-8")
     js_text = (REPO_ROOT / "vcw" / "static" / "app.js").read_text(encoding="utf-8")
+    s3_src = (REPO_ROOT / "vcw" / "stage3_gromacs.py").read_text(encoding="utf-8")
     assert "decided by slot" not in html_text.lower()
     assert "permeability by slot" not in js_text.lower()
-    assert "uncited" not in html_text.lower()
-    assert "uncited" not in js_text.lower()
+    assert "unreferenced empirical/illustrative" in html_text.lower()
+    assert "unreferenced empirical/illustrative" in js_text.lower()
+    assert "Sugisaki, Suga & Seki" in s3_src
+    assert "Haida, Suga & Seki" in s3_src
+    assert "unreferenced empirical Gordon-Taylor default" in s3_src
 
     cff_text = (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8")
     assert "https://orcid.org/0009-0000-6128-7488" in cff_text
@@ -1130,12 +1137,15 @@ def test_stage4_engine_alignment_uploaded_orca_ez_stereo_and_pool_dedup(
     assert "CC=CC(C)O" not in ez_entries  # Flat alkene-alcohol must NOT match
 
     # 5. Uploaded-only .orcacosmo profiles flow through Stage 2 -> Stage 4 API and populate BOTH ln(gamma) and G^E/RT
+    h2o_cache = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "h2o_solvent_xlyofnoqvpjjnp-uhfffaoysa-n_orca6_cpcm.orcacosmo"
+    dmso_cache = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_001_iazdpxiomuyvgz-uhfffaoysa-n_orca6_cpcm.orcacosmo"
+    tre_cache = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_011_hdtrylnuvzcqoy-lizsdcnhsa-n_orca6_cpcm.orcacosmo"
     if (
         _load_opencosmors_engine() is not None
         and DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir()
-        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "h2o_solvent_orca6_cpcm.orcacosmo").is_file()
-        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_001_orca6_cpcm.orcacosmo").is_file()
-        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_011_orca6_cpcm.orcacosmo").is_file()
+        and h2o_cache.is_file()
+        and dmso_cache.is_file()
+        and tre_cache.is_file()
     ):
         monkeypatch.setenv("VCW_VT2005_DIR", "off")
         monkeypatch.setenv("VCW_ORCACOSMO_DIR", "off")
@@ -1143,9 +1153,9 @@ def test_stage4_engine_alignment_uploaded_orca_ez_stereo_and_pool_dedup(
         monkeypatch.setenv("VCW_DISABLE_ORCA_AUTODETECT", "1")
         tre_smi = KNOWN_SOLUTE_SMILES["trehalose"]
         uploaded_orca = {
-            "O": (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "h2o_solvent_orca6_cpcm.orcacosmo").read_text(encoding="utf-8"),
-            "CS(C)=O": (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_001_orca6_cpcm.orcacosmo").read_text(encoding="utf-8"),
-            tre_smi: (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_011_orca6_cpcm.orcacosmo").read_text(encoding="utf-8"),
+            "O": h2o_cache.read_text(encoding="utf-8"),
+            "CS(C)=O": dmso_cache.read_text(encoding="utf-8"),
+            tre_smi: tre_cache.read_text(encoding="utf-8"),
         }
         cands_up = [
             {"catalog_id": "U1", "chemical_name": "Dimethyl sulfoxide", "canonical_smiles": "CS(C)=O", "cryo_role": "penetrating_solute"},
@@ -1202,6 +1212,487 @@ def test_stage4_engine_alignment_uploaded_orca_ez_stereo_and_pool_dedup(
     assert "COSMO-SAC (VT-2005)" in js_text
     assert 'solute-mole-weighted ln(gamma, 253.15 K, supercooled-liquid reference)' in js_text
     assert "uploaded_orcacosmo=UPLOADED_ORCACOSMO" in js_text
+
+
+def test_round2_diastereomer_cache_smarts_validation_and_ui_fixes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import re
+    import subprocess
+    import time
+    from fastapi.testclient import TestClient
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    from tests.conftest import make_isolated_app
+    import vcw
+    from vcw import stage2_solvation as s2
+    from vcw import stage3_gromacs as s3
+    from vcw.cosmo_sac import SIGMA_GRID
+    from vcw.pipeline_al import (
+        KNOWN_SOLUTE_SMILES,
+        _extract_solute_palettes,
+        _verified_vt_profile,
+        run_active_learning_plate,
+        score_custom_formulation,
+    )
+    from vcw.stage1_curation import curate_catalog_csv
+
+    def _write_synth_orca(dest: Path, smi: str, label: str) -> None:
+        m = Chem.AddHs(Chem.MolFromSmiles(smi))
+        params = AllChem.ETKDGv3()
+        params.randomSeed = 42
+        assert AllChem.EmbedMolecule(m, params) == 0
+        AllChem.MMFFOptimizeMolecule(m, maxIters=200)
+        conf = m.GetConformer()
+        atom_lines = [
+            f"  {m.GetAtomWithIdx(i).GetSymbol()} {conf.GetAtomPosition(i).x:.6f} {conf.GetAtomPosition(i).y:.6f} {conf.GetAtomPosition(i).z:.6f}"
+            for i in range(m.GetNumAtoms())
+        ]
+        dest.write_text(
+            f"{label} : DFT_CPCM_BP86_def2-TZVP+def2-TZVPD_SP\n"
+            "#XYZ_FILE\n"
+            f"{m.GetNumAtoms()}\n"
+            "synthetic\n"
+            + "\n".join(atom_lines)
+            + "\n\nSURFACE POINTS (A.U.)\n"
+            "x y z area potential charge\n"
+            "---\n"
+            "0.0 0.0 0.0 1.0 0.0 0.0\n",
+            encoding="utf-8",
+        )
+
+    # 1. Multi-stereocenter flat-SMILES diastereomer isolation & explicit UHFFFAOYSA InChIKey indexing
+    stereo_dir = tmp_path / "stereo_orca"
+    stereo_dir.mkdir()
+    d_sorb_smi = "OC[C@@H](O)[C@@H](O)[C@H](O)[C@@H](O)CO"
+    d_sorb_ik = Chem.MolToInchiKey(Chem.MolFromSmiles(d_sorb_smi)).lower()
+    _write_synth_orca(stereo_dir / f"pc_024_{d_sorb_ik}_orca6_cpcm.orcacosmo", d_sorb_smi, "d_sorbitol")
+    # Meso 2,3-butanediol generated for stereo-unspecified request CC(O)C(C)O carries UHFFFAOYSA token
+    bd_flat_ik = Chem.MolToInchiKey(Chem.MolFromSmiles("CC(O)C(C)O")).lower()
+    assert bd_flat_ik == "owbtypjtuoewek-uhfffaoysa-n"
+    _write_synth_orca(stereo_dir / f"pc_004_{bd_flat_ik}_orca6_cpcm.orcacosmo", "C[C@H](O)[C@@H](C)O", "bd_meso")
+    # Single-stereocenter propylene glycol still allows automatic flat fallback
+    _write_synth_orca(stereo_dir / "pg_single.orcacosmo", "C[C@H](O)CO", "pg")
+    _write_synth_orca(stereo_dir / "h2o_xlyofnoqvpjjnp-uhfffaoysa-n_orca6_cpcm.orcacosmo", "O", "h2o")
+
+    scanned = s2._scan_orcacosmo_dir_entries(stereo_dir)
+    assert d_sorb_smi in scanned
+    assert "OCC(O)C(O)C(O)C(O)CO" not in scanned  # Flat sorbitol/mannitol MUST NOT cross-match D-sorbitol
+    assert "CC(O)C(C)O" in scanned  # Explicitly requested UHFFFAOYSA 2,3-butanediol resolves
+    assert "C[C@@H](O)[C@@H](C)O" not in scanned  # Specified (2R,3R) diastereomer MUST NOT match meso
+    assert "CC(O)CO" in scanned  # Single-stereocenter PG flat lookup still works
+
+    # Also verify real ORCA cache prevents flat trehalose/sucrose/raffinose/sorbitol cross-matching
+    if s2.DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir():
+        real_gen = s2._scan_orcacosmo_dir_entries(s2.DEFAULT_USER_ORCA_GENERATED_CACHE_DIR)
+        assert "OCC(O)C(O)C(O)C(O)CO" not in real_gen
+        for sugar_key in ("trehalose", "sucrose", "d-raffinose"):
+            flat_sug = Chem.MolToSmiles(Chem.MolFromSmiles(KNOWN_SOLUTE_SMILES[sugar_key]), canonical=True, isomericSmiles=False)
+            assert flat_sug not in real_gen, f"Flat {sugar_key} must not cross-match specified isomer"
+
+    # 2. Collision-free InChIKey-tagged ORCA .inp filenames for identical catalog_ids
+    fn_a, _ = s2._build_orca6_cpcm_input("ROW_0001", "DMSO", "CS(C)=O")
+    fn_b, _ = s2._build_orca6_cpcm_input("ROW_0001", "Formamide", "NC=O")
+    assert fn_a != fn_b
+    assert "iazdpxiomuyvgz-uhfffaoysa-n" in fn_a
+    assert "zhnuhdyfzuaeso-uhfffaoysa-n" in fn_b
+    assert "BP86/def2-TZVPD CPCM TightSCF" in (s2._build_orca6_cpcm_input.__doc__ or "")
+    assert "DFT_CPCM_BP86_def2-TZVP+def2-TZVPD_SP" in (s2._build_orca6_cpcm_input.__doc__ or "")
+    assert "BP86/def2-TZVPD CPCM TightSCF" in (s2._assemble_orcacosmo_from_orca_run.__doc__ or "")
+    assert "DFT_CPCM_BP86_def2-TZVP+def2-TZVPD_SP" in (s2._assemble_orcacosmo_from_orca_run.__doc__ or "")
+
+    # 3. Local default mode merges generated cache on run_orca=False and probe_orcacosmo_status
+    with monkeypatch.context() as mp:
+        mp.delenv("VCW_ORCACOSMO_DIR", raising=False)
+        mp.delenv("VCW_DISABLE_ORCA_AUTODETECT", raising=False)
+        mp.setenv("VCW_VT2005_DIR", "off")
+        mp.setattr(s2, "DEFAULT_USER_ORCACOSMO_DIR", tmp_path / "empty_ref_orca")
+        mp.setattr(s2, "DEFAULT_SANDBOX_ORCACOSMO_DIR", tmp_path / "empty_sb_orca")
+        mp.setattr(s2, "DEFAULT_USER_ORCA_GENERATED_CACHE_DIR", stereo_dir)
+        st_gen = s2.probe_orcacosmo_status()
+        assert st_gen["orcacosmo_available"] is True
+        assert st_gen["water_orcacosmo_available"] is True
+        assert "CC(O)C(C)O" in st_gen["available_smiles"]
+        # Stage 2 run_orca=False resolves stereo_dir profiles + emits ETKDGv3(seed=42) warning for flat 2,3-Butanediol
+        mp.setattr(s2, "_load_opencosmors_engine", lambda: ("fake_cls", "fake_param"))
+        mp.setattr(s2, "_opencosmors_ln_gamma", lambda _eng, _s, _w, temps, _x: {f"{float(t):.2f}": 0.85 for t in temps})
+        s2_def = s2.evaluate_solvation_stage(
+            [{"catalog_id": "PC_004", "chemical_name": "2,3-Butanediol", "canonical_smiles": "CC(O)C(C)O"}],
+            run_orca=False,
+        )
+        assert s2_def["records"][0]["status"] == "opencosmors_orca"
+        assert any("ETKDGv3(seed=42)" in w and "2,3-Butanediol" in w for w in s2_def["warnings"])
+        # Isolated VCW_DISABLE_ORCA_AUTODETECT=1 suppresses generated cache completely
+        mp.setenv("VCW_DISABLE_ORCA_AUTODETECT", "1")
+        assert s2.probe_orcacosmo_status()["orcacosmo_available"] is False
+
+    # 4. Stage 1 thiirane & primary alkyl halide quarantine rules (preserving demo 11/22 & pubchem 25/32)
+    s1_haz = curate_catalog_csv(
+        "catalog_id,chemical_name,smiles\n"
+        "T1,Thiirane alcohol,OCC1CS1\n"
+        "H1,2-Chloroethanol,OCCCl\n"
+        "H2,Bromoethane,CCBr\n"
+        "OK1,DMSO,CS(C)=O\n"
+        "OK2,3-Fluoro-1-2-propanediol,OCC(O)CF\n"
+        "W1,Trifluoroethanol,OCC(F)(F)F\n"
+    )
+    q_map = {q["catalog_id"]: q["reason_code"] for q in s1_haz["quarantined"]}
+    assert q_map["T1"] == "REACTIVE_THIIRANE"
+    assert q_map["H1"] == "REACTIVE_ALKYL_HALIDE"
+    assert q_map["H2"] == "REACTIVE_ALKYL_HALIDE"
+    assert q_map["W1"] == "OUTSIDE_CPA_WINDOW"  # Fluorinated alcohol not hit by primary Cl/Br/I alkyl halide SMARTS
+    kept_ids = {c["catalog_id"] for c in s1_haz["candidates"]}
+    assert {"OK1", "OK2"} <= kept_ids
+    s1_demo = curate_catalog_csv((REPO_ROOT / "data" / "demo_vendor_catalog.csv").read_text(encoding="utf-8"))
+    s1_pub = curate_catalog_csv((REPO_ROOT / "data" / "pubchem_cryo_benchmark.csv").read_text(encoding="utf-8"))
+    assert len(s1_demo["candidates"]) == 11 and len(s1_demo["quarantined"]) == 11
+    assert len(s1_pub["candidates"]) == 25 and len(s1_pub["quarantined"]) == 7
+
+    # 5. Stage 2 dipolar sulfoxide normalization in _evaluate_ternary_cocktails & per-solute/pair opencosmorspy exception isolation
+    with monkeypatch.context() as mp:
+        mp.setenv("VCW_ORCACOSMO_DIR", str(stereo_dir))
+        if VT2005_SIBLING_DIR.is_dir():
+            mp.setenv("VCW_VT2005_DIR", str(VT2005_SIBLING_DIR))
+            s2_dip = s2.evaluate_solvation_stage(
+                [
+                    {"catalog_id": "D1", "chemical_name": "DMSO dipolar", "canonical_smiles": "C[S+](C)[O-]"},
+                    {"catalog_id": "A1", "chemical_name": "Formamide", "canonical_smiles": "NC=O"},
+                ]
+            )
+            assert len(s2_dip["ternary_cocktails"]) == 1
+            assert s2_dip["ternary_cocktails"][0]["penetrating_cpa_smiles"] == "CS(C)=O"
+            assert s2_dip["ternary_cocktails"][0]["status"] != "pending_external_qc"
+
+        mp.setenv("VCW_VT2005_DIR", "off")
+        _write_synth_orca(stereo_dir / "dmso_iazdpxiomuyvgz-uhfffaoysa-n_orca6_cpcm.orcacosmo", "CS(C)=O", "dmso")
+        _write_synth_orca(stereo_dir / "form_zhnuhdyfzuaeso-uhfffaoysa-n_orca6_cpcm.orcacosmo", "NC=O", "form")
+        s2._ORCACOSMO_DIR_CACHE.clear()
+        mp.setattr(s2, "_load_opencosmors_engine", lambda: (object, lambda: None))
+
+        def _boom_bin(_eng, _s, _w, _temps, _x):
+            raise RuntimeError("solver boom at /Users/secretuser/work/file.orcacosmo")
+
+        def _boom_multi(_eng, _paths, _x, _t):
+            raise RuntimeError("ternary boom at /Users/secretuser/work/pair.orcacosmo")
+
+        mp.setattr(s2, "_opencosmors_ln_gamma", _boom_bin)
+        mp.setattr(s2, "_opencosmors_multicomponent_ln_gamma", _boom_multi)
+        s2_err = s2.evaluate_solvation_stage(
+            [
+                {"catalog_id": "D1", "chemical_name": "DMSO", "canonical_smiles": "CS(C)=O"},
+                {"catalog_id": "A1", "chemical_name": "Formamide", "canonical_smiles": "NC=O"},
+            ]
+        )
+        assert all(r["status"] == "pending_external_qc" for r in s2_err["records"])
+        assert any("openCOSMO-RS calculation failed" in w for w in s2_err["warnings"])
+        assert any("openCOSMO-RS ternary calculation failed" in w for w in s2_err["warnings"])
+        assert all("/Users/secretuser" not in w for w in s2_err["warnings"])
+
+    # 6. /api/orca-job/start forwards solute_mole_fraction, ternary wt%, uploaded_vt2005, uploaded_sigma_profiles & scrubs error paths
+    with monkeypatch.context() as mp:
+        captured_kwargs: dict[str, object] = {}
+        mp.setattr(s2, "_find_orca_binary", lambda: "/usr/local/bin/orca")
+        mp.setattr(
+            s2,
+            "run_single_orca_profile",
+            lambda cid, nm, smi, timeout_s=3600: {
+                "catalog_id": cid,
+                "chemical_name": nm,
+                "canonical_smiles": smi,
+                "cached": True,
+                "orcacosmo_filename": "fake.orcacosmo",
+                "elapsed_s": 0.01,
+            },
+        )
+
+        def _capture_eval(
+            candidates,
+            temps_k=(298.15, 253.15),
+            uploaded_orcacosmo=None,
+            run_orca=False,
+            solute_mole_fraction=0.20,
+            uploaded_vt2005=None,
+            uploaded_sigma_profiles=None,
+            ternary_cpa_wt_pct=30.0,
+            ternary_amide_wt_pct=20.0,
+        ):
+            captured_kwargs.update(
+                {
+                    "candidates": candidates,
+                    "temps_k": temps_k,
+                    "uploaded_orcacosmo": uploaded_orcacosmo,
+                    "run_orca": run_orca,
+                    "solute_mole_fraction": solute_mole_fraction,
+                    "uploaded_vt2005": uploaded_vt2005,
+                    "uploaded_sigma_profiles": uploaded_sigma_profiles,
+                    "ternary_cpa_wt_pct": ternary_cpa_wt_pct,
+                    "ternary_amide_wt_pct": ternary_amide_wt_pct,
+                }
+            )
+            return {"records": [], "summary": {"total_evaluated": 0}}
+
+        mp.setattr(s2, "evaluate_solvation_stage", _capture_eval)
+        ctx_job = make_isolated_app(tmp_path, mp, subdir="r2_orca_job_fwd")
+        cli_job = TestClient(ctx_job.app, base_url="http://127.0.0.1:8765")
+        sigma_txt = "# v_cosmo_a3: 90.0\n" + "\n".join(
+            f"{s:.3f} {100.0 if abs(float(s)) < 1e-6 else 0.0:.4f}" for s in SIGMA_GRID
+        )
+        r_start = cli_job.post(
+            "/api/orca-job/start",
+            json={
+                "candidates": [{"catalog_id": "C1", "chemical_name": "DMSO", "canonical_smiles": "CS(C)=O"}],
+                "solute_mole_fraction": 0.15,
+                "ternary_cpa_wt_pct": 28.0,
+                "ternary_amide_wt_pct": 16.0,
+                "uploaded_vt2005": {"CS(C)=O": sigma_txt},
+                "uploaded_sigma_profiles": {"O": sigma_txt},
+            },
+        )
+        assert r_start.status_code == 200
+        for _ in range(80):
+            st_j = cli_job.get("/api/orca-job/status").json()
+            if st_j.get("status") in {"completed", "failed"}:
+                break
+            time.sleep(0.02)
+        assert st_j.get("status") == "completed"
+        assert captured_kwargs["solute_mole_fraction"] == 0.15
+        assert captured_kwargs["ternary_cpa_wt_pct"] == 28.0
+        assert captured_kwargs["ternary_amide_wt_pct"] == 16.0
+        assert isinstance(captured_kwargs["uploaded_vt2005"], dict)
+        assert {"CS(C)=O", "O"} <= set(captured_kwargs["uploaded_vt2005"].keys())
+
+        # Path scrubbing on _orca_worker error
+        def _fail_orca(_cid, _nm, _smi, timeout_s=3600):
+            raise RuntimeError("ORCA crashed in /Users/alice_private/secret/run_dir and /var/folders/ab/cd/T/vcw_1")
+
+        mp.setattr(s2, "run_single_orca_profile", _fail_orca)
+        r_err = cli_job.post(
+            "/api/orca-job/start",
+            json={"candidates": [{"catalog_id": "C1", "chemical_name": "DMSO", "canonical_smiles": "CS(C)=O"}]},
+        )
+        assert r_err.status_code == 200
+        for _ in range(80):
+            st_err = cli_job.get("/api/orca-job/status").json()
+            if st_err.get("status") in {"completed", "failed"}:
+                break
+            time.sleep(0.02)
+        assert st_err.get("status") == "failed"
+        assert "/Users/alice_private" not in str(st_err.get("error") or "")
+        assert "/var/folders/" not in str(st_err.get("error") or "")
+        assert "<user_home>" in str(st_err.get("error") or "")
+
+    # 7. Stage 3 & Stage 4 strict neutral/single-fragment/closed-shell/1..100-heavy/element validation + duplicate catalog_id filenames
+    bad_mols = [
+        "[Na+].[Cl-]",
+        "[NH4+]",
+        "[CH3]",
+        "[H][H]",
+        "CC(=O)O[Na]",
+        "C" * 101,
+    ]
+    for bad_s in bad_mols:
+        with pytest.raises(ValueError):
+            s3.prepare_3d_solvation_stage(
+                [{"catalog_id": "BAD", "chemical_name": "Bad", "canonical_smiles": bad_s}],
+                run_gmx_solvate=False,
+            )
+        with pytest.raises(ValueError):
+            s3.simulate_cocktail_md_box(
+                penetrating_cpa_name="Bad",
+                penetrating_cpa_smiles=bad_s,
+                penetrating_cpa_pct=30.0,
+                amide_modulator_pct=0.0,
+                extracellular_sugar_pct=0.0,
+                water_pct=70.0,
+                run_gmx_md=False,
+            )
+        with pytest.raises(ValueError):
+            _extract_solute_palettes(
+                [{"catalog_id": "BAD", "chemical_name": "Bad", "canonical_smiles": bad_s}]
+            )
+        with pytest.raises(ValueError):
+            score_custom_formulation(
+                penetrating_cpa_name="Bad",
+                penetrating_cpa_smiles=bad_s,
+                penetrating_cpa_pct=30.0,
+                water_pct=70.0,
+            )
+
+    # Duplicate catalog_id filenames in prepare_3d_solvation_stage are disambiguated cleanly
+    dup_s3 = s3.prepare_3d_solvation_stage(
+        [
+            {"catalog_id": "DUP", "chemical_name": "DMSO", "canonical_smiles": "C[S+](C)[O-]"},
+            {"catalog_id": "DUP", "chemical_name": "Formamide", "canonical_smiles": "NC=O"},
+            {"catalog_id": "DUP_2", "chemical_name": "Glycerol", "canonical_smiles": "OCC(O)CO"},
+        ],
+        run_gmx_solvate=False,
+    )
+    recs_dup = dup_s3["records"]
+    assert len({r["gro_filename"] for r in recs_dup}) == 3
+    assert len({r["itp_filename"] for r in recs_dup}) == 3
+    assert len({r["top_filename"] for r in recs_dup}) == 3
+    assert len({r["mdp_filename"] for r in recs_dup}) == 3
+    assert all(f'#include "{r["itp_filename"]}"' in r["top_content"] for r in recs_dup)
+
+    # 8. Stage 3 _run_gmx_em_and_interaction parses permuted em_terms.xvg columns by legend (not positional index)
+    perm_xvg = (
+        '# mocked gmx energy output with permuted column order\n'
+        '@ s0 legend "LJ-SR:VCW00-SOL"\n'
+        '@ s1 legend "Potential"\n'
+        '@ s2 legend "Coul-SR:VCW00-SOL"\n'
+        '    0.000000    -11.250000  -42000.500000    -35.750000\n'
+    )
+    parsed_perm = s3._parse_xvg_last_by_legend(perm_xvg)
+    assert parsed_perm["Potential"] == -42000.5
+    assert parsed_perm["Coul-SR:VCW00-SOL"] == -35.75
+    assert parsed_perm["LJ-SR:VCW00-SOL"] == -11.25
+
+    dmso_prep = s3.prepare_3d_solvation_stage(
+        [{"catalog_id": "VCW_001", "chemical_name": "DMSO", "canonical_smiles": "CS(C)=O"}],
+        run_gmx_solvate=False,
+    )["records"][0]
+    dmso_syms = [a[0] for a in dmso_prep["viewer_3d"]["solute_atoms"]]
+    dmso_bonds = dmso_prep["viewer_3d"]["solute_bonds"]
+
+    class _FakeCompleted:
+        def __init__(self, stdout: str = "", stderr: str = "", returncode: int = 0) -> None:
+            self.stdout = stdout
+            self.stderr = stderr
+            self.returncode = returncode
+
+    def _fake_gmx_run(cmd, cwd=None, **_kw):
+        subcmd = str(cmd[1])
+        cwd_p = Path(cwd)
+        if subcmd == "grompp":
+            (cwd_p / "em.tpr").write_text("tpr", encoding="utf-8")
+            return _FakeCompleted()
+        if subcmd == "mdrun":
+            (cwd_p / "em.gro").write_text(dmso_prep["gro_content"], encoding="utf-8")
+            (cwd_p / "em.edr").write_text("edr", encoding="utf-8")
+            (cwd_p / "em.log").write_text(
+                "Steepest Descents converged to Fmax < 1000 in 12 steps\n"
+                "Potential Energy  = -4.20005e+04\n"
+                "Maximum force     = 1.23e+02 on atom 1\n",
+                encoding="utf-8",
+            )
+            return _FakeCompleted(stderr="Steepest Descents converged in 12 steps")
+        if subcmd == "energy":
+            (cwd_p / "em_terms.xvg").write_text(perm_xvg, encoding="utf-8")
+            return _FakeCompleted(stdout="Energy ok")
+        return _FakeCompleted()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(s3.subprocess, "run", _fake_gmx_run)
+        em_out = s3._run_gmx_em_and_interaction(
+            gmx_bin="/usr/bin/gmx",
+            gro_filename=dmso_prep["gro_filename"],
+            gro_content=dmso_prep["gro_content"],
+            itp_filename=dmso_prep["itp_filename"],
+            itp_content=dmso_prep["itp_content"],
+            top_filename=dmso_prep["top_filename"],
+            top_content=dmso_prep["top_content"],
+            res_name="VCW00",
+            n_solute_atoms=dmso_prep["atom_count_with_h"],
+            symbols=dmso_syms,
+            solute_bonds=dmso_bonds,
+            box_nm=3.0,
+            solvate_log="solvate ok",
+        )
+    assert em_out["gmx_em_executed"] is True
+    assert em_out["gmx_em_potential_kj_mol"] == -42000.5
+    assert em_out["gmx_solute_water_coul_kj_mol"] == -35.75
+    assert em_out["gmx_solute_water_lj_kj_mol"] == -11.25
+    assert em_out["gmx_solute_water_interaction_kj_mol"] == -47.0
+
+    # 9. Stage 4 _verified_vt_profile rejects constitutional-isomer CAS hints (same formula C4H10O, different InChIKey)
+    vt_iso_dir = tmp_path / "vt_iso"
+    vt_iso_dir.mkdir()
+    (vt_iso_dir / "Sigma_Profile_Database_Index_v2.txt").write_text(
+        "Index No.\tChemical Formula\tCompound Name\tCAS #\tVcosmo, A3\tCOSMO Segments\n"
+        "1\tH2O\tWATER\t7732-18-5\t25.7\t51\n"
+        "2\tC4H10O\t1-BUTANOL\t71-36-3\t110.2\t51\n",
+        encoding="utf-8",
+    )
+    grid_txt = "\n".join(f"{s:.3f} {100.0 if abs(float(s)) < 1e-6 else 0.0:.4f}" for s in SIGMA_GRID) + "\n"
+    (vt_iso_dir / "VT2005-0001-PROF.txt").write_text(grid_txt, encoding="utf-8")
+    (vt_iso_dir / "VT2005-0002-PROF.txt").write_text(grid_txt, encoding="utf-8")
+    # 2-Butanol (CCC(C)O, C4H10O) given 1-Butanol CAS 71-36-3 MUST be rejected (not cross-matched by formula!)
+    assert _verified_vt_profile("CCC(C)O", vt_iso_dir, cas_by_smiles={"CCC(C)O": "71-36-3"}) is None
+    # True 1-Butanol (CCCCO) resolves cleanly
+    assert _verified_vt_profile("CCCCO", vt_iso_dir, cas_by_smiles={"CCCCO": "71-36-3"}) is not None
+
+    # 10. Frontend buildTernaryCsv formula neutralization, esc(vTag), and single-escaped provBadge
+    app_js = (REPO_ROOT / "vcw" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "+ esc(vTag) +" in app_js
+    assert 'provBadge("computed_rdkit", "RDKit " + String(rec.force_field || "MMFF94") + " .itp")' in app_js
+    assert 'provBadge("computed_rdkit", "RDKit " + esc(' not in app_js
+
+    node_bin = shutil.which("node")
+    if node_bin:
+        m_fn = re.search(r"function buildTernaryCsv\(rows\)\s*\{.*?\n  \}", app_js, flags=re.DOTALL)
+        assert m_fn is not None
+        node_probe = (
+            m_fn.group(0)
+            + """
+const rows = [
+  {
+    cocktail_id: "TERN_001",
+    penetrating_cpa_name: "=CMD|'/C calc'!A0",
+    penetrating_cpa_smiles: "+1+1",
+    penetrating_cpa_wt_pct: 30.0,
+    amide_modulator_name: "-SUM(A1:A2)",
+    amide_modulator_smiles: "@SUM(A1)",
+    amide_modulator_wt_pct: 20.0,
+    water_wt_pct: 50.0,
+    ln_gamma_cpa_253k: -2.7208,
+    ln_gamma_amide_253k: "-0.543",
+    synergy_delta_lng_cpa_253k: -0.112,
+    water_activity_253k: 0.421,
+    excess_gibbs_ge_rt_253k: -0.615,
+    status: "\\t=HYPERLINK()"
+  },
+  {
+    cocktail_id: "TERN_002",
+    penetrating_cpa_name: "\\r=1+1",
+    penetrating_cpa_smiles: "CS(C)=O",
+    penetrating_cpa_wt_pct: 30.0,
+    amide_modulator_name: "Formamide",
+    amide_modulator_smiles: "NC=O",
+    amide_modulator_wt_pct: 20.0,
+    water_wt_pct: 50.0,
+    ln_gamma_cpa_253k: -1.5,
+    ln_gamma_amide_253k: -0.2,
+    synergy_delta_lng_cpa_253k: -0.05,
+    water_activity_253k: 0.5,
+    excess_gibbs_ge_rt_253k: -0.4,
+    status: "cosmo_sac_vt2005"
+  }
+];
+const csv = buildTernaryCsv(rows);
+if (!csv.includes("'=CMD|'/C calc'!A0")) throw new Error("= formula not neutralized: " + csv);
+if (!csv.includes("'+1+1")) throw new Error("+ formula not neutralized: " + csv);
+if (!csv.includes("'-SUM(A1:A2)")) throw new Error("- formula not neutralized: " + csv);
+if (!csv.includes("'@SUM(A1)")) throw new Error("@ formula not neutralized: " + csv);
+if (!csv.includes("'\\t=HYPERLINK()")) throw new Error("tab formula not neutralized: " + csv);
+if (!csv.includes("'\\r=1+1")) throw new Error("cr formula not neutralized: " + csv);
+if (!csv.includes(",-2.7208,-0.543,-0.112,")) throw new Error("negative numbers altered: " + csv);
+console.log("OK");
+"""
+        )
+        res_node = subprocess.run([node_bin, "-e", node_probe], capture_output=True, text=True, timeout=10, check=False)
+        assert res_node.returncode == 0, f"Node buildTernaryCsv check failed: {res_node.stderr}"
+
+    # 11. Version 1.9.1 consistency across package, pyproject, CITATION.cff, uv.lock, and API
+    assert vcw.__version__ == "1.9.1"
+    assert 'version = "1.9.1"' in (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    cff_now = (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8")
+    assert 'version: "1.9.1"' in cff_now
+    assert 'date-released: "2026-12-25"' in cff_now
+    ctx_ver = make_isolated_app(tmp_path, monkeypatch, subdir="r2_ver")
+    cli_ver = TestClient(ctx_ver.app, base_url="http://127.0.0.1:8765")
+    assert cli_ver.get("/api/system/status").json()["version"] == "1.9.1"
+
 
 
 

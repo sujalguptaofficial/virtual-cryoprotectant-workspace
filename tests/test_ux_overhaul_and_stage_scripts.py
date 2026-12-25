@@ -80,7 +80,7 @@ def test_open_ui_removes_login_noncommercial_pill_and_stage2_duplicate_engine_li
     assert 'id="code-drawer-content"' in html_text
 
     uv_lock_text = (REPO_ROOT / "uv.lock").read_text(encoding="utf-8")
-    assert 'name = "virtual-cryoprotectant-workspace"\nversion = "1.9.0"' in uv_lock_text
+    assert 'name = "virtual-cryoprotectant-workspace"\nversion = "1.9.1"' in uv_lock_text
     assert 'id="btn-animate-plate"' in html_text
     assert 'id="stage4-recipes-tbody"' in html_text
     assert 'id="pred-lngamma"' in html_text
@@ -2484,9 +2484,12 @@ def test_stage2_orca_progress_button_and_auto_clearing_live_strip(
         json={"catalog_id": "C_09", "chemical_name": "3-Methoxy-1,2-propanediol", "canonical_smiles": "COCC(O)CO"},
     )
     assert r_auto_wat.status_code == 200
-    assert orca_invocations == ["h2o_solvent_orca6_cpcm.inp", "c_09_orca6_cpcm.inp"]
-    assert (empty_orca_dir / "h2o_solvent_orca6_cpcm.orcacosmo").is_file()
-    assert (empty_orca_dir / "c_09_orca6_cpcm.orcacosmo").is_file()
+    assert orca_invocations == [
+        "h2o_solvent_xlyofnoqvpjjnp-uhfffaoysa-n_orca6_cpcm.inp",
+        "c_09_psjbsuhycgqthz-uhfffaoysa-n_orca6_cpcm.inp",
+    ]
+    assert (empty_orca_dir / "h2o_solvent_xlyofnoqvpjjnp-uhfffaoysa-n_orca6_cpcm.orcacosmo").is_file()
+    assert (empty_orca_dir / "c_09_psjbsuhycgqthz-uhfffaoysa-n_orca6_cpcm.orcacosmo").is_file()
 
     # 5. Server-side background ORCA job controller (/api/orca-job/start + /api/orca-job/status)
     r_job_remote = client.post(

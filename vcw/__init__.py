@@ -9,7 +9,7 @@ import importlib
 from typing import Any
 
 __title__ = "Virtual Cryoprotectant Workspace"
-__version__ = "1.9.0"
+__version__ = "1.9.1"
 __author__ = "Sujal Gupta"
 __license__ = "AGPL-3.0-only"
 

@@ -270,9 +270,20 @@ class Stage2OrcaJobStartRequest(BaseModel):
     candidates: list[dict[str, Any]] = Field(..., min_length=1, max_length=500)
     queue: list[Stage2OrcaSingleRequest] | None = Field(default=None, max_length=500)
     temps_k: list[float] = Field(default_factory=lambda: [298.15, 253.15], min_length=1, max_length=8)
+    solute_mole_fraction: float = Field(default=0.20, gt=0.0, lt=1.0)
+    ternary_cpa_wt_pct: float = Field(default=30.0, gt=0.0, lt=90.0)
+    ternary_amide_wt_pct: float = Field(default=20.0, gt=0.0, lt=90.0)
     uploaded_orcacosmo: dict[str, str] | None = None
+    uploaded_vt2005: dict[str, str] | None = None
+    uploaded_sigma_profiles: dict[str, str] | None = None
     stage1_run_id: int = Field(default=1, ge=0)
     stage1_snapshot: dict[str, Any] | None = None
+
+    @field_validator("candidates")
+    @classmethod
+    def _check_job_candidates(cls, value: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        checked = _validate_candidate_smiles_lengths(value)
+        return checked if checked is not None else value
 
     @field_validator("temps_k")
     @classmethod
@@ -287,6 +298,14 @@ class Stage2OrcaJobStartRequest(BaseModel):
                 seen.add(rounded)
                 cleaned.append(rounded)
         return cleaned
+
+    @model_validator(mode="after")
+    def _check_job_ternary_sum(self) -> Stage2OrcaJobStartRequest:
+        if self.ternary_cpa_wt_pct + self.ternary_amide_wt_pct > 95.0:
+            raise ValueError(
+                "ternary_cpa_wt_pct + ternary_amide_wt_pct must not exceed 95.0 wt% (at least 5.0 wt% water is required)."
+            )
+        return self
 
 
 class SolvationRecord(BaseModel):

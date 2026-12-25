@@ -3586,15 +3586,26 @@
         canonical_smiles: String(item.canonical_smiles || item.smiles || "")
       };
     });
+    const s2Prev = state.stage2Result || {};
+    const s2Tern = (s2Prev && s2Prev.ternary_composition_wt_pct) || {};
     const startPayload = {
       candidates: stage1Candidates(),
       queue: queueItems,
-      temps_k: [298.15, 253.15],
+      temps_k: Array.isArray(s2Prev.temps_k) && s2Prev.temps_k.length > 0 ? s2Prev.temps_k : [298.15, 253.15],
+      solute_mole_fraction: isNum(s2Prev.solute_mole_fraction) ? Number(s2Prev.solute_mole_fraction) : 0.20,
+      ternary_cpa_wt_pct: isNum(s2Tern.penetrating_cpa_wt_pct) ? Number(s2Tern.penetrating_cpa_wt_pct) : 30.0,
+      ternary_amide_wt_pct: isNum(s2Tern.amide_modulator_wt_pct) ? Number(s2Tern.amide_modulator_wt_pct) : 20.0,
       stage1_run_id: state.stage1RunId,
       stage1_snapshot: buildStage1JobContext()
     };
     if (Object.keys(uploads.profiles).length > 0) {
       startPayload.uploaded_orcacosmo = uploads.profiles;
+    }
+    if (state.uploadedVt2005 && Object.keys(state.uploadedVt2005).length > 0) {
+      startPayload.uploaded_vt2005 = state.uploadedVt2005;
+    }
+    if (state.uploadedSigmaProfiles && Object.keys(state.uploadedSigmaProfiles).length > 0) {
+      startPayload.uploaded_sigma_profiles = state.uploadedSigmaProfiles;
     }
 
     saveWorkspaceSnapshotNow();
@@ -4260,7 +4271,7 @@
     }
     records.forEach(function (r, idx) {
       const vTag = r.viscosity_tier ? (" | " + r.viscosity_tier.replace("_", " ") + " visc") : "";
-      opts.push('<option value="' + idx + '">' + esc(r.chemical_name) + " (" + esc(r.force_field) + vTag + ")</option>");
+      opts.push('<option value="' + idx + '">' + esc(r.chemical_name) + " (" + esc(r.force_field) + esc(vTag) + ")</option>");
     });
     sel.innerHTML = opts.join("");
     if (isCocktail) {
@@ -4393,7 +4404,7 @@
           "Drag to rotate, scroll to zoom. Dashed teal lines mark polar solute-water hydrogen-bond contacts under 2.9 A.";
       }
       provRow.innerHTML =
-        '<span class="muted-meta">Solute:</span>' + provBadge("computed_rdkit", "RDKit " + esc(rec.force_field || "MMFF94") + " .itp") +
+        '<span class="muted-meta">Solute:</span>' + provBadge("computed_rdkit", "RDKit " + String(rec.force_field || "MMFF94") + " .itp") +
         ' <span class="muted-meta">Solvent:</span>' + provBadge(shellProv,
           rec.gmx_em_converged ? "TIP4P/Ice (gmx solvate + PME EM)" : (shellProv === "gromacs_solvate" ? "TIP4P/Ice (gmx solvate)" : null),
           shellProv === "display_placement_not_md"
@@ -5192,7 +5203,12 @@
     ];
     function csvCell(val) {
       if (val === null || val === undefined) return "";
-      const s = String(val);
+      if (typeof val === "number") return Number.isFinite(val) ? String(val) : "";
+      let s = String(val);
+      const isPlainNumber = /^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(s.trim());
+      if (!isPlainNumber && /^[=+\-@\t\r]/.test(s.replace(/^ +/, ""))) {
+        s = "'" + s;
+      }
       return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }
     const lines = [headers.join(",")];
@@ -5553,7 +5569,7 @@
           esc(Number(w.est_viscosity_298k_mpas).toFixed(2) + " mPa.s | " + fmtNum(w.est_tg_c, 0) + " C") + "</span>"
         : missingHtml("Viscosity not computed.");
       const osmTip = isNum(w.cell_vmin_protocol_ratio)
-        ? "Ideal solute osmolality (excludes 0.29 Osm/kg carrier). Kleinhans (1998) 2P model (illustrative generic mammalian reference cell, not cell-line specific; permeability determined from molecular structure): Vmin = " + fmtNum(w.cell_vmin_protocol_ratio, 2) +
+        ? "Ideal solute osmolality (excludes 0.29 Osm/kg carrier). Kleinhans (1998) 2P model (unreferenced empirical/illustrative generic mammalian reference-cell defaults, not cell-line specific; permeability determined from molecular structure): Vmin = " + fmtNum(w.cell_vmin_protocol_ratio, 2) +
           " V0 (1-step: " + fmtNum(w.cell_vmin_1step_ratio, 2) +
           " V0), washout Vmax = " + fmtNum(w.cell_vmax_washout_ratio, 2) +
           " V0 (" + (w.osmotic_safety_verdict || "safe") + ")"
@@ -6229,7 +6245,7 @@
         "</span>"
       : missingHtml("Osmolality not available.");
     $("pred-cellvol").innerHTML = isNum(well.cell_vmin_protocol_ratio)
-      ? '<span title="Kleinhans (1998) 2P model using an illustrative generic mammalian reference cell (not cell-line specific); permeability determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2). 1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
+      ? '<span title="Kleinhans (1998) 2P model using unreferenced empirical/illustrative generic mammalian reference-cell defaults (not cell-line specific); permeability determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2). 1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
         ' V0; protocol Vmin = ' + esc(fmtNum(well.cell_vmin_protocol_ratio, 2)) +
         ' V0; washout Vmax = ' + esc(fmtNum(well.cell_vmax_washout_ratio, 2)) + ' V0">' +
         esc(Number(well.cell_vmin_protocol_ratio).toFixed(2) + " / " + fmtNum(well.cell_vmax_washout_ratio, 2) + " V0 (" + (well.osmotic_safety_verdict || "safe") + ")") +

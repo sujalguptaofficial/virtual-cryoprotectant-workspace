@@ -565,7 +565,7 @@ def _extract_solute_palettes(
     if len(candidates) == 0:
         raise ValueError("No curated Stage 1 candidates were provided to Stage 4.")
 
-    from vcw.stage1_curation import normalize_dipolar_sulfoxides
+    from vcw.stage1_curation import validate_neutral_organic_mol
 
     pen_list: list[tuple[str, str]] = []
     amide_list: list[tuple[str, str]] = []
@@ -583,11 +583,9 @@ def _extract_solute_palettes(
         if any(ch.isspace() for ch in smi):
             raise ValueError(f"Candidate {name!r} SMILES contains internal whitespace.")
         mol = Chem.MolFromSmiles(smi)
-        if mol is None:
+        if mol is None or mol.GetNumAtoms() == 0:
             continue
-        if int(mol.GetNumHeavyAtoms()) > 100:
-            raise ValueError(f"Candidate {name!r} has {mol.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
-        mol = normalize_dipolar_sulfoxides(mol)
+        mol = validate_neutral_organic_mol(mol, name)
         can_smi = Chem.MolToSmiles(mol, canonical=True)
         if can_smi in seen_palette_smiles:
             continue
@@ -956,7 +954,7 @@ def _verified_vt_profile(
     vt_dir: Path | None,
     cas_by_smiles: Mapping[str, str] | None = None,
 ) -> cosmo_sac.SigmaProfile | None:
-    """Resolve a NIST VT-2005 (or sibling UD-2017 InChIKey) profile with Stage 2 stereo-safe rules."""
+    """Resolve a NIST VT-2005 (or sibling UD-2017 InChIKey) profile with Stage 2 stereo-safe and InChIKey-verified rules."""
     from vcw.stage1_curation import normalize_dipolar_sulfoxides
     from vcw.stage2_solvation import _ud_stereo_lookup_flags
 
@@ -967,26 +965,31 @@ def _verified_vt_profile(
         return None
     mol = normalize_dipolar_sulfoxides(mol)
     can_smi = Chem.MolToSmiles(mol, canonical=True)
+    mol_ik = Chem.MolToInchiKey(mol) or ""
     cas_hint = (cas_by_smiles or {}).get(can_smi) or (cas_by_smiles or {}).get(smiles)
 
-    prof = cosmo_sac.profile_for_smiles(can_smi, vt_dir, cas_hint=cas_hint)
-    if prof is not None and can_smi not in cosmo_sac.SMILES_TO_CAS and prof.formula:
-        mol_formula = rdMolDescriptors.CalcMolFormula(mol).upper()
-        vt_base = prof.formula.split("-", 1)[0].upper()
-        if mol_formula != vt_base:
-            prof = None
-    if prof is None:
-        inchikey = Chem.MolToInchiKey(mol)
-        if inchikey:
-            enant_ik, allow_flat_ud = _ud_stereo_lookup_flags(mol)
-            prof = cosmo_sac.ud_profile_for_inchikey(
-                inchikey,
-                vt2005_dir=vt_dir,
-                cas_hint=str(cas_hint or ""),
-                formula_hint=rdMolDescriptors.CalcMolFormula(mol),
-                enantiomer_inchikey=enant_ik,
-                allow_flat_fallback=allow_flat_ud,
-            )
+    # Resolution order matches Stage 2: (1) exact SMILES -> VT-2005, (2) structure-exact UD-2017 InChIKey,
+    # (3) CAS hint ONLY when CAS_TO_SMILES[cas] resolves to an identical InChIKey (preventing isomer swaps).
+    prof = cosmo_sac.profile_for_smiles(can_smi, vt_dir, cas_hint=None)
+    if prof is None and mol_ik:
+        enant_ik, allow_flat_ud = _ud_stereo_lookup_flags(mol)
+        prof = cosmo_sac.ud_profile_for_inchikey(
+            mol_ik,
+            vt2005_dir=vt_dir,
+            cas_hint=str(cas_hint or ""),
+            formula_hint=rdMolDescriptors.CalcMolFormula(mol),
+            enantiomer_inchikey=enant_ik,
+            allow_flat_fallback=allow_flat_ud,
+        )
+    if prof is None and cas_hint and mol_ik:
+        cleaned_cas = cosmo_sac.CAS_SYNONYM_TO_VT2005.get(str(cas_hint).strip(), str(cas_hint).strip())
+        mapped_smi = cosmo_sac.CAS_TO_SMILES.get(cleaned_cas)
+        mapped_mol = Chem.MolFromSmiles(mapped_smi) if mapped_smi else None
+        if mapped_mol is not None:
+            mapped_mol = normalize_dipolar_sulfoxides(mapped_mol)
+        mapped_ik = (Chem.MolToInchiKey(mapped_mol) or "") if mapped_mol is not None else ""
+        if mapped_ik and mapped_ik == mol_ik:
+            prof = cosmo_sac.profile_for_smiles(can_smi, vt_dir, cas_hint=cleaned_cas)
     return prof
 
 
@@ -1191,10 +1194,10 @@ for _hk_raw, _hk_val in _HOPKINS_2012_CWR_PARAMS.items():
         _HOPKINS_FIT_RANGE_CANON[_hk_can] = _HOPKINS_FIT_RANGE_WT[_hk_raw]
 
 
-# Illustrative generic mammalian reference-cell solute permeabilities Ps (cm/min at 22-25 C; empirical model
-# reference set, not fitted to a specific cell line) and pure-component densities (kg/L) for the Kleinhans
-# (Cryobiology 1998, 37:271-289) Two-Parameter (2P) coupled water + CPA transport ODEs. Membrane permeability
-# is determined from molecular structure (independent of recipe slot).
+# Unreferenced empirical/illustrative generic mammalian reference-cell solute permeabilities Ps (cm/min at
+# 22-25 C; illustrative default set, not fitted to a specific cell line) and pure-component densities (kg/L)
+# for the Kleinhans (Cryobiology 1998, 37:271-289) Two-Parameter (2P) coupled water + CPA transport ODEs.
+# Membrane permeability is determined from molecular structure (independent of recipe slot).
 _RAW_MEMBRANE_PS_AND_DENSITY: dict[str, tuple[float, float]] = {
     "NC=O": (5.2e-3, 1.133),
     "CNC=O": (4.8e-3, 1.003),
@@ -1267,9 +1270,9 @@ def _step_kleinhans_2p_stage(
 ) -> tuple[float, list[float], float, float]:
     """Integrate nondilute Kleinhans (Cryobiology 1998, 37:271-289) 2P water + multi-solute molal ODEs via an implicit backward-Euler/exponential split scheme (dt=0.02 s).
 
-    Uses an illustrative generic mammalian reference cell (not cell-line specific; substitute measured parameters
-    before wet-lab protocol design): V0 = 1800 um^3, Vb = 0.30*V0, Vw0 = 1260 um^3, A = 715.75 um^2,
-    Lp = 0.65 um/(min*atm), R*T = 24.465 L*atm/mol, M_iso = 0.290 Osm/kg H2O.
+    Uses unreferenced empirical/illustrative generic mammalian reference-cell defaults (not cell-line specific;
+    substitute measured parameters before wet-lab protocol design): V0 = 1800 um^3, Vb = 0.30*V0, Vw0 = 1260 um^3,
+    A = 715.75 um^2, Lp = 0.65 um/(min*atm), R*T = 24.465 L*atm/mol, M_iso = 0.290 Osm/kg H2O.
     Verified within 0.0002 V0 of scipy.integrate.solve_ivp(method='Radau') on 40 wt% DMSO 1-step loading.
     """
     kw_per_s = (0.65 * 715.75 * 24.465 / 1260.0) / 60.0
@@ -1348,9 +1351,9 @@ def _step_kleinhans_2p_stage(
 def simulate_cell_osmotic_excursion(row: Mapping[str, Any]) -> dict[str, Any]:
     """Simulate 1-step, 2-step, and 3-step CPA loading plus sucrose-buffered washout via nondilute Kleinhans (Cryobiology 1998, 37:271-289) 2P ODEs.
 
-    Uses an illustrative generic mammalian reference cell (Lp=0.65 um/(min*atm), empirical Ps table,
-    0.58/0.55/1.35 V0 shrink/swell bounds, 4.0/7.5 mol/kg molality tiers; not fitted to a specific cell line);
-    membrane permeability is determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2).
+    Uses unreferenced empirical/illustrative generic mammalian reference-cell defaults (Lp=0.65 um/(min*atm),
+    empirical Ps default table, 0.58/0.55/1.35 V0 shrink/swell bounds, 4.0/7.5 mol/kg molality tiers; not fitted
+    to a specific cell line); membrane permeability is determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2).
     """
     water_pct = max(float(row.get("water_pct") or 0.0), 1.0)
     slots = (
@@ -1601,9 +1604,8 @@ def _load_stage4_orca_context(
     )
     use_gen_cache = bool(
         has_stage2_orca
-        and os.environ.get("VCW_ORCACOSMO_DIR") is None
-        and os.environ.get("VCW_DISABLE_ORCA_AUTODETECT") != "1"
-        and s2.DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir()
+        and s2._should_include_generated_orca_cache()
+        and (env_dir is None or env_dir.resolve() != s2.DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve())
     )
     if use_gen_cache:
         for gen_smi, gen_entries in s2._scan_orcacosmo_dir_entries(s2.DEFAULT_USER_ORCA_GENERATED_CACHE_DIR).items():
@@ -2851,16 +2853,21 @@ def score_custom_formulation(
             mol = Chem.MolFromSmiles(smi_clean)
             if mol is None or mol.GetNumAtoms() == 0:
                 raise ValueError(f"Invalid SMILES {smi_clean!r} for {label}.")
-            if int(mol.GetNumHeavyAtoms()) > 100:
-                raise ValueError(f"Solute for {label} has {mol.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
-            from vcw.stage1_curation import normalize_dipolar_sulfoxides
+            from vcw.stage1_curation import validate_neutral_organic_mol
 
-            mol = normalize_dipolar_sulfoxides(mol)
+            mol = validate_neutral_organic_mol(mol, label)
             can_smi = Chem.MolToSmiles(mol, canonical=True)
         else:
             can_smi = candidate_smiles_by_name.get(name_clean.lower()) or _resolve_smiles(name_clean, "")
             if not can_smi:
                 raise ValueError(f"Unknown solute {name_clean!r} for {label}; supply a valid SMILES string.")
+            mol_res = Chem.MolFromSmiles(can_smi)
+            if mol_res is None or mol_res.GetNumAtoms() == 0:
+                raise ValueError(f"Invalid SMILES {can_smi!r} for {label}.")
+            from vcw.stage1_curation import validate_neutral_organic_mol
+
+            mol_res = validate_neutral_organic_mol(mol_res, label)
+            can_smi = Chem.MolToSmiles(mol_res, canonical=True)
         return (name_clean if name_clean and name_clean.lower() != "none" else can_smi), can_smi, round(pct_val, 4)
 
     pen_name, pen_smi, pen_pct_raw = _clean_slot(

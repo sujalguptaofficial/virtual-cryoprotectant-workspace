@@ -31,9 +31,77 @@ DATA_DIR = resolve_data_dir(PACKAGE_ROOT)
 DEFAULT_USER_ORCACOSMO_DIR = Path.home() / ".vcw_local" / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
 DEFAULT_SANDBOX_ORCACOSMO_DIR = PACKAGE_ROOT.parent / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
 DEFAULT_USER_ORCA_GENERATED_CACHE_DIR = Path.home() / ".vcw_local" / "orca_generated_cache"
+_INITIAL_DEFAULT_USER_ORCACOSMO_DIR = DEFAULT_USER_ORCACOSMO_DIR
+_INITIAL_DEFAULT_USER_ORCA_GENERATED_CACHE_DIR = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR
+
+# Explicit 27-character InChIKey token embedded in collision-free ORCA cache filenames
+_ORCACOSMO_INCHIKEY_TOKEN_RE = re.compile(r"(?:^|[^a-z0-9])([a-z]{14}-[a-z]{10}-[a-z])(?:$|[^a-z0-9])")
 
 # Bohr-to-Angstrom conversion factor (CODATA 2018)
 ANGSTROM_PER_BOHR = 0.529177210903
+
+
+def _can_use_generated_orca_cache(orcacosmo_dir: Path | str | None = None) -> bool:
+    """Allow local ~/.vcw_local/orca_generated_cache only in local default mode without isolated overrides."""
+    if orcacosmo_dir is not None:
+        return False
+    if "VCW_ORCACOSMO_DIR" in os.environ:
+        return False
+    if os.environ.get("VCW_DISABLE_ORCA_AUTODETECT") == "1":
+        return False
+    if (
+        DEFAULT_USER_ORCACOSMO_DIR != _INITIAL_DEFAULT_USER_ORCACOSMO_DIR
+        and DEFAULT_USER_ORCA_GENERATED_CACHE_DIR == _INITIAL_DEFAULT_USER_ORCA_GENERATED_CACHE_DIR
+    ):
+        return False
+    return True
+
+
+def _should_include_generated_orca_cache(orcacosmo_dir: Path | str | None = None) -> bool:
+    """Return True when the local ORCA generated cache exists and should be merged in local default mode."""
+    return _can_use_generated_orca_cache(orcacosmo_dir) and DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir()
+
+
+def _sanitize_stage2_text(raw_text: str) -> str:
+    """Scrub host filesystem paths and temporary directories from Stage 2 warnings and error strings."""
+    cleaned = str(raw_text or "")
+    home_str = str(Path.home())
+    if home_str and len(home_str) > 3:
+        for cand_h in (home_str, home_str.replace("\\", "/")):
+            cleaned = cleaned.replace(cand_h, "<user_home>")
+    cleaned = re.sub(
+        r"[A-Za-z]:[\\/](?:[^\r\n:'\"]*?[\\/])?(?:AppData[\\/]Local[\\/]Temp|Temp)[\\/][^\s:'\"]+",
+        "<orca_sandbox>",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\r\n:'\"]+(?=[\\/])",
+        "<user_home>",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\s:'\"\\/]+",
+        "<user_home>",
+        cleaned,
+    )
+    cleaned = re.sub(r"/(?:Users|home)/[^\s:/'\"]+", "<user_home>", cleaned)
+    cleaned = re.sub(r"/(?:private/)?var/folders/[^\s:'\"]+", "<orca_sandbox>", cleaned)
+    cleaned = re.sub(r"/(?:private/)?tmp/vcw_[^\s:'\"]+", "<orca_sandbox>", cleaned)
+    return cleaned
+
+
+def _has_unspecified_multi_stereo(mol: Chem.Mol) -> bool:
+    """Return True when a molecule has unspecified diastereomer-capable stereochemistry (2+ tetrahedral centers or E/Z)."""
+    try:
+        stereo_infos = list(Chem.FindPotentialStereo(mol))
+    except Exception:
+        return False
+    if not stereo_infos:
+        return False
+    tet_infos = [s for s in stereo_infos if s.type == Chem.StereoType.Atom_Tetrahedral]
+    non_tet_infos = [s for s in stereo_infos if s.type != Chem.StereoType.Atom_Tetrahedral]
+    has_unspec = any(s.specified != Chem.StereoSpecified.Specified for s in stereo_infos)
+    return bool(has_unspec and (len(tet_infos) > 1 or bool(non_tet_infos)))
 
 # Bin edges centred on the 51 VT-2005 sigma points
 _SIGMA_EDGES = np.linspace(-0.0255, 0.0255, 52)
@@ -446,12 +514,13 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
             "charge_set": parsed.get("charge_set", "uncorrected"),
             "depth": depth,
             "uploaded": False,
+            "geometry_smiles": smiles,
         }
         _insert_entry(smiles, entry)
         parsed_mol = Chem.MolFromSmiles(smiles)
         if parsed_mol is not None and not any(int(a.GetIsotope()) != 0 for a in parsed_mol.GetAtoms()):
             enant_smi: str | None = None
-            has_non_tet_stereo = True
+            allow_auto_flat = False
             try:
                 stereo_infos = list(Chem.FindPotentialStereo(parsed_mol))
                 tet_infos = [s for s in stereo_infos if s.type == Chem.StereoType.Atom_Tetrahedral]
@@ -461,7 +530,7 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
                     for s in stereo_infos
                     if s.type not in {Chem.StereoType.Atom_Tetrahedral, Chem.StereoType.Bond_Double}
                 ]
-                has_non_tet_stereo = bool(db_infos or other_infos)
+                allow_auto_flat = len(tet_infos) <= 1 and not db_infos and not other_infos
                 if (
                     tet_infos
                     and not other_infos
@@ -482,14 +551,33 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
                         _insert_entry(enant_smi, entry)
             except Exception:
                 enant_smi = None
+                allow_auto_flat = False
 
-            if not has_non_tet_stereo:
-                flat_smi = Chem.MolToSmiles(parsed_mol, canonical=True, isomericSmiles=False)
-                if flat_smi != smiles:
-                    stereo_class = min(smiles, enant_smi) if enant_smi else smiles
-                    flat_candidates.setdefault(flat_smi, []).append((stereo_class, entry))
+            flat_smi = Chem.MolToSmiles(parsed_mol, canonical=True, isomericSmiles=False)
+            if allow_auto_flat and flat_smi != smiles:
+                stereo_class = min(smiles, enant_smi) if enant_smi else smiles
+                flat_candidates.setdefault(flat_smi, []).append((stereo_class, entry))
+            elif flat_smi != smiles:
+                # Only index a flat multi-stereocenter SMILES when the filename carries an explicit requested
+                # stereo-unspecified InChIKey token (stereo block "uhfffaoysa") matching connectivity + protonation.
+                ik_match = _ORCACOSMO_INCHIKEY_TOKEN_RE.search(path.stem.lower())
+                if ik_match is not None:
+                    req_ik = ik_match.group(1)
+                    parsed_ik = (Chem.MolToInchiKey(parsed_mol) or "").strip().lower()
+                    req_parts = req_ik.split("-")
+                    parsed_parts = parsed_ik.split("-")
+                    if (
+                        len(req_parts) == 3
+                        and len(parsed_parts) == 3
+                        and req_parts[0] == parsed_parts[0]
+                        and req_parts[1] == "uhfffaoysa"
+                        and req_parts[2] == parsed_parts[2]
+                    ):
+                        flat_entry = dict(entry)
+                        flat_entry["requested_flat_inchikey"] = req_ik
+                        _insert_entry(flat_smi, flat_entry)
 
-    # Index stereo-unspecified (flat) tetrahedral SMILES only when all profiles on disk share one diastereomeric class
+    # Index stereo-unspecified (flat) single-stereocenter SMILES only when all profiles on disk share one enantiomer pair
     for flat_smi, items in flat_candidates.items():
         if flat_smi in found:
             continue
@@ -524,6 +612,10 @@ def resolve_orcacosmo_dir(orcacosmo_dir: Path | str | None = None) -> Path | Non
         return DEFAULT_USER_ORCACOSMO_DIR.resolve()
     if DEFAULT_SANDBOX_ORCACOSMO_DIR.is_dir() and any(DEFAULT_SANDBOX_ORCACOSMO_DIR.rglob("*.orcacosmo")):
         return DEFAULT_SANDBOX_ORCACOSMO_DIR.resolve()
+    if _should_include_generated_orca_cache(orcacosmo_dir) and any(
+        DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.rglob("*.orcacosmo")
+    ):
+        return DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve()
     return None
 
 
@@ -623,8 +715,11 @@ def _evaluate_ternary_cocktails(
     amide_wt_pct: float = 20.0,
     temp_k: float = 253.15,
     max_pairs: int | None = None,
+    warnings_out: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], int, bool]:
     """Evaluate ternary [penetrating CPA + amide modulator + water] thermodynamics at sub-zero cocktail wt%."""
+    from vcw.stage1_curation import normalize_dipolar_sulfoxides
+
     water_wt_pct = round(100.0 - float(cpa_wt_pct) - float(amide_wt_pct), 4)
     if water_wt_pct <= 1.0:
         return [], 0, False
@@ -643,6 +738,7 @@ def _evaluate_ternary_cocktails(
         mol = Chem.MolFromSmiles(raw_smi) if raw_smi else None
         if mol is None:
             continue
+        mol = normalize_dipolar_sulfoxides(mol)
         can_smi = Chem.MolToSmiles(mol, canonical=True)
         mw = float(Descriptors.MolWt(mol))
         if _AMIDE_MODULATOR_SMARTS is not None and mol.HasSubstructMatch(_AMIDE_MODULATOR_SMARTS):
@@ -689,8 +785,8 @@ def _evaluate_ternary_cocktails(
     if engine is not None:
         import warnings
 
-        crs_groups: dict[str, list[tuple[int, Path, Path, Path, np.ndarray, np.ndarray]]] = {}
-        for pair_idx, (_prio, (_cn, cpa_smi, cpa_mw), (_an, am_smi, am_mw)) in enumerate(eval_slice, start=1):
+        crs_groups: dict[str, list[tuple[int, str, str, Path, Path, Path, np.ndarray, np.ndarray]]] = {}
+        for pair_idx, (_prio, (c_nm, cpa_smi, cpa_mw), (a_nm, am_smi, am_mw)) in enumerate(eval_slice, start=1):
             m_cpa, m_am, m_wat = _select_matching_orca_ternary(
                 orca_profiles.get(cpa_smi, ()),
                 orca_profiles.get(am_smi, ()),
@@ -704,14 +800,14 @@ def _evaluate_ternary_cocktails(
             x_bin = n_bin / float(n_bin.sum())
             qc_key = str(m_cpa.get("qc_level") or "UNKNOWN")
             crs_groups.setdefault(qc_key, []).append(
-                (pair_idx, Path(m_cpa["path"]), Path(m_am["path"]), Path(m_wat["path"]), x_vec, x_bin)
+                (pair_idx, c_nm, a_nm, Path(m_cpa["path"]), Path(m_am["path"]), Path(m_wat["path"]), x_vec, x_bin)
             )
 
         cosmors_cls, param_fn = engine
         for _qc_key, items in crs_groups.items():
             unique_paths: list[Path] = []
             path_to_idx: dict[str, int] = {}
-            for _, p_cpa, p_am, p_wat, _, _ in items:
+            for _, _cn, _an, p_cpa, p_am, p_wat, _, _ in items:
                 for p in (p_cpa, p_am, p_wat):
                     p_str = str(p)
                     if p_str not in path_to_idx:
@@ -727,7 +823,7 @@ def _evaluate_ternary_cocktails(
                     tern_job_meta: list[tuple[int, int, int, int, np.ndarray, tuple[str, str, float]]] = []
                     bin_job_idx: dict[tuple[str, str, float], int] = {}
                     job_counter = 0
-                    for pair_idx, p_cpa, p_am, p_wat, x_vec, x_bin in items:
+                    for pair_idx, _cn, _an, p_cpa, p_am, p_wat, x_vec, x_bin in items:
                         i_cpa = path_to_idx[str(p_cpa)]
                         i_am = path_to_idx[str(p_am)]
                         i_wat = path_to_idx[str(p_wat)]
@@ -766,7 +862,7 @@ def _evaluate_ternary_cocktails(
                         round(lt_cpa - lb_cpa, 6),
                     )
             except Exception:
-                for pair_idx, p_cpa, p_am, p_wat, x_vec, x_bin in items:
+                for pair_idx, c_nm, a_nm, p_cpa, p_am, p_wat, x_vec, x_bin in items:
                     try:
                         lng_t_crs = _opencosmors_multicomponent_ln_gamma(engine, [p_cpa, p_am, p_wat], x_vec, temp_k)
                         lng_b_crs = _opencosmors_multicomponent_ln_gamma(engine, [p_cpa, p_wat], x_bin, temp_k)
@@ -778,7 +874,12 @@ def _evaluate_ternary_cocktails(
                             round(float(np.dot(x_vec, lng_t_crs)), 6),
                             round(float(lng_t_crs[0] - lng_b_crs[0]), 6),
                         )
-                    except Exception:
+                    except Exception as exc:
+                        if warnings_out is not None:
+                            warnings_out.append(
+                                f"openCOSMO-RS ternary calculation failed for {c_nm} + {a_nm}: "
+                                f"{_sanitize_stage2_text(str(exc))}"
+                            )
                         continue
 
     results: list[dict[str, Any]] = []
@@ -918,7 +1019,13 @@ def _assemble_orcacosmo_from_orca_run(
     cpcm_path: Path,
     cpcm_corr_path: Path | None = None,
 ) -> str | None:
-    """Assemble a TUHH openCOSMO-RS .orcacosmo file from native ORCA 6 stdout + .cpcm output."""
+    """Assemble a TUHH openCOSMO-RS .orcacosmo file from native ORCA 6 stdout and .cpcm output.
+
+    ORCA 6 executes a single-point BP86/def2-TZVPD CPCM TightSCF calculation on an RDKit
+    ETKDGv3 conformer minimized with MMFF94 (or UFF fallback), without a DFT geometry
+    optimization step. Line 1 writes the DFT_CPCM_BP86_def2-TZVP+def2-TZVPD_SP header token
+    required by opencosmorspy's openCOSMORS24a parameterization parser.
+    """
     from rdkit.Chem import rdDetermineBonds
 
     if "****ORCA TERMINATED NORMALLY****" not in log_text:
@@ -975,6 +1082,8 @@ def _assemble_orcacosmo_from_orca_run(
         return None
 
     sep = "#" * 50
+    # ORCA 6 ran single-point BP86/def2-TZVPD CPCM TightSCF on an MMFF94/UFF-minimized ETKDGv3 conformer;
+    # write the DFT_CPCM_BP86_def2-TZVP+def2-TZVPD_SP method header required by openCOSMORS24a.
     blocks: list[str] = [
         f"{stem} : DFT_CPCM_BP86_def2-TZVP+def2-TZVPD_SP",
         "",
@@ -1062,11 +1171,26 @@ def _run_orca_for_profile(orca_binary: str, inp_filename: str, inp_text: str, ou
 
 
 def _build_orca6_cpcm_input(catalog_id: str, chemical_name: str, canonical_smiles: str) -> tuple[str, str]:
-    """ORCA 6 BP86/def2-TZVPD conductor-limit CPCM single point on an RDKit MMFF94 geometry."""
+    """Build an ORCA 6 single-point BP86/def2-TZVPD CPCM TightSCF deck on an MMFF94/UFF-minimized ETKDGv3 conformer.
+
+    The filename embeds the lowercase 27-character InChIKey alongside the sanitized catalog slug so
+    different catalogs sharing generic IDs (such as ROW_0001 or CAND_001) never collide in the local
+    ORCA cache. Assembled .orcacosmo outputs write the DFT_CPCM_BP86_def2-TZVP+def2-TZVPD_SP header
+    required by openCOSMORS24a.
+    """
+    from vcw.stage1_curation import normalize_dipolar_sulfoxides
+
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", catalog_id.strip()).strip("_").lower() or "solute"
-    filename = f"{safe_slug}_orca6_cpcm.inp"
 
     mol = Chem.MolFromSmiles(canonical_smiles)
+    if mol is not None:
+        mol = normalize_dipolar_sulfoxides(mol)
+    ik_token = (Chem.MolToInchiKey(mol) or "").strip().lower() if mol is not None else ""
+    filename = (
+        f"{safe_slug}_{ik_token}_orca6_cpcm.inp"
+        if re.fullmatch(r"[a-z]{14}-[a-z]{10}-[a-z]", ik_token)
+        else f"{safe_slug}_orca6_cpcm.inp"
+    )
     coord_lines: list[str] = []
     radii_lines: list[str] = []
     net_charge = 0
@@ -1161,10 +1285,7 @@ def run_single_orca_profile(
 
     t0 = time.monotonic()
     env_dir = resolve_orcacosmo_dir()
-    use_gen_cache = bool(
-        os.environ.get("VCW_ORCACOSMO_DIR") is None
-        and os.environ.get("VCW_DISABLE_ORCA_AUTODETECT") != "1"
-    )
+    use_gen_cache = _can_use_generated_orca_cache()
     existing_map: dict[str, list[dict[str, Any]]] = {}
     if env_dir is not None:
         for k_smi, v_list in _scan_orcacosmo_dir_entries(env_dir).items():
@@ -1194,8 +1315,10 @@ def run_single_orca_profile(
 
     existing_entries = existing_map.get(can_smi, [])
     cpcm_hit = next((e for e in existing_entries if e.get("qc_level") == "CPCM"), None)
+    sol_mol = Chem.MolFromSmiles(can_smi)
+    unspec_multi = _has_unspecified_multi_stereo(sol_mol) if sol_mol is not None else False
     if cpcm_hit is not None:
-        return {
+        out_cached: dict[str, Any] = {
             "catalog_id": cat_id,
             "chemical_name": chem_name,
             "canonical_smiles": can_smi,
@@ -1203,16 +1326,29 @@ def run_single_orca_profile(
             "orcacosmo_filename": str(cpcm_hit.get("label") or Path(cpcm_hit["path"]).name),
             "elapsed_s": round(time.monotonic() - t0, 3),
         }
+        if unspec_multi:
+            geom_lbl = str(cpcm_hit.get("geometry_smiles") or can_smi)
+            out_cached["warning"] = (
+                f"Stereo-unspecified multi-stereocenter solute {chem_name} ({can_smi}) resolved deterministic "
+                f"ETKDGv3(seed=42) stereoisomer {geom_lbl}."
+            )
+        return out_cached
 
     orca_filename, orca_deck = _build_orca6_cpcm_input(cat_id, chem_name, can_smi)
+    geom_prod_smi: str | None = None
     with tempfile.TemporaryDirectory(prefix="vcw_orca_one_") as out_tmp:
         produced = _run_orca_for_profile(orca_bin, orca_filename, orca_deck, Path(out_tmp), timeout_s=timeout_s)
         if produced is None:
             raise RuntimeError(f"ORCA 6 calculation for {chem_name} ({cat_id}) did not produce a valid CPCM surface.")
+        try:
+            p_done = _parse_orcacosmo_text(produced.read_text(encoding="utf-8", errors="replace"))
+            geom_prod_smi = _smiles_from_orcacosmo_atoms(p_done["atoms"])
+        except Exception:
+            geom_prod_smi = None
         _persist_generated_orca(produced)
         out_name = produced.name
 
-    return {
+    out_new: dict[str, Any] = {
         "catalog_id": cat_id,
         "chemical_name": chem_name,
         "canonical_smiles": can_smi,
@@ -1220,6 +1356,13 @@ def run_single_orca_profile(
         "orcacosmo_filename": out_name,
         "elapsed_s": round(time.monotonic() - t0, 2),
     }
+    if unspec_multi:
+        geom_lbl = geom_prod_smi or can_smi
+        out_new["warning"] = (
+            f"Stereo-unspecified multi-stereocenter solute {chem_name} ({can_smi}) ran ORCA 6 CPCM on deterministic "
+            f"ETKDGv3(seed=42) stereoisomer {geom_lbl}."
+        )
+    return out_new
 
 
 def _compute_rdkit_cavity_volume_a3(canonical_smiles: str) -> float:
@@ -1362,12 +1505,13 @@ def evaluate_solvation_stage(
     orca_profiles: dict[str, list[dict[str, Any]]] = {}
     if env_dir is not None:
         orca_profiles = _scan_orcacosmo_dir_entries(env_dir)
-    use_gen_orca_cache = bool(
+    persist_gen_orca_cache = bool(run_orca and _can_use_generated_orca_cache())
+    merge_gen_orca_cache = bool(
         run_orca
-        and os.environ.get("VCW_ORCACOSMO_DIR") is None
-        and os.environ.get("VCW_DISABLE_ORCA_AUTODETECT") != "1"
+        and _should_include_generated_orca_cache()
+        and (env_dir is None or env_dir.resolve() != DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve())
     )
-    if use_gen_orca_cache and DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir():
+    if merge_gen_orca_cache:
         for gen_smi, gen_entries in _scan_orcacosmo_dir_entries(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR).items():
             if gen_smi not in orca_profiles:
                 orca_profiles[gen_smi] = list(gen_entries)
@@ -1418,6 +1562,7 @@ def evaluate_solvation_stage(
             "charge_set": parsed_up.get("charge_set", "uncorrected"),
             "depth": 0,
             "uploaded": True,
+            "geometry_smiles": geom_smiles or key_can,
         }
         if key_can not in uploaded_orca_smiles:
             orca_profiles[key_can] = [up_entry]
@@ -1482,7 +1627,7 @@ def evaluate_solvation_stage(
                     p_wat = None
                     warnings_out.append(f"ORCA water profile could not be parsed: {exc}")
                 if p_wat is not None:
-                    if use_gen_orca_cache:
+                    if persist_gen_orca_cache:
                         try:
                             DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
                             shutil.copyfile(wat_prod, DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / wat_prod.name)
@@ -1620,20 +1765,22 @@ def evaluate_solvation_stage(
             has_cpcm_orca = any(
                 e.get("qc_level") == "CPCM" for e in orca_profiles.get(canonical_smiles, ())
             )
+            unspec_multi_stereo = _has_unspecified_multi_stereo(mol)
+            ran_orca_geom: str | None = None
             if run_orca and orca_bin and not has_cpcm_orca:
                 try:
                     produced = _run_orca_for_profile(orca_bin, orca_filename, orca_deck, work_dir)
                 except (subprocess.TimeoutExpired, OSError) as exc:
                     produced = None
-                    warnings_out.append(f"ORCA run for {cat_id} failed: {exc}")
+                    warnings_out.append(f"ORCA run for {cat_id} failed: {_sanitize_stage2_text(str(exc))}")
                 if produced is not None:
                     try:
                         p_prod = _parse_orcacosmo_text(produced.read_text(encoding="utf-8", errors="replace"))
                     except (ValueError, IndexError, OSError) as exc:
                         p_prod = None
-                        warnings_out.append(f"ORCA profile for {cat_id} could not be parsed: {exc}")
+                        warnings_out.append(f"ORCA profile for {cat_id} could not be parsed: {_sanitize_stage2_text(str(exc))}")
                     if p_prod is not None:
-                        if use_gen_orca_cache:
+                        if persist_gen_orca_cache:
                             try:
                                 DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
                                 cached_target = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / produced.name
@@ -1643,6 +1790,7 @@ def evaluate_solvation_stage(
                                 pass
                         prod_qc = _extract_qc_level(p_prod.get("method", ""), p_prod.get("body_qc_level", ""))
                         prod_chg = p_prod.get("charge_set", "uncorrected")
+                        ran_orca_geom = _smiles_from_orcacosmo_atoms(p_prod["atoms"]) or canonical_smiles
                         new_orca_entry = {
                             "path": produced,
                             "label": produced.name,
@@ -1650,6 +1798,7 @@ def evaluate_solvation_stage(
                             "charge_set": prod_chg,
                             "depth": 0,
                             "uploaded": True,
+                            "geometry_smiles": ran_orca_geom,
                         }
                         bucket = orca_profiles.setdefault(canonical_smiles, [])
                         bucket.append(new_orca_entry)
@@ -1672,20 +1821,39 @@ def evaluate_solvation_stage(
             elif matched_sol is None or matched_wat is None:
                 crs_block["reason"] = match_err or "No real ORCA .orcacosmo profile for this structure."
             else:
-                crs_vals = _opencosmors_ln_gamma(engine, matched_sol["path"], matched_wat["path"], eval_temps, x_solute)
-                crs_block = {
-                    "available": True,
-                    "has_cpcm_profile": has_cpcm_profile,
-                    "engine": "opencosmors_orca",
-                    "model": f"openCOSMO-RS, parameter set openCOSMORS24a ({matched_sol['qc_level']})",
-                    "qc_level": matched_sol["qc_level"],
-                    "profile_source": matched_sol["label"],
-                    "water_profile_source": matched_wat["label"],
-                    "ln_gamma_by_temp_k": {f"{t:.2f}": crs_vals[f"{t:.2f}"] for t in temps_list},
-                    "ln_gamma_298k": crs_vals["298.15"],
-                    "ln_gamma_253k": crs_vals["253.15"],
-                    "reason": None,
-                }
+                try:
+                    crs_vals = _opencosmors_ln_gamma(engine, matched_sol["path"], matched_wat["path"], eval_temps, x_solute)
+                    crs_block = {
+                        "available": True,
+                        "has_cpcm_profile": has_cpcm_profile,
+                        "engine": "opencosmors_orca",
+                        "model": f"openCOSMO-RS, parameter set openCOSMORS24a ({matched_sol['qc_level']})",
+                        "qc_level": matched_sol["qc_level"],
+                        "profile_source": matched_sol["label"],
+                        "water_profile_source": matched_wat["label"],
+                        "ln_gamma_by_temp_k": {f"{t:.2f}": crs_vals[f"{t:.2f}"] for t in temps_list},
+                        "ln_gamma_298k": crs_vals["298.15"],
+                        "ln_gamma_253k": crs_vals["253.15"],
+                        "reason": None,
+                    }
+                except Exception as exc:
+                    safe_exc = _sanitize_stage2_text(str(exc))
+                    crs_block["reason"] = f"openCOSMO-RS calculation failed: {type(exc).__name__}"
+                    warnings_out.append(
+                        f"openCOSMO-RS calculation failed for {chem_name} ({cat_id}): {safe_exc}"
+                    )
+
+            if unspec_multi_stereo and (ran_orca_geom is not None or (crs_block["available"] and matched_sol is not None)):
+                geom_label = (
+                    str(matched_sol.get("geometry_smiles") or "")
+                    if matched_sol is not None
+                    else ""
+                ) or ran_orca_geom or canonical_smiles
+                warnings_out.append(
+                    f"Stereo-unspecified multi-stereocenter solute {chem_name} ({canonical_smiles}): "
+                    f"ORCA profile uses the deterministic ETKDGv3(seed=42) stereoisomer ({geom_label}); "
+                    "supply explicit stereochemical SMILES to evaluate a different diastereomer."
+                )
 
             sigma_profile = None
             sigma_source = None
@@ -1776,6 +1944,7 @@ def evaluate_solvation_stage(
             amide_wt_pct=float(ternary_amide_wt_pct),
             temp_k=253.15,
             max_pairs=None,
+            warnings_out=warnings_out,
         )
     finally:
         work_dir_ctx.cleanup()
@@ -1849,25 +2018,7 @@ def evaluate_solvation_stage(
             f"HBA={water_areas_dict['hba_area_a2']:.2f} A^2)"
         )
     for w_msg in warnings_out:
-        safe_warn = re.sub(
-            r"[A-Za-z]:[\\/](?:[^\r\n:'\"]*?[\\/])?(?:AppData[\\/]Local[\\/]Temp|Temp)[\\/][^\s:'\"]+",
-            "<orca_sandbox>",
-            str(w_msg),
-        )
-        safe_warn = re.sub(
-            r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\r\n:'\"]+(?=[\\/])",
-            "<user_home>",
-            safe_warn,
-        )
-        safe_warn = re.sub(
-            r"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\s:'\"\\/]+",
-            "<user_home>",
-            safe_warn,
-        )
-        safe_warn = re.sub(r"/(?:Users|home)/[^\s:/'\"]+", "<user_home>", safe_warn)
-        safe_warn = re.sub(r"/(?:private/)?var/folders/[^\s:'\"]+", "<orca_sandbox>", safe_warn)
-        safe_warn = re.sub(r"/tmp/vcw_[^\s:'\"]+", "<orca_sandbox>", safe_warn)
-        console_lines.append(f"[WARN] {safe_warn}")
+        console_lines.append(f"[WARN] {_sanitize_stage2_text(str(w_msg))}")
     console_lines.append("--- Binary aqueous activity coefficients ln(gamma_solute) ---")
     for r in records:
         st = r["status"]
