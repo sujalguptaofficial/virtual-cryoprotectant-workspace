@@ -21,7 +21,7 @@ from vcw.pipeline_al import load_demo_vendor_catalog_csv, run_active_learning_pl
 from vcw.pipeline_chem import curate_catalog_csv, evaluate_solvation_stage
 
 
-def test_open_ui_removes_login_noncommercial_pill_and_stage2_duplicate_engine_line() -> None:
+def test_open_ui_zero_login_gate_and_stage2_engine_header() -> None:
     html_text = (REPO_ROOT / "vcw" / "static" / "index.html").read_text(encoding="utf-8")
     css_text = (REPO_ROOT / "vcw" / "static" / "styles.css").read_text(encoding="utf-8")
     js_text = (REPO_ROOT / "vcw" / "static" / "app.js").read_text(encoding="utf-8")
@@ -2398,7 +2398,7 @@ assert bundled_lit.is_file() and not (site_dir / "data").exists()
     assert probe_proc.returncode == 0, f"Wheel layout runtime verification failed:\n{probe_proc.stdout}\n{probe_proc.stderr}"
 
 
-def test_phase5_os_specific_paths_drawer_reset_and_ui_labels(tmp_path: Path) -> None:
+def test_os_specific_paths_drawer_reset_and_ui_labels(tmp_path: Path) -> None:
     import os
     from vcw.system_preflight import build_engine_install_commands, build_file_restore_commands
 

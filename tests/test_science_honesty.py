@@ -451,7 +451,7 @@ def test_stage4_hopkins_ranges_baseline_cv_validation_and_2p_accuracy(
     assert mixed_val is None and mixed_src is None
 
 
-def test_final_adversarial_audit_regressions(
+def test_scientific_validation_and_guardrail_regressions(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -966,7 +966,7 @@ def test_stage4_orca_mixture_fallback_ud2017_stereo_cwr_sucrose_and_metadata_aud
 
     cff_text = (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8")
     assert "https://orcid.org/0009-0000-6128-7488" in cff_text
-    assert "Department of Life Sciences, Deshbandhu College, University of Delhi" in cff_text
+    assert "Independent Researcher, New Delhi, India" in cff_text
 
 
 def test_stage4_engine_alignment_uploaded_orca_ez_stereo_and_pool_dedup(
@@ -1214,7 +1214,7 @@ def test_stage4_engine_alignment_uploaded_orca_ez_stereo_and_pool_dedup(
     assert "uploaded_orcacosmo=UPLOADED_ORCACOSMO" in js_text
 
 
-def test_round2_diastereomer_cache_smarts_validation_and_ui_fixes(
+def test_diastereomer_cache_smarts_validation_and_ui_guards(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1694,7 +1694,7 @@ console.log("OK");
     assert cli_ver.get("/api/system/status").json()["version"] == "1.9.1"
 
 
-def test_round2_review_merge_partial_stereo_csv_nan_and_em_legend_guards(
+def test_orca_cache_merge_partial_stereo_csv_nan_and_em_legend_guards(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
