@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import math
 import os
 import re
@@ -214,6 +215,7 @@ for _raw_k, _raw_v in _RAW_SOLUTE_RHEOLOGY_REF.items():
     _SOLUTE_RHEOLOGY_REF[_raw_k] = _raw_v
 
 
+@lru_cache(maxsize=512)
 def _solute_rheology_params(smiles: str) -> tuple[str, float | None, float, float, float, float, float, str]:
     """Return calibrated rheology and Gordon-Taylor parameters, or a deterministic RDKit structure estimate."""
     from vcw.stage1_curation import normalize_dipolar_sulfoxides

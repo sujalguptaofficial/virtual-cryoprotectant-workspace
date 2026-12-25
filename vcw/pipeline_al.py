@@ -10,13 +10,16 @@ separate because converting them to wt% would need solution densities the source
 
 from __future__ import annotations
 
+import contextlib
 import csv
+from functools import lru_cache
 import io
 import math
 import os
+import tempfile
 import warnings
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 import lightgbm as lgb
 import numpy as np
@@ -707,7 +710,7 @@ def _build_candidate_pool(
         for pen_name, pen_smi in penetrating_list:
             for step_k in range(105):
                 p_val = round(10.0 + 0.5 * step_k, 1)
-                comp_key = (pen_name, "None", "None", p_val, 0.0, 0.0)
+                comp_key = (pen_smi or pen_name, "", "", p_val, 0.0, 0.0)
                 if comp_key in seen_compositions:
                     continue
                 seen_compositions.add(comp_key)
@@ -793,6 +796,7 @@ def _glass_monotone_vector(n_features: int, has_cooling_rate: bool) -> list[int]
     return vec
 
 
+@lru_cache(maxsize=1024)
 def _solute_domain_key(name: str, smiles: str = "") -> str:
     """Return canonical SMILES (or lowercase name fallback) so synonyms map to one solute identity."""
     clean_name = name.strip()
@@ -932,6 +936,7 @@ def _cooling_rate_feature(rows: Sequence[dict[str, Any]]) -> np.ndarray | None:
     return np.array(rates, dtype=float).reshape(-1, 1)
 
 
+@lru_cache(maxsize=1024)
 def _canonical_solute_smiles(raw_smiles: str) -> str:
     """Return dipolar-normalized canonical RDKit SMILES for consistent cross-stage keying."""
     from vcw.stage1_curation import normalize_dipolar_sulfoxides
@@ -1147,12 +1152,10 @@ def _mixture_solute_ln_gamma_253k(
 
     # 2. Fall back to homogeneous QC-consistent openCOSMO-RS across all active solutes
     if all("opencosmors_orca" in ent for _, ent in active_entries):
-        qc_levels = {
-            str(ent.get("opencosmors_qc_level") or "").upper()
-            for _, ent in active_entries
-            if str(ent.get("opencosmors_qc_level") or "").upper() in {"CPCM", "COSMO"}
-        }
-        if len(qc_levels) > 1:
+        raw_qcs = [str(ent.get("opencosmors_qc_level") or "").strip().upper() for _, ent in active_entries]
+        known_qcs = {q for q in raw_qcs if q in {"CPCM", "COSMO"}}
+        has_unknown_qc = any(q not in {"CPCM", "COSMO"} for q in raw_qcs)
+        if len(known_qcs) > 1 or (known_qcs and has_unknown_qc):
             return None, None
         weighted_lng = sum(m * float(ent["opencosmors_orca"][0]) for m, ent in active_entries)
         return round(weighted_lng / moles_sum, 4), "opencosmors_orca"
@@ -1674,14 +1677,100 @@ def _active_mixture_solutes_and_x(row: Mapping[str, Any]) -> tuple[list[str], np
     return active_smiles, x_arr
 
 
+@contextlib.contextmanager
+def _stage4_uploaded_profile_context(
+    solvation_records: Sequence[Mapping[str, Any]] | None = None,
+    uploaded_orcacosmo: Mapping[str, str] | None = None,
+    vt_dir: Path | None = None,
+    *,
+    need_orca: bool = False,
+) -> Iterator[
+    tuple[
+        tuple[Any, Any] | None,
+        dict[str, list[dict[str, Any]]],
+        list[dict[str, Any]],
+        dict[str, cosmo_sac.SigmaProfile],
+    ]
+]:
+    """Load Stage 4 ORCA and uploaded .orcacosmo/.sigma profiles with deterministic temp-dir cleanup."""
+    from vcw import stage2_solvation as s2
+    from vcw.stage1_curation import normalize_dipolar_sulfoxides
+
+    vt_uploaded: dict[str, cosmo_sac.SigmaProfile] = {}
+    orca_engine: tuple[Any, Any] | None = None
+    orca_profiles: dict[str, list[dict[str, Any]]] = {}
+
+    if need_orca:
+        orca_engine, orca_profiles, _ = _load_stage4_orca_context(solvation_records)
+
+    if not uploaded_orcacosmo:
+        yield orca_engine, orca_profiles, list(orca_profiles.get("O", [])), vt_uploaded
+        return
+
+    tmp_ctx = tempfile.TemporaryDirectory(prefix="vcw_s4_profiles_") if (need_orca and orca_engine is not None) else None
+    try:
+        work_dir = Path(tmp_ctx.name) if tmp_ctx is not None else None
+        uploaded_orca_smiles: set[str] = set()
+        dummy_warns: list[str] = []
+        for idx, (key_smiles, file_text) in enumerate(uploaded_orcacosmo.items()):
+            raw_key = str(key_smiles or "").strip()
+            key_mol = None if (not raw_key or any(ch.isspace() for ch in raw_key)) else Chem.MolFromSmiles(raw_key)
+            if key_mol is None or key_mol.GetNumAtoms() == 0:
+                continue
+            key_mol = normalize_dipolar_sulfoxides(key_mol)
+            key_can = Chem.MolToSmiles(key_mol, canonical=True)
+            text_str = str(file_text or "")
+            if "#XYZ_FILE" not in text_str and "SURFACE POINTS" not in text_str:
+                try:
+                    extra_vt = s2._parse_uploaded_vt2005_map({key_can: text_str}, vt_dir, dummy_warns)
+                    if key_can in extra_vt:
+                        vt_uploaded[key_can] = extra_vt[key_can]
+                except Exception:
+                    pass
+                continue
+            if work_dir is None:
+                continue
+            try:
+                parsed_up = s2._parse_orcacosmo_text(text_str)
+            except (ValueError, IndexError):
+                continue
+            geom_smiles = s2._smiles_from_orcacosmo_atoms(parsed_up["atoms"])
+            if geom_smiles is not None and not s2._orca_geometry_matches_key(geom_smiles, key_mol):
+                continue
+            up_qc = s2._extract_qc_level(parsed_up.get("method", ""), parsed_up.get("body_qc_level", ""))
+            target = work_dir / f"s4_upload_{idx:02d}.orcacosmo"
+            norm_text = s2._normalize_orcacosmo_header_for_opencosmors(text_str, f"solute_{idx:02d}", up_qc)
+            target.write_text(norm_text, encoding="utf-8")
+            up_entry = {
+                "path": target,
+                "label": "uploaded",
+                "qc_level": up_qc,
+                "method": parsed_up.get("method", ""),
+                "charge_set": parsed_up.get("charge_set", "uncorrected"),
+                "depth": 0,
+                "uploaded": True,
+            }
+            if key_can not in uploaded_orca_smiles:
+                orca_profiles[key_can] = [up_entry]
+                uploaded_orca_smiles.add(key_can)
+            else:
+                orca_profiles[key_can].append(up_entry)
+                orca_profiles[key_can].sort(key=s2._orca_entry_sort_key)
+
+        yield orca_engine, orca_profiles, list(orca_profiles.get("O", [])), vt_uploaded
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
+
+
 def _preferred_orca_qc_for_row(
     row: Mapping[str, Any],
     lngamma_map: Mapping[str, Any] | None,
 ) -> str | None:
-    """Infer a consistent openCOSMO-RS QC level (CPCM vs COSMO) from Stage 2 records for active solutes."""
+    """Infer a consistent openCOSMO-RS QC level (CPCM vs COSMO) when every active solute agrees."""
     if not lngamma_map:
         return None
-    qcs: set[str] = set()
+    qcs: list[str] = []
     for smi_col, pct_col in (
         ("penetrating_cpa_smiles", "penetrating_cpa_pct"),
         ("amide_modulator_smiles", "amide_modulator_pct"),
@@ -1691,11 +1780,12 @@ def _preferred_orca_qc_for_row(
             continue
         smi = str(row.get(smi_col) or "").strip()
         raw = lngamma_map.get(smi) or lngamma_map.get(_canonical_solute_smiles(smi))
-        if isinstance(raw, Mapping):
-            ql = str(raw.get("opencosmors_qc_level") or "").upper()
-            if ql in {"CPCM", "COSMO"}:
-                qcs.add(ql)
-    return next(iter(qcs)) if len(qcs) == 1 else None
+        ql = str(raw.get("opencosmors_qc_level") or "").strip().upper() if isinstance(raw, Mapping) else ""
+        qcs.append(ql)
+    if not qcs or any(q not in {"CPCM", "COSMO"} for q in qcs):
+        return None
+    unique_qcs = set(qcs)
+    return next(iter(unique_qcs)) if len(unique_qcs) == 1 else None
 
 
 def _mixture_excess_gibbs_253k(
@@ -1704,6 +1794,7 @@ def _mixture_excess_gibbs_253k(
     water_prof: cosmo_sac.SigmaProfile | None,
     cas_by_smiles: Mapping[str, str] | None = None,
     *,
+    uploaded_vt_profiles: Mapping[str, cosmo_sac.SigmaProfile] | None = None,
     orca_engine: tuple[Any, Any] | None = None,
     orca_profiles: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     water_orca_entries: Sequence[Mapping[str, Any]] | None = None,
@@ -1715,18 +1806,19 @@ def _mixture_excess_gibbs_253k(
         return None
     active_smiles, x_arr = parsed_mix
 
-    # 1. Exact COSMO-SAC multi-component G^E/RT when all active solutes have VT-2005 / UD-2017 profiles
-    if vt_dir is not None and water_prof is not None:
+    # 1. Exact COSMO-SAC multi-component G^E/RT when all active solutes have VT-2005 / UD-2017 / uploaded profiles
+    eff_water_prof = (uploaded_vt_profiles or {}).get("O") or water_prof
+    if eff_water_prof is not None and (vt_dir is not None or uploaded_vt_profiles):
         profs: list[cosmo_sac.SigmaProfile] = []
         all_vt = True
         for smi in active_smiles:
-            prof = _verified_vt_profile(smi, vt_dir, cas_by_smiles)
+            prof = (uploaded_vt_profiles or {}).get(smi) or _verified_vt_profile(smi, vt_dir, cas_by_smiles)
             if prof is None:
                 all_vt = False
                 break
             profs.append(prof)
         if all_vt and profs:
-            profs.append(water_prof)
+            profs.append(eff_water_prof)
             lng_arr = cosmo_sac.ln_gamma(253.15, x_arr, profs)
             return round(float(np.dot(x_arr, lng_arr)), 4)
 
@@ -1807,7 +1899,11 @@ def _batch_opencosmors_excess_gibbs_253k(
                 out = crs.calculate()
             lng_mat = np.asarray(out["tot"]["lng"], dtype=float)
             for job_i, (pos_idx, _, _, _) in enumerate(items):
-                ge_val = float(np.dot(padded_xs[job_i], lng_mat[job_i]))
+                xp = padded_xs[job_i]
+                nz = xp > 0.0
+                if not np.any(nz):
+                    continue
+                ge_val = float(np.dot(xp[nz], lng_mat[job_i, nz]))
                 if math.isfinite(ge_val):
                     results[pos_idx] = round(ge_val, 4)
         except Exception:
@@ -1880,6 +1976,7 @@ def run_active_learning_plate(
     exploration_beta: float = 1.2,
     viability_floor_pct: float = 70.0,
     solvation_records: Sequence[Mapping[str, Any]] | None = None,
+    uploaded_orcacosmo: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Fit a monotone 5-seed bootstrap LightGBM ensemble and design a diverse 96-well plate.
 
@@ -2410,21 +2507,38 @@ def run_active_learning_plate(
     water_vt_for_plate = cosmo_sac.profile_for_smiles("O", vt_dir_for_plate) if vt_dir_for_plate is not None else None
     ge_rt_by_pos: dict[int, float | None] = {}
     orca_ge_jobs: list[tuple[int, Mapping[str, Any], str | None]] = []
+    sac_ge_positions: list[tuple[int, Mapping[str, Any]]] = []
     for pos_idx, pool_i in enumerate(selected_indices):
         base = pool_rows[pool_i]
         well_lng_src = pool_lng_src[pool_i]
         if well_lng_src == "opencosmors_orca":
             ge_rt_by_pos[pos_idx] = None
             orca_ge_jobs.append((pos_idx, base, _preferred_orca_qc_for_row(base, lngamma_map)))
+        elif well_lng_src in {"cosmo_sac_vt2005", "cosmo_sac_ud2017"}:
+            ge_rt_by_pos[pos_idx] = None
+            sac_ge_positions.append((pos_idx, base))
         else:
-            ge_rt_by_pos[pos_idx] = _mixture_excess_gibbs_253k(
-                base, vt_dir_for_plate, water_vt_for_plate, cas_by_smiles=cas_by_smiles
-            )
-    if orca_ge_jobs:
-        orca_eng, orca_profs, water_orca_list = _load_stage4_orca_context(solvation_records)
-        ge_rt_by_pos.update(
-            _batch_opencosmors_excess_gibbs_253k(orca_ge_jobs, orca_eng, orca_profs, water_orca_list)
-        )
+            ge_rt_by_pos[pos_idx] = None
+
+    if orca_ge_jobs or sac_ge_positions:
+        with _stage4_uploaded_profile_context(
+            solvation_records,
+            uploaded_orcacosmo,
+            vt_dir_for_plate,
+            need_orca=bool(orca_ge_jobs),
+        ) as (orca_eng, orca_profs, water_orca_list, uploaded_vt_profs):
+            for pos_idx, base in sac_ge_positions:
+                ge_rt_by_pos[pos_idx] = _mixture_excess_gibbs_253k(
+                    base,
+                    vt_dir_for_plate,
+                    water_vt_for_plate,
+                    cas_by_smiles=cas_by_smiles,
+                    uploaded_vt_profiles=uploaded_vt_profs,
+                )
+            if orca_ge_jobs:
+                ge_rt_by_pos.update(
+                    _batch_opencosmors_excess_gibbs_253k(orca_ge_jobs, orca_eng, orca_profs, water_orca_list)
+                )
 
     wells: list[dict[str, Any]] = []
     for pos_idx, pool_i in enumerate(selected_indices):
@@ -2696,8 +2810,9 @@ def score_custom_formulation(
     uploaded_plate_csv: str | None = None,
     exploration_beta: float = 1.2,
     viability_floor_pct: float = 70.0,
+    uploaded_orcacosmo: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate a single custom 100.0 wt% formulation with the Stage 4 ensemble, COSMO-SAC, osmolality, and CWR."""
+    """Evaluate a single custom 100.0 wt% formulation with the Stage 4 ensemble, COSMO-SAC/openCOSMO-RS, osmolality, and CWR."""
     candidate_smiles_by_name: dict[str, str] = {}
     cas_by_smiles: dict[str, str] = {}
     if candidates:
@@ -2920,21 +3035,40 @@ def score_custom_formulation(
     )
 
     if lng_253_src == "opencosmors_orca":
-        orca_eng, orca_profs, water_orca_list = _load_stage4_orca_context(solvation_records)
-        ge_rt_val = _mixture_excess_gibbs_253k(
-            custom_row,
+        with _stage4_uploaded_profile_context(
+            solvation_records,
+            uploaded_orcacosmo,
             None,
-            None,
-            cas_by_smiles=cas_by_smiles,
-            orca_engine=orca_eng,
-            orca_profiles=orca_profs,
-            water_orca_entries=water_orca_list,
-            preferred_orca_qc_level=_preferred_orca_qc_for_row(custom_row, lngamma_map),
-        )
-    else:
+            need_orca=True,
+        ) as (orca_eng, orca_profs, water_orca_list, _uploaded_vt):
+            ge_rt_val = _mixture_excess_gibbs_253k(
+                custom_row,
+                None,
+                None,
+                cas_by_smiles=cas_by_smiles,
+                orca_engine=orca_eng,
+                orca_profiles=orca_profs,
+                water_orca_entries=water_orca_list,
+                preferred_orca_qc_level=_preferred_orca_qc_for_row(custom_row, lngamma_map),
+            )
+    elif lng_253_src in {"cosmo_sac_vt2005", "cosmo_sac_ud2017"}:
         vt_dir = cosmo_sac.resolve_vt2005_dir()
         water_vt = cosmo_sac.profile_for_smiles("O", vt_dir) if vt_dir is not None else None
-        ge_rt_val = _mixture_excess_gibbs_253k(custom_row, vt_dir, water_vt, cas_by_smiles=cas_by_smiles)
+        with _stage4_uploaded_profile_context(
+            solvation_records,
+            uploaded_orcacosmo,
+            vt_dir,
+            need_orca=False,
+        ) as (_oe, _op, _wo, uploaded_vt_profs):
+            ge_rt_val = _mixture_excess_gibbs_253k(
+                custom_row,
+                vt_dir,
+                water_vt,
+                cas_by_smiles=cas_by_smiles,
+                uploaded_vt_profiles=uploaded_vt_profs,
+            )
+    else:
+        ge_rt_val = None
 
     glass_prob = round(mean_glass_val, 4)
     try:

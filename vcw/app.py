@@ -123,6 +123,7 @@ except (ModuleNotFoundError, ImportError):
         model_config = ConfigDict(extra="ignore")
         candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
         solvation_records: list[dict[str, Any]] | None = None
+        uploaded_orcacosmo: dict[str, str] | None = None
         uploaded_plate_csv: str | None = Field(default=None, max_length=2_000_000)
         exploration_beta: float = Field(default=1.2, ge=0.0, le=5.0)
         viability_floor_pct: float = Field(default=70.0, ge=0.0, le=100.0)
@@ -141,6 +142,7 @@ except (ModuleNotFoundError, ImportError):
         water_pct: float | None = Field(default=None, ge=0.0, le=100.0)
         candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
         solvation_records: list[dict[str, Any]] | None = None
+        uploaded_orcacosmo: dict[str, str] | None = None
         uploaded_plate_csv: str | None = Field(default=None, max_length=2_000_000)
         exploration_beta: float = Field(default=1.2, ge=0.0, le=5.0)
         viability_floor_pct: float = Field(default=70.0, ge=0.0, le=100.0)
@@ -1761,11 +1763,15 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             if payload.candidates is not None
             else await run_in_threadpool(_load_default_curated_candidates, localhost, monitor)
         )
+        uploaded_orca = validate_uploaded_orcacosmo(
+            payload.uploaded_orcacosmo, allow_cas_keys=False, localhost=localhost
+        )
         s4_kwargs = _accepted_kwargs(
             run_active_learning_plate,
             {
                 "candidates": candidates,
                 "solvation_records": payload.solvation_records,
+                "uploaded_orcacosmo": uploaded_orca,
                 "uploaded_plate_csv": payload.uploaded_plate_csv,
                 "exploration_beta": payload.exploration_beta,
                 "viability_floor_pct": payload.viability_floor_pct,
@@ -1799,6 +1805,9 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             localhost=localhost,
             monitor=monitor,
         )
+        uploaded_orca = validate_uploaded_orcacosmo(
+            payload.uploaded_orcacosmo, allow_cas_keys=False, localhost=localhost
+        )
         mix_kwargs = _accepted_kwargs(
             score_custom_formulation,
             {
@@ -1814,6 +1823,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                 "water_pct": payload.water_pct,
                 "candidates": payload.candidates,
                 "solvation_records": payload.solvation_records,
+                "uploaded_orcacosmo": uploaded_orca,
                 "uploaded_plate_csv": payload.uploaded_plate_csv,
                 "exploration_beta": payload.exploration_beta,
                 "viability_floor_pct": payload.viability_floor_pct,

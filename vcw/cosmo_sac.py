@@ -184,9 +184,9 @@ def _has_any_profile_file(folder: Path) -> bool:
     if not folder.is_dir():
         return False
     sub = folder / "Sigma_Profiles_v2"
-    if sub.is_dir() and any(sub.glob("VT2005-*-PROF.txt")):
+    if sub.is_dir() and ((sub / "VT2005-0001-PROF.txt").is_file() or any(sub.glob("VT2005-*-PROF.txt"))):
         return True
-    return any(folder.glob("VT2005-*-PROF.txt"))
+    return (folder / "VT2005-0001-PROF.txt").is_file() or any(folder.glob("VT2005-*-PROF.txt"))
 
 
 def resolve_vt2005_dir(vt2005_dir: Path | str | None = None) -> Path | None:

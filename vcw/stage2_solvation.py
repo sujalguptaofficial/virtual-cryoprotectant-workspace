@@ -451,14 +451,21 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
         parsed_mol = Chem.MolFromSmiles(smiles)
         if parsed_mol is not None and not any(int(a.GetIsotope()) != 0 for a in parsed_mol.GetAtoms()):
             enant_smi: str | None = None
+            has_non_tet_stereo = True
             try:
                 stereo_infos = list(Chem.FindPotentialStereo(parsed_mol))
                 tet_infos = [s for s in stereo_infos if s.type == Chem.StereoType.Atom_Tetrahedral]
-                other_infos = [s for s in stereo_infos if s.type != Chem.StereoType.Atom_Tetrahedral]
+                db_infos = [s for s in stereo_infos if s.type == Chem.StereoType.Bond_Double]
+                other_infos = [
+                    s
+                    for s in stereo_infos
+                    if s.type not in {Chem.StereoType.Atom_Tetrahedral, Chem.StereoType.Bond_Double}
+                ]
+                has_non_tet_stereo = bool(db_infos or other_infos)
                 if (
                     tet_infos
                     and not other_infos
-                    and all(s.specified == Chem.StereoSpecified.Specified for s in tet_infos)
+                    and all(s.specified == Chem.StereoSpecified.Specified for s in stereo_infos)
                 ):
                     inv_mol = Chem.Mol(parsed_mol)
                     for s_info in tet_infos:
@@ -476,12 +483,13 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
             except Exception:
                 enant_smi = None
 
-            flat_smi = Chem.MolToSmiles(parsed_mol, canonical=True, isomericSmiles=False)
-            if flat_smi != smiles:
-                stereo_class = min(smiles, enant_smi) if enant_smi else smiles
-                flat_candidates.setdefault(flat_smi, []).append((stereo_class, entry))
+            if not has_non_tet_stereo:
+                flat_smi = Chem.MolToSmiles(parsed_mol, canonical=True, isomericSmiles=False)
+                if flat_smi != smiles:
+                    stereo_class = min(smiles, enant_smi) if enant_smi else smiles
+                    flat_candidates.setdefault(flat_smi, []).append((stereo_class, entry))
 
-    # Index stereo-unspecified (flat) SMILES only when all profiles on disk share one diastereomeric class
+    # Index stereo-unspecified (flat) tetrahedral SMILES only when all profiles on disk share one diastereomeric class
     for flat_smi, items in flat_candidates.items():
         if flat_smi in found:
             continue

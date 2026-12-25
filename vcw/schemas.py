@@ -531,6 +531,7 @@ class Stage4ActiveLearningRequest(BaseModel):
 
     candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
     solvation_records: list[dict[str, Any]] | None = None
+    uploaded_orcacosmo: dict[str, str] | None = None
     uploaded_plate_csv: str | None = Field(default=None, max_length=2_000_000)
     exploration_beta: float = Field(default=1.2, ge=0.0, le=5.0)
     viability_floor_pct: float = Field(default=70.0, ge=0.0, le=100.0)
@@ -558,6 +559,7 @@ class Stage4CustomMixRequest(BaseModel):
     water_pct: float | None = Field(default=None, ge=0.0, le=100.0)
     candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
     solvation_records: list[dict[str, Any]] | None = None
+    uploaded_orcacosmo: dict[str, str] | None = None
     uploaded_plate_csv: str | None = Field(default=None, max_length=2_000_000)
     exploration_beta: float = Field(default=1.2, ge=0.0, le=5.0)
     viability_floor_pct: float = Field(default=70.0, ge=0.0, le=100.0)

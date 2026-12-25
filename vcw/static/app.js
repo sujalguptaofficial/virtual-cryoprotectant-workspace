@@ -5106,6 +5106,7 @@
     const stage2Recs = getStage2Records();
     const activeStage2RunId = state.stage2RunId;
     const activeS4Sig = currentStage4Signature();
+    const s4Uploads = buildUploadedProfiles();
     const payload = {
       candidates: stage1Candidates(),
       solvation_records: stage2Recs.length > 0 ? stage2Recs : null,
@@ -5113,6 +5114,9 @@
       exploration_beta: betaVal,
       viability_floor_pct: viabVal
     };
+    if (Object.keys(s4Uploads.profiles).length > 0) {
+      payload.uploaded_orcacosmo = s4Uploads.profiles;
+    }
     stopPlateAnimation();
     return await runStage(4, "96-well recipe generation", "btn-run-stage4", "Generating 96 recipes...", "Generate 96-well recipes", "/api/pipeline/stage4", payload,
       function (res) {
@@ -5529,7 +5533,9 @@
         : "-";
       const lngEngineLabel = w.solute_ln_gamma_source === "opencosmors_orca"
         ? "openCOSMO-RS (openCOSMORS24a, 253.15 K, supercooled-liquid reference)"
-        : "COSMO-SAC (253.15 K, supercooled-liquid reference)";
+        : (w.solute_ln_gamma_source === "cosmo_sac_ud2017"
+          ? "COSMO-SAC (UD-2017, 253.15 K, supercooled-liquid reference)"
+          : "COSMO-SAC (VT-2005, 253.15 K, supercooled-liquid reference)");
       const lngTip = isNum(w.ternary_ge_rt_253k)
         ? ' title="' + esc(lngEngineLabel + " G^E/RT = " + Number(w.ternary_ge_rt_253k).toFixed(4)) + '"'
         : ' title="' + esc(lngEngineLabel) + '"';
@@ -6200,12 +6206,18 @@
       : "Not predicted for this well.";
     const lngReason = "One or more solutes in this recipe lack a QC-consistent ORCA or VT-2005/UD-2017 sigma profile.";
     const gertReason = "Mixture G^E/RT requires homogeneous VT-2005/UD-2017 or QC-consistent ORCA .orcacosmo profiles for every active solute in this recipe.";
-    const gertEngineName = well.solute_ln_gamma_source === "opencosmors_orca" ? "openCOSMO-RS (openCOSMORS24a)" : "COSMO-SAC";
+    const gertEngineName = well.solute_ln_gamma_source === "opencosmors_orca"
+      ? "openCOSMO-RS (openCOSMORS24a)"
+      : (well.solute_ln_gamma_source === "cosmo_sac_ud2017" ? "COSMO-SAC (UD-2017)" : "COSMO-SAC (VT-2005)");
     $("pred-glass").innerHTML = isNum(well.pred_glass_prob)
       ? '<span title="Regression score on {glass=1, haze=0.45, ice=0}; not a calibrated probability.">' + esc(Number(well.pred_glass_prob).toFixed(3)) + "</span>"
       : missingHtml("Not predicted.");
     $("pred-uncert").innerHTML = numOrMissing(well.model_uncertainty, 3, "Not predicted.");
-    $("pred-lngamma").innerHTML = numOrMissing(well.solute_ln_gamma_253k, 3, lngReason);
+    $("pred-lngamma").innerHTML = isNum(well.solute_ln_gamma_253k)
+      ? '<span title="' + esc(gertEngineName + " solute-mole-weighted ln(gamma, 253.15 K, supercooled-liquid reference)") + '">' +
+        esc(Number(well.solute_ln_gamma_253k).toFixed(3)) +
+        "</span>"
+      : missingHtml(lngReason);
     $("pred-gert").innerHTML = isNum(well.ternary_ge_rt_253k)
       ? '<span title="' + esc("Mixture " + gertEngineName + " G^E/RT (253.15 K) = " + Number(well.ternary_ge_rt_253k).toFixed(4)) + '">' +
         esc(Number(well.ternary_ge_rt_253k).toFixed(3)) +
@@ -6432,6 +6444,7 @@
       notifyDemoSampleExecution("Stage 4");
     }
     const stage2Recs = getStage2Records();
+    const mixUploads = buildUploadedProfiles();
 
     state.customMixBusy = true;
     setBusyTask(4, "custom formulation scoring");
@@ -6442,25 +6455,29 @@
     }
     showBanner("", "");
     try {
+      const mixBody = {
+        penetrating_cpa_name: cpaName,
+        penetrating_cpa_smiles: cpaName !== "None" ? selectedOptionSmiles("pour-cpa-select", cpaName) : "",
+        penetrating_cpa_pct: cpaPct,
+        amide_modulator_name: amideName,
+        amide_modulator_smiles: amideName !== "None" ? selectedOptionSmiles("pour-amide-select", amideName) : "",
+        amide_modulator_pct: amidePct,
+        extracellular_sugar_name: sugarName,
+        extracellular_sugar_smiles: sugarName !== "None" ? selectedOptionSmiles("pour-sugar-select", sugarName) : "",
+        extracellular_sugar_pct: sugarPct,
+        water_pct: waterPct,
+        candidates: stage1Candidates(),
+        solvation_records: stage2Recs && stage2Recs.length > 0 ? stage2Recs : null,
+        uploaded_plate_csv: uploadedCsv,
+        exploration_beta: parseNumericField("s4-beta", 1.2, false),
+        viability_floor_pct: parseNumericField("s4-viability-floor", 70.0, false)
+      };
+      if (Object.keys(mixUploads.profiles).length > 0) {
+        mixBody.uploaded_orcacosmo = mixUploads.profiles;
+      }
       const res = await apiFetch("/api/pipeline/stage4/score-mix", {
         method: "POST",
-        body: {
-          penetrating_cpa_name: cpaName,
-          penetrating_cpa_smiles: cpaName !== "None" ? selectedOptionSmiles("pour-cpa-select", cpaName) : "",
-          penetrating_cpa_pct: cpaPct,
-          amide_modulator_name: amideName,
-          amide_modulator_smiles: amideName !== "None" ? selectedOptionSmiles("pour-amide-select", amideName) : "",
-          amide_modulator_pct: amidePct,
-          extracellular_sugar_name: sugarName,
-          extracellular_sugar_smiles: sugarName !== "None" ? selectedOptionSmiles("pour-sugar-select", sugarName) : "",
-          extracellular_sugar_pct: sugarPct,
-          water_pct: waterPct,
-          candidates: stage1Candidates(),
-          solvation_records: stage2Recs && stage2Recs.length > 0 ? stage2Recs : null,
-          uploaded_plate_csv: uploadedCsv,
-          exploration_beta: parseNumericField("s4-beta", 1.2, false),
-          viability_floor_pct: parseNumericField("s4-viability-floor", 70.0, false)
-        }
+        body: mixBody
       });
       if (res && res.well) {
         pourWellIntoVessel(res.well, true);
@@ -6768,6 +6785,7 @@
       "stage4_out = run_active_learning_plate(",
       '    candidates=stage1_out["candidates"],',
       "    solvation_records=solvation_records,",
+      "    uploaded_orcacosmo=UPLOADED_ORCACOSMO,",
       "    uploaded_plate_csv=UPLOADED_PLATE_CSV,",
       "    exploration_beta=EXPLORATION_BETA,",
       "    viability_floor_pct=VIABILITY_FLOOR_PCT,",
@@ -6796,6 +6814,7 @@
       "        water_pct=CUSTOM_WATER_WT_PCT,",
       '        candidates=stage1_out["candidates"],',
       "        solvation_records=solvation_records,",
+      "        uploaded_orcacosmo=UPLOADED_ORCACOSMO,",
       "        uploaded_plate_csv=UPLOADED_PLATE_CSV,",
       "        exploration_beta=EXPLORATION_BETA,",
       "        viability_floor_pct=VIABILITY_FLOOR_PCT,",

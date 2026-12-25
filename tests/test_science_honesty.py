@@ -962,5 +962,248 @@ def test_stage4_orca_mixture_fallback_ud2017_stereo_cwr_sucrose_and_metadata_aud
     assert "Department of Life Sciences, Deshbandhu College, University of Delhi" in cff_text
 
 
+def test_stage4_engine_alignment_uploaded_orca_ez_stereo_and_pool_dedup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections import Counter
+    from fastapi.testclient import TestClient
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    from tests.conftest import make_isolated_app
+    from vcw.pipeline_al import (
+        KNOWN_SOLUTE_SMILES,
+        _build_candidate_pool,
+        _build_solute_lngamma_map,
+        _mixture_solute_ln_gamma_253k,
+        _preferred_orca_qc_for_row,
+        run_active_learning_plate,
+        score_custom_formulation,
+    )
+    from vcw.stage2_solvation import (
+        DEFAULT_USER_ORCA_GENERATED_CACHE_DIR,
+        _load_opencosmors_engine,
+        _scan_orcacosmo_dir_entries,
+    )
+
+    # 1. Stage 4 G^E/RT must NEVER leak disk VT-2005 when Stage 2 records reject/pend ln(gamma)
+    if VT2005_SIBLING_DIR.is_dir():
+        monkeypatch.setenv("VCW_VT2005_DIR", str(VT2005_SIBLING_DIR))
+
+    rec_qc_mismatch = [
+        {
+            "canonical_smiles": "CS(C)=O",
+            "cosmo_sac_ln_gamma_253k": None,
+            "opencosmors_ln_gamma_253k": -2.72,
+            "provenance": "opencosmors_orca",
+            "opencosmors": {"available": True, "qc_level": "CPCM"},
+        },
+        {
+            "canonical_smiles": "NC=O",
+            "cosmo_sac_ln_gamma_253k": None,
+            "opencosmors_ln_gamma_253k": -0.17,
+            "provenance": "opencosmors_orca",
+            "opencosmors": {"available": True, "qc_level": "COSMO"},
+        },
+    ]
+    w_mis = score_custom_formulation(
+        penetrating_cpa_name="Dimethyl sulfoxide",
+        penetrating_cpa_smiles="CS(C)=O",
+        penetrating_cpa_pct=30.0,
+        amide_modulator_name="Formamide",
+        amide_modulator_smiles="NC=O",
+        amide_modulator_pct=20.0,
+        water_pct=50.0,
+        solvation_records=rec_qc_mismatch,
+    )["well"]
+    assert w_mis["solute_ln_gamma_253k"] is None
+    assert w_mis["solute_ln_gamma_source"] is None
+    assert w_mis["ternary_ge_rt_253k"] is None
+
+    rec_pending = [
+        {
+            "canonical_smiles": "CS(C)=O",
+            "status": "pending_external_qc",
+            "provenance": "pending_external_qc",
+            "cosmo_sac_ln_gamma_253k": None,
+            "opencosmors_ln_gamma_253k": None,
+        },
+        {
+            "canonical_smiles": "NC=O",
+            "status": "pending_external_qc",
+            "provenance": "pending_external_qc",
+            "cosmo_sac_ln_gamma_253k": None,
+            "opencosmors_ln_gamma_253k": None,
+        },
+    ]
+    cands_two = [
+        {"catalog_id": "C1", "chemical_name": "Dimethyl sulfoxide", "canonical_smiles": "CS(C)=O", "cryo_role": "penetrating_solute"},
+        {"catalog_id": "C2", "chemical_name": "Formamide", "canonical_smiles": "NC=O", "cryo_role": "penetrating_solute"},
+    ]
+    w_pend = score_custom_formulation(
+        penetrating_cpa_name="Dimethyl sulfoxide",
+        penetrating_cpa_smiles="CS(C)=O",
+        penetrating_cpa_pct=30.0,
+        amide_modulator_name="Formamide",
+        amide_modulator_smiles="NC=O",
+        amide_modulator_pct=20.0,
+        water_pct=50.0,
+        candidates=cands_two,
+        solvation_records=rec_pending,
+    )["well"]
+    assert w_pend["solute_ln_gamma_253k"] is None
+    assert w_pend["solute_ln_gamma_source"] is None
+    assert w_pend["ternary_ge_rt_253k"] is None
+
+    plate_pend = run_active_learning_plate(candidates=cands_two, solvation_records=rec_pending)
+    assert all(w["solute_ln_gamma_253k"] is None for w in plate_pend["wells"])
+    assert all(w["ternary_ge_rt_253k"] is None for w in plate_pend["wells"])
+
+    # 2. Mixed known QC ("CPCM") + unknown/missing QC ("") MUST reject (None, None), while all-legacy still works
+    rec_half_qc = [
+        {
+            "canonical_smiles": "CS(C)=O",
+            "opencosmors_ln_gamma_253k": -2.72,
+            "provenance": "opencosmors_orca",
+            "opencosmors": {"available": True, "qc_level": "CPCM"},
+        },
+        {
+            "canonical_smiles": "NC=O",
+            "opencosmors_ln_gamma_253k": -0.17,
+            "provenance": "opencosmors_orca",
+        },
+    ]
+    row_mix = {
+        "penetrating_cpa_smiles": "CS(C)=O",
+        "penetrating_cpa_pct": 30.0,
+        "amide_modulator_smiles": "NC=O",
+        "amide_modulator_pct": 20.0,
+    }
+    lmap_half = _build_solute_lngamma_map({"CS(C)=O", "NC=O"}, rec_half_qc)
+    assert _mixture_solute_ln_gamma_253k(row_mix, lmap_half) == (None, None)
+    assert _preferred_orca_qc_for_row(row_mix, lmap_half) is None
+    legacy_map = {"CS(C)=O": (-2.72, "opencosmors_orca"), "NC=O": (-0.17, "opencosmors_orca")}
+    leg_val, leg_src = _mixture_solute_ln_gamma_253k(row_mix, legacy_map)
+    assert leg_val is not None and leg_src == "opencosmors_orca"
+
+    # 3. Single-solute _build_candidate_pool fallback produces zero duplicate (smiles, pct) wells
+    pool_single = _build_candidate_pool([("Dimethyl sulfoxide", "CS(C)=O")], [], [])
+    comp_counts = Counter((r["penetrating_cpa_smiles"], r["penetrating_cpa_pct"]) for r in pool_single)
+    assert all(cnt == 1 for cnt in comp_counts.values()), f"Duplicate single-solute pool wells: {comp_counts}"
+
+    # 4. _scan_orcacosmo_dir_entries E/Z double-bond safety and (E,R)/(E,S) enantiomer inversion
+    def _write_synthetic_orca(dest: Path, smi: str, label: str) -> None:
+        m = Chem.AddHs(Chem.MolFromSmiles(smi))
+        params = AllChem.ETKDGv3()
+        params.randomSeed = 42
+        assert AllChem.EmbedMolecule(m, params) == 0
+        AllChem.MMFFOptimizeMolecule(m, maxIters=200)
+        conf = m.GetConformer()
+        atom_lines = [
+            f"  {m.GetAtomWithIdx(i).GetSymbol()} {conf.GetAtomPosition(i).x:.6f} {conf.GetAtomPosition(i).y:.6f} {conf.GetAtomPosition(i).z:.6f}"
+            for i in range(m.GetNumAtoms())
+        ]
+        dest.write_text(
+            f"{label} : DFT_CPCM_BP86_def2-TZVPD_SP\n"
+            "#XYZ_FILE\n"
+            f"{m.GetNumAtoms()}\n"
+            "synthetic\n"
+            + "\n".join(atom_lines)
+            + "\n\nSURFACE POINTS (A.U.)\n"
+            "x y z area potential charge\n"
+            "---\n"
+            "0.0 0.0 0.0 1.0 0.0 0.0\n",
+            encoding="utf-8",
+        )
+
+    ez_dir = tmp_path / "ez_orca"
+    ez_dir.mkdir()
+    _write_synthetic_orca(ez_dir / "e_butene.orcacosmo", "C/C=C/C", "e_butene")
+    _write_synthetic_orca(ez_dir / "er_pentenol.orcacosmo", "C/C=C/[C@@H](C)O", "er_pentenol")
+    ez_entries = _scan_orcacosmo_dir_entries(ez_dir)
+    assert "C/C=C/C" in ez_entries
+    assert "CC=CC" not in ez_entries  # Flat alkene must NOT cross-match geometric E isomer
+    assert "C/C=C\\C" not in ez_entries
+    assert "C/C=C/[C@@H](C)O" in ez_entries
+    assert "C/C=C/[C@H](C)O" in ez_entries  # Mirror-image (E,S) enantiomer resolves cleanly
+    assert "C/C=C\\[C@@H](C)O" not in ez_entries  # Geometric diastereomer (Z,R) must NOT match
+    assert "CC=CC(C)O" not in ez_entries  # Flat alkene-alcohol must NOT match
+
+    # 5. Uploaded-only .orcacosmo profiles flow through Stage 2 -> Stage 4 API and populate BOTH ln(gamma) and G^E/RT
+    if (
+        _load_opencosmors_engine() is not None
+        and DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir()
+        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "h2o_solvent_orca6_cpcm.orcacosmo").is_file()
+        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_001_orca6_cpcm.orcacosmo").is_file()
+        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_011_orca6_cpcm.orcacosmo").is_file()
+    ):
+        monkeypatch.setenv("VCW_VT2005_DIR", "off")
+        monkeypatch.setenv("VCW_ORCACOSMO_DIR", "off")
+        monkeypatch.setenv("VCW_DISABLE_VT2005_AUTODETECT", "1")
+        monkeypatch.setenv("VCW_DISABLE_ORCA_AUTODETECT", "1")
+        tre_smi = KNOWN_SOLUTE_SMILES["trehalose"]
+        uploaded_orca = {
+            "O": (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "h2o_solvent_orca6_cpcm.orcacosmo").read_text(encoding="utf-8"),
+            "CS(C)=O": (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_001_orca6_cpcm.orcacosmo").read_text(encoding="utf-8"),
+            tre_smi: (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_011_orca6_cpcm.orcacosmo").read_text(encoding="utf-8"),
+        }
+        cands_up = [
+            {"catalog_id": "U1", "chemical_name": "Dimethyl sulfoxide", "canonical_smiles": "CS(C)=O", "cryo_role": "penetrating_solute"},
+            {"catalog_id": "U2", "chemical_name": "D-(+)-Trehalose", "canonical_smiles": tre_smi, "cryo_role": "extracellular_protectant"},
+        ]
+        ctx = make_isolated_app(tmp_path, monkeypatch, subdir="uploaded_s4_rt")
+        client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+        r_s2 = client.post(
+            "/api/pipeline/stage2",
+            json={"candidates": cands_up, "uploaded_orcacosmo": uploaded_orca},
+        )
+        assert r_s2.status_code == 200
+        s2_recs = r_s2.json()["records"]
+        assert all(r["status"] == "opencosmors_orca" for r in s2_recs)
+
+        r_mix = client.post(
+            "/api/pipeline/stage4/score-mix",
+            json={
+                "penetrating_cpa_name": "Dimethyl sulfoxide",
+                "penetrating_cpa_smiles": "CS(C)=O",
+                "penetrating_cpa_pct": 30.0,
+                "extracellular_sugar_name": "D-(+)-Trehalose",
+                "extracellular_sugar_smiles": tre_smi,
+                "extracellular_sugar_pct": 10.0,
+                "water_pct": 60.0,
+                "candidates": cands_up,
+                "solvation_records": s2_recs,
+                "uploaded_orcacosmo": uploaded_orca,
+            },
+        )
+        assert r_mix.status_code == 200
+        mix_w = r_mix.json()["well"]
+        assert mix_w["solute_ln_gamma_source"] == "opencosmors_orca"
+        assert mix_w["solute_ln_gamma_253k"] is not None
+        assert mix_w["ternary_ge_rt_253k"] is not None and math.isfinite(float(mix_w["ternary_ge_rt_253k"]))
+
+        r_s4 = client.post(
+            "/api/pipeline/stage4",
+            json={
+                "candidates": cands_up,
+                "solvation_records": s2_recs,
+                "uploaded_orcacosmo": uploaded_orca,
+            },
+        )
+        assert r_s4.status_code == 200
+        wells_up = r_s4.json()["wells"]
+        assert len(wells_up) == 96
+        assert all(w["solute_ln_gamma_source"] == "opencosmors_orca" for w in wells_up)
+        assert all(w["ternary_ge_rt_253k"] is not None for w in wells_up)
+
+    # 6. UI engine-specific tooltip hygiene for Well Inspector pred-lngamma and UD-2017 / openCOSMO-RS labels
+    js_text = (REPO_ROOT / "vcw" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "COSMO-SAC (UD-2017)" in js_text
+    assert "COSMO-SAC (VT-2005)" in js_text
+    assert 'solute-mole-weighted ln(gamma, 253.15 K, supercooled-liquid reference)' in js_text
+    assert "uploaded_orcacosmo=UPLOADED_ORCACOSMO" in js_text
+
+
+
 
 
