@@ -541,6 +541,7 @@ def test_stage2_api_dual_acetamide_and_zero_orcacosmo_in_git(
 
     # Bogus CAS hint must NOT map 3-methoxy-1,2-propanediol to diethylene glycol, and UD stereo fallback works
     if st["engines"]["cosmo_sac_vt2005"]["available"]:
+        monkeypatch.setenv("VCW_ORCACOSMO_DIR", "off")
         r_cas = client.post(
             "/api/pipeline/stage2",
             json={

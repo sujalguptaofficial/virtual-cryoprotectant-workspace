@@ -123,7 +123,7 @@ def _sanitize_csv_cell(val: Any) -> Any:
     if isinstance(val, (int, float)):
         return val
     s = str(val)
-    if s.lstrip(" ").startswith(_CSV_FORMULA_PREFIXES):
+    if s.lstrip(" \n").startswith(_CSV_FORMULA_PREFIXES):
         return "'" + s
     return s
 

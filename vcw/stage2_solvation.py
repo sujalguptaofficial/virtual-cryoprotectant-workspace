@@ -86,7 +86,7 @@ def _sanitize_stage2_text(raw_text: str) -> str:
     )
     cleaned = re.sub(r"/(?:Users|home)/[^\s:/'\"]+", "<user_home>", cleaned)
     cleaned = re.sub(r"/(?:private/)?var/folders/[^\s:'\"]+", "<orca_sandbox>", cleaned)
-    cleaned = re.sub(r"/(?:private/)?tmp/vcw_[^\s:'\"]+", "<orca_sandbox>", cleaned)
+    cleaned = re.sub(r"/(?:private/)?tmp/[^\s:'\"]+", "<orca_sandbox>", cleaned)
     return cleaned
 
 
@@ -306,6 +306,13 @@ def _orca_geometry_matches_key(geom_smiles: str, key_mol: Chem.Mol) -> bool:
     geom_flat = Chem.MolToSmiles(norm_geom, canonical=True, isomericSmiles=False)
     if key_iso == key_flat and key_flat == geom_flat:
         return True
+    if key_flat == geom_flat and _has_unspecified_multi_stereo(norm_key):
+        if (
+            norm_geom.GetNumAtoms() == norm_key.GetNumAtoms()
+            and norm_geom.GetNumBonds() == norm_key.GetNumBonds()
+            and norm_geom.HasSubstructMatch(norm_key, useChirality=True)
+        ):
+            return True
     enant_ik, _ = _ud_stereo_lookup_flags(norm_key)
     geom_ik = Chem.MolToInchiKey(norm_geom) or ""
     if enant_ik and geom_ik and enant_ik == geom_ik:
@@ -404,6 +411,7 @@ def _select_matching_orca_pair(
             if sol["qc_level"] != "UNKNOWN" and sol["qc_level"] == wat["qc_level"]:
                 pair_rank = (
                     0 if (sol.get("uploaded") or wat.get("uploaded")) else 1,
+                    1 if (sol.get("from_gen_cache") or wat.get("from_gen_cache")) else 0,
                     0 if (sol.get("charge_set") == "corrected" and wat.get("charge_set") == "corrected") else 1,
                     _orca_entry_sort_key(sol),
                     _orca_entry_sort_key(wat),
@@ -516,8 +524,27 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
             "uploaded": False,
             "geometry_smiles": smiles,
         }
-        _insert_entry(smiles, entry)
         parsed_mol = Chem.MolFromSmiles(smiles)
+        req_ik_valid: str | None = None
+        req_ik_parts: list[str] = []
+        if parsed_mol is not None:
+            ik_match = _ORCACOSMO_INCHIKEY_TOKEN_RE.search(path.stem.lower())
+            if ik_match is not None:
+                req_ik = ik_match.group(1)
+                parsed_ik = (Chem.MolToInchiKey(parsed_mol) or "").strip().lower()
+                r_parts = req_ik.split("-")
+                p_parts = parsed_ik.split("-")
+                if (
+                    len(r_parts) == 3
+                    and len(p_parts) == 3
+                    and r_parts[0] == p_parts[0]
+                    and r_parts[2] == p_parts[2]
+                ):
+                    req_ik_valid = req_ik
+                    req_ik_parts = r_parts
+                    entry["requested_inchikey"] = req_ik
+
+        _insert_entry(smiles, entry)
         if parsed_mol is not None and not any(int(a.GetIsotope()) != 0 for a in parsed_mol.GetAtoms()):
             enant_smi: str | None = None
             allow_auto_flat = False
@@ -554,28 +581,14 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
                 allow_auto_flat = False
 
             flat_smi = Chem.MolToSmiles(parsed_mol, canonical=True, isomericSmiles=False)
+            if req_ik_valid is not None and not allow_auto_flat and flat_smi != smiles and req_ik_parts[1] == "uhfffaoysa":
+                flat_entry = dict(entry)
+                flat_entry["requested_flat_inchikey"] = req_ik_valid
+                _insert_entry(flat_smi, flat_entry)
+
             if allow_auto_flat and flat_smi != smiles:
                 stereo_class = min(smiles, enant_smi) if enant_smi else smiles
                 flat_candidates.setdefault(flat_smi, []).append((stereo_class, entry))
-            elif flat_smi != smiles:
-                # Only index a flat multi-stereocenter SMILES when the filename carries an explicit requested
-                # stereo-unspecified InChIKey token (stereo block "uhfffaoysa") matching connectivity + protonation.
-                ik_match = _ORCACOSMO_INCHIKEY_TOKEN_RE.search(path.stem.lower())
-                if ik_match is not None:
-                    req_ik = ik_match.group(1)
-                    parsed_ik = (Chem.MolToInchiKey(parsed_mol) or "").strip().lower()
-                    req_parts = req_ik.split("-")
-                    parsed_parts = parsed_ik.split("-")
-                    if (
-                        len(req_parts) == 3
-                        and len(parsed_parts) == 3
-                        and req_parts[0] == parsed_parts[0]
-                        and req_parts[1] == "uhfffaoysa"
-                        and req_parts[2] == parsed_parts[2]
-                    ):
-                        flat_entry = dict(entry)
-                        flat_entry["requested_flat_inchikey"] = req_ik
-                        _insert_entry(flat_smi, flat_entry)
 
     # Index stereo-unspecified (flat) single-stereocenter SMILES only when all profiles on disk share one enantiomer pair
     for flat_smi, items in flat_candidates.items():
@@ -625,28 +638,75 @@ def _scan_orcacosmo_dir(folder: Path, max_files: int = 2000) -> dict[str, Path]:
     return {smi: bucket[0]["path"] for smi, bucket in entries.items() if bucket}
 
 
+def _lookup_orca_entries(
+    orca_profiles: Mapping[str, Sequence[dict[str, Any]]],
+    canonical_smiles: str,
+    mol: Chem.Mol | None = None,
+) -> list[dict[str, Any]]:
+    """Resolve ORCA entries by canonical SMILES or exact requested_inchikey for partially specified stereoisomers."""
+    direct = list(orca_profiles.get(canonical_smiles, ()))
+    if direct:
+        return direct
+    if mol is None or not _has_unspecified_multi_stereo(mol):
+        return []
+    req_ik = (Chem.MolToInchiKey(mol) or "").strip().lower()
+    if not req_ik:
+        return []
+    matched: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    for bucket in orca_profiles.values():
+        for entry in bucket:
+            if str(entry.get("requested_inchikey") or "").strip().lower() != req_ik:
+                continue
+            geom_smi = str(entry.get("geometry_smiles") or "")
+            if not geom_smi or not _orca_geometry_matches_key(geom_smi, mol):
+                continue
+            p_key = str(entry.get("path") or "")
+            if p_key and p_key not in seen_paths:
+                seen_paths.add(p_key)
+                matched.append(dict(entry))
+    matched.sort(key=_orca_entry_sort_key)
+    return matched
+
+
 def probe_orcacosmo_status(orcacosmo_dir: Path | str | None = None) -> dict[str, Any]:
     """Check external .orcacosmo directory and water solvent availability without running COSMO-RS."""
     folder = resolve_orcacosmo_dir(orcacosmo_dir)
-    if folder is None:
+    merged: dict[str, list[dict[str, Any]]] = {}
+    if folder is not None:
+        for k_smi, v_list in _scan_orcacosmo_dir_entries(folder).items():
+            merged[k_smi] = list(v_list)
+    if _should_include_generated_orca_cache(orcacosmo_dir) and (
+        folder is None or folder.resolve() != DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve()
+    ):
+        for gen_smi, gen_list in _scan_orcacosmo_dir_entries(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR).items():
+            if gen_smi not in merged:
+                merged[gen_smi] = list(gen_list)
+            else:
+                merged[gen_smi].extend(gen_list)
+                merged[gen_smi].sort(key=_orca_entry_sort_key)
+        if folder is None and merged:
+            folder = DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve()
+
+    if folder is None or not merged:
         return {
             "orcacosmo_available": False,
-            "orcacosmo_dir": None,
+            "orcacosmo_dir": str(folder) if folder is not None else None,
             "water_orcacosmo_available": False,
             "water_orcacosmo_path": None,
             "profile_count": 0,
             "available_smiles": [],
         }
 
-    scanned = _scan_orcacosmo_dir(folder)
-    water_path = scanned.get("O")
+    water_entries = merged.get("O", [])
+    water_path = water_entries[0]["path"] if water_entries else None
     return {
-        "orcacosmo_available": len(scanned) > 0,
+        "orcacosmo_available": len(merged) > 0,
         "orcacosmo_dir": str(folder),
         "water_orcacosmo_available": water_path is not None,
         "water_orcacosmo_path": str(water_path) if water_path is not None else None,
-        "profile_count": len(scanned),
-        "available_smiles": sorted(scanned.keys()),
+        "profile_count": len(merged),
+        "available_smiles": sorted(merged.keys()),
     }
 
 
@@ -663,6 +723,20 @@ def _load_opencosmors_engine() -> tuple[Any, Any] | None:
         return None
 
 
+_OPENCOSMORS_BIN_CACHE: dict[tuple[Any, ...], dict[str, float]] = {}
+_OPENCOSMORS_MULTI_CACHE: dict[tuple[Any, ...], np.ndarray] = {}
+_OPENCOSMORS_CACHE_MAX = 1024
+
+
+def _orca_file_sig(path: Path) -> tuple[str, int, int] | None:
+    """Return an (abs_path, mtime_ns, size) cache signature for an .orcacosmo file."""
+    try:
+        st = path.stat()
+        return (str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return None
+
+
 def _opencosmors_ln_gamma(
     engine: tuple[Any, Any], solute_path: Path, water_path: Path, temps_k: Sequence[float], x_solute: float
 ) -> dict[str, float]:
@@ -670,6 +744,22 @@ def _opencosmors_ln_gamma(
     import warnings
 
     cosmors_cls, param_fn = engine
+    sig_sol = _orca_file_sig(solute_path)
+    sig_wat = _orca_file_sig(water_path)
+    cache_key: tuple[Any, ...] | None = None
+    if sig_sol is not None and sig_wat is not None:
+        cache_key = (
+            id(cosmors_cls),
+            id(param_fn),
+            sig_sol,
+            sig_wat,
+            tuple(round(float(t), 4) for t in temps_k),
+            round(float(x_solute), 8),
+        )
+        cached = _OPENCOSMORS_BIN_CACHE.get(cache_key)
+        if cached is not None:
+            return dict(cached)
+
     crs = cosmors_cls(param_fn())
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -678,7 +768,17 @@ def _opencosmors_ln_gamma(
         for temp in temps_k:
             crs.add_job(np.array([x_solute, 1.0 - x_solute]), float(temp), refst="pure_component")
         out = crs.calculate()
-    return {f"{float(t):.2f}": round(float(out["tot"]["lng"][i, 0]), 6) for i, t in enumerate(temps_k)}
+    res: dict[str, float] = {}
+    for i, t in enumerate(temps_k):
+        val = float(out["tot"]["lng"][i, 0])
+        if not math.isfinite(val):
+            raise ValueError(f"Non-finite openCOSMO-RS ln(gamma) at {float(t):.2f} K.")
+        res[f"{float(t):.2f}"] = round(val, 6)
+    if cache_key is not None:
+        if len(_OPENCOSMORS_BIN_CACHE) >= _OPENCOSMORS_CACHE_MAX:
+            _OPENCOSMORS_BIN_CACHE.pop(next(iter(_OPENCOSMORS_BIN_CACHE)))
+        _OPENCOSMORS_BIN_CACHE[cache_key] = dict(res)
+    return res
 
 
 def _opencosmors_multicomponent_ln_gamma(
@@ -691,6 +791,20 @@ def _opencosmors_multicomponent_ln_gamma(
     import warnings
 
     cosmors_cls, param_fn = engine
+    sigs = tuple(_orca_file_sig(p) for p in profile_paths)
+    cache_key: tuple[Any, ...] | None = None
+    if all(s is not None for s in sigs):
+        cache_key = (
+            id(cosmors_cls),
+            id(param_fn),
+            sigs,
+            tuple(round(float(x), 8) for x in mole_fractions),
+            round(float(temp_k), 4),
+        )
+        cached = _OPENCOSMORS_MULTI_CACHE.get(cache_key)
+        if cached is not None:
+            return cached.copy()
+
     crs = cosmors_cls(param_fn())
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -698,7 +812,14 @@ def _opencosmors_multicomponent_ln_gamma(
             crs.add_molecule([str(p)])
         crs.add_job(np.asarray(mole_fractions, dtype=float), float(temp_k), refst="pure_component")
         out = crs.calculate()
-    return np.asarray(out["tot"]["lng"][0], dtype=float)
+    arr = np.asarray(out["tot"]["lng"][0], dtype=float)
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"Non-finite openCOSMO-RS mixture ln(gamma) at {float(temp_k):.2f} K.")
+    if cache_key is not None:
+        if len(_OPENCOSMORS_MULTI_CACHE) >= _OPENCOSMORS_CACHE_MAX:
+            _OPENCOSMORS_MULTI_CACHE.pop(next(iter(_OPENCOSMORS_MULTI_CACHE)))
+        _OPENCOSMORS_MULTI_CACHE[cache_key] = arr.copy()
+    return arr
 
 
 _AMIDE_MODULATOR_SMARTS = Chem.MolFromSmarts("[CX3](=O)[NX3]")
@@ -787,9 +908,11 @@ def _evaluate_ternary_cocktails(
 
         crs_groups: dict[str, list[tuple[int, str, str, Path, Path, Path, np.ndarray, np.ndarray]]] = {}
         for pair_idx, (_prio, (c_nm, cpa_smi, cpa_mw), (a_nm, am_smi, am_mw)) in enumerate(eval_slice, start=1):
+            cpa_mol = Chem.MolFromSmiles(cpa_smi)
+            am_mol = Chem.MolFromSmiles(am_smi)
             m_cpa, m_am, m_wat = _select_matching_orca_ternary(
-                orca_profiles.get(cpa_smi, ()),
-                orca_profiles.get(am_smi, ()),
+                _lookup_orca_entries(orca_profiles, cpa_smi, cpa_mol),
+                _lookup_orca_entries(orca_profiles, am_smi, am_mol),
                 water_orca_entries,
             )
             if m_cpa is None or m_am is None or m_wat is None:
@@ -805,9 +928,43 @@ def _evaluate_ternary_cocktails(
 
         cosmors_cls, param_fn = engine
         for _qc_key, items in crs_groups.items():
+            uncached_items: list[tuple[int, str, str, Path, Path, Path, np.ndarray, np.ndarray]] = []
+            for item in items:
+                pair_idx, _cn, _an, p_cpa, p_am, p_wat, x_vec, x_bin = item
+                t_sigs = (_orca_file_sig(p_cpa), _orca_file_sig(p_am), _orca_file_sig(p_wat))
+                b_sigs = (t_sigs[0], t_sigs[2])
+                t_ck = (
+                    (id(cosmors_cls), id(param_fn), t_sigs, tuple(round(float(x), 8) for x in x_vec), round(float(temp_k), 4))
+                    if all(s is not None for s in t_sigs)
+                    else None
+                )
+                b_ck = (
+                    (id(cosmors_cls), id(param_fn), b_sigs, tuple(round(float(x), 8) for x in x_bin), round(float(temp_k), 4))
+                    if all(s is not None for s in b_sigs)
+                    else None
+                )
+                t_hit = _OPENCOSMORS_MULTI_CACHE.get(t_ck) if t_ck is not None else None
+                b_hit = _OPENCOSMORS_MULTI_CACHE.get(b_ck) if b_ck is not None else None
+                if t_hit is not None and b_hit is not None:
+                    lt_cpa, lt_am, lt_w = float(t_hit[0]), float(t_hit[1]), float(t_hit[2])
+                    lb_cpa = float(b_hit[0])
+                    crs_ternary_results[pair_idx] = (
+                        round(lt_cpa, 6),
+                        round(lt_am, 6),
+                        round(lt_w, 6),
+                        round(float(x_vec[2] * math.exp(lt_w)), 6),
+                        round(float(x_vec[0] * lt_cpa + x_vec[1] * lt_am + x_vec[2] * lt_w), 6),
+                        round(lt_cpa - lb_cpa, 6),
+                    )
+                else:
+                    uncached_items.append(item)
+
+            if not uncached_items:
+                continue
+
             unique_paths: list[Path] = []
             path_to_idx: dict[str, int] = {}
-            for _, _cn, _an, p_cpa, p_am, p_wat, _, _ in items:
+            for _, _cn, _an, p_cpa, p_am, p_wat, _, _ in uncached_items:
                 for p in (p_cpa, p_am, p_wat):
                     p_str = str(p)
                     if p_str not in path_to_idx:
@@ -820,10 +977,12 @@ def _evaluate_ternary_cocktails(
                     warnings.simplefilter("ignore")
                     for p in unique_paths:
                         crs.add_molecule([str(p)])
-                    tern_job_meta: list[tuple[int, int, int, int, np.ndarray, tuple[str, str, float]]] = []
+                    tern_job_meta: list[
+                        tuple[int, int, int, int, Path, Path, Path, np.ndarray, np.ndarray, tuple[str, str, float]]
+                    ] = []
                     bin_job_idx: dict[tuple[str, str, float], int] = {}
                     job_counter = 0
-                    for pair_idx, _cn, _an, p_cpa, p_am, p_wat, x_vec, x_bin in items:
+                    for pair_idx, _cn, _an, p_cpa, p_am, p_wat, x_vec, x_bin in uncached_items:
                         i_cpa = path_to_idx[str(p_cpa)]
                         i_am = path_to_idx[str(p_am)]
                         i_wat = path_to_idx[str(p_wat)]
@@ -843,16 +1002,49 @@ def _evaluate_ternary_cocktails(
                             crs.add_job(x_b_pad, float(temp_k), refst="pure_component")
                             bin_job_idx[b_key] = job_counter
                             job_counter += 1
-                        tern_job_meta.append((pair_idx, t_job_i, i_cpa, i_am, x_vec, b_key))
+                        tern_job_meta.append(
+                            (pair_idx, t_job_i, i_cpa, i_am, p_cpa, p_am, p_wat, x_vec, x_bin, b_key)
+                        )
                     out = crs.calculate()
                 lng_mat = np.asarray(out["tot"]["lng"], dtype=float)
-                for pair_idx, t_job_i, i_cpa, i_am, x_vec, b_key in tern_job_meta:
+                for pair_idx, t_job_i, i_cpa, i_am, p_cpa, p_am, p_wat, x_vec, x_bin, b_key in tern_job_meta:
                     i_wat = path_to_idx[b_key[1]]
                     b_job_i = bin_job_idx[b_key]
                     lt_cpa = float(lng_mat[t_job_i, i_cpa])
                     lt_am = float(lng_mat[t_job_i, i_am])
                     lt_w = float(lng_mat[t_job_i, i_wat])
                     lb_cpa = float(lng_mat[b_job_i, i_cpa])
+                    lb_w = float(lng_mat[b_job_i, i_wat])
+                    if not (
+                        math.isfinite(lt_cpa)
+                        and math.isfinite(lt_am)
+                        and math.isfinite(lt_w)
+                        and math.isfinite(lb_cpa)
+                        and math.isfinite(lb_w)
+                    ):
+                        raise ValueError("Non-finite openCOSMO-RS ternary activity coefficient.")
+                    t_sigs = (_orca_file_sig(p_cpa), _orca_file_sig(p_am), _orca_file_sig(p_wat))
+                    if all(s is not None for s in t_sigs):
+                        t_ck = (
+                            id(cosmors_cls),
+                            id(param_fn),
+                            t_sigs,
+                            tuple(round(float(x), 8) for x in x_vec),
+                            round(float(temp_k), 4),
+                        )
+                        if len(_OPENCOSMORS_MULTI_CACHE) >= _OPENCOSMORS_CACHE_MAX:
+                            _OPENCOSMORS_MULTI_CACHE.pop(next(iter(_OPENCOSMORS_MULTI_CACHE)))
+                        _OPENCOSMORS_MULTI_CACHE[t_ck] = np.array([lt_cpa, lt_am, lt_w], dtype=float)
+                        b_ck = (
+                            id(cosmors_cls),
+                            id(param_fn),
+                            (t_sigs[0], t_sigs[2]),
+                            tuple(round(float(x), 8) for x in x_bin),
+                            round(float(temp_k), 4),
+                        )
+                        if len(_OPENCOSMORS_MULTI_CACHE) >= _OPENCOSMORS_CACHE_MAX:
+                            _OPENCOSMORS_MULTI_CACHE.pop(next(iter(_OPENCOSMORS_MULTI_CACHE)))
+                        _OPENCOSMORS_MULTI_CACHE[b_ck] = np.array([lb_cpa, lb_w], dtype=float)
                     crs_ternary_results[pair_idx] = (
                         round(lt_cpa, 6),
                         round(lt_am, 6),
@@ -862,7 +1054,7 @@ def _evaluate_ternary_cocktails(
                         round(lt_cpa - lb_cpa, 6),
                     )
             except Exception:
-                for pair_idx, c_nm, a_nm, p_cpa, p_am, p_wat, x_vec, x_bin in items:
+                for pair_idx, c_nm, a_nm, p_cpa, p_am, p_wat, x_vec, x_bin in uncached_items:
                     try:
                         lng_t_crs = _opencosmors_multicomponent_ln_gamma(engine, [p_cpa, p_am, p_wat], x_vec, temp_k)
                         lng_b_crs = _opencosmors_multicomponent_ln_gamma(engine, [p_cpa, p_wat], x_bin, temp_k)
@@ -1313,9 +1505,9 @@ def run_single_orca_profile(
             if wat_prod is not None:
                 _persist_generated_orca(wat_prod)
 
-    existing_entries = existing_map.get(can_smi, [])
-    cpcm_hit = next((e for e in existing_entries if e.get("qc_level") == "CPCM"), None)
     sol_mol = Chem.MolFromSmiles(can_smi)
+    existing_entries = _lookup_orca_entries(existing_map, can_smi, sol_mol)
+    cpcm_hit = next((e for e in existing_entries if e.get("qc_level") == "CPCM"), None)
     unspec_multi = _has_unspecified_multi_stereo(sol_mol) if sol_mol is not None else False
     if cpcm_hit is not None:
         out_cached: dict[str, Any] = {
@@ -1507,16 +1699,20 @@ def evaluate_solvation_stage(
         orca_profiles = _scan_orcacosmo_dir_entries(env_dir)
     persist_gen_orca_cache = bool(run_orca and _can_use_generated_orca_cache())
     merge_gen_orca_cache = bool(
-        run_orca
-        and _should_include_generated_orca_cache()
+        _should_include_generated_orca_cache()
         and (env_dir is None or env_dir.resolve() != DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.resolve())
     )
     if merge_gen_orca_cache:
+        mark_gen_fallback = bool(env_dir is not None and not run_orca)
         for gen_smi, gen_entries in _scan_orcacosmo_dir_entries(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR).items():
+            tagged_gen = [
+                ({**ent, "from_gen_cache": True} if mark_gen_fallback else dict(ent))
+                for ent in gen_entries
+            ]
             if gen_smi not in orca_profiles:
-                orca_profiles[gen_smi] = list(gen_entries)
+                orca_profiles[gen_smi] = tagged_gen
             else:
-                orca_profiles[gen_smi].extend(gen_entries)
+                orca_profiles[gen_smi].extend(tagged_gen)
                 orca_profiles[gen_smi].sort(key=_orca_entry_sort_key)
 
     from vcw.stage1_curation import _ALLOWED_ATOMIC_NUMS, normalize_dipolar_sulfoxides
@@ -1590,18 +1786,21 @@ def evaluate_solvation_stage(
             "hba_area_a2": round(w_hba, 3),
         }
     elif water_orca is not None:
-        w_parsed = _parse_orcacosmo_text(water_orca["path"].read_text(encoding="utf-8", errors="replace"))
-        w_sig_avg = _averaged_sigma(w_parsed["seg_pos_a"], w_parsed["seg_area_a2"], w_parsed["seg_sigma_raw"])
-        w_prof = _profile_on_vt2005_grid(w_sig_avg, w_parsed["seg_area_a2"])
-        w_hbd, w_np, w_hba = _surface_area_split(w_sig_avg, w_parsed["seg_area_a2"])
-        water_sigma_profile = [round(float(v), 6) for v in w_prof]
-        water_sigma_source = water_orca["label"]
-        water_areas_dict = {
-            "total_area_a2": round(float(w_parsed["seg_area_a2"].sum()), 3),
-            "hbd_area_a2": round(w_hbd, 3),
-            "nonpolar_area_a2": round(w_np, 3),
-            "hba_area_a2": round(w_hba, 3),
-        }
+        try:
+            w_parsed = _parse_orcacosmo_text(water_orca["path"].read_text(encoding="utf-8", errors="replace"))
+            w_sig_avg = _averaged_sigma(w_parsed["seg_pos_a"], w_parsed["seg_area_a2"], w_parsed["seg_sigma_raw"])
+            w_prof = _profile_on_vt2005_grid(w_sig_avg, w_parsed["seg_area_a2"])
+            w_hbd, w_np, w_hba = _surface_area_split(w_sig_avg, w_parsed["seg_area_a2"])
+            water_sigma_profile = [round(float(v), 6) for v in w_prof]
+            water_sigma_source = water_orca["label"]
+            water_areas_dict = {
+                "total_area_a2": round(float(w_parsed["seg_area_a2"].sum()), 3),
+                "hbd_area_a2": round(w_hbd, 3),
+                "nonpolar_area_a2": round(w_np, 3),
+                "hba_area_a2": round(w_hba, 3),
+            }
+        except (ValueError, IndexError, OSError) as exc:
+            warnings_out.append(f"Water ORCA sigma profile could not be parsed: {_sanitize_stage2_text(str(exc))}")
 
     records: list[dict[str, Any]] = []
     resolved_vt_by_smiles: dict[str, cosmo_sac.SigmaProfile] = {}
@@ -1619,13 +1818,13 @@ def evaluate_solvation_stage(
                 wat_prod = _run_orca_for_profile(orca_bin, w_fn, w_deck, work_dir)
             except (subprocess.TimeoutExpired, OSError) as exc:
                 wat_prod = None
-                warnings_out.append(f"ORCA run for water solvent failed: {exc}")
+                warnings_out.append(f"ORCA run for water solvent failed: {_sanitize_stage2_text(str(exc))}")
             if wat_prod is not None:
                 try:
                     p_wat = _parse_orcacosmo_text(wat_prod.read_text(encoding="utf-8", errors="replace"))
                 except (ValueError, IndexError, OSError) as exc:
                     p_wat = None
-                    warnings_out.append(f"ORCA water profile could not be parsed: {exc}")
+                    warnings_out.append(f"ORCA water profile could not be parsed: {_sanitize_stage2_text(str(exc))}")
                 if p_wat is not None:
                     if persist_gen_orca_cache:
                         try:
@@ -1711,6 +1910,8 @@ def evaluate_solvation_stage(
                 cleaned_cas = cosmo_sac.CAS_SYNONYM_TO_VT2005.get(cas_hint.strip(), cas_hint.strip())
                 mapped_smi = cosmo_sac.CAS_TO_SMILES.get(cleaned_cas)
                 mapped_mol = Chem.MolFromSmiles(mapped_smi) if mapped_smi else None
+                if mapped_mol is not None:
+                    mapped_mol = normalize_dipolar_sulfoxides(mapped_mol)
                 mapped_ik = Chem.MolToInchiKey(mapped_mol) if mapped_mol is not None else ""
                 if mapped_ik and mol_ik and mapped_ik == mol_ik:
                     vt_prof = cosmo_sac.profile_for_smiles(canonical_smiles, vt2005_dir, cas_hint=cleaned_cas)
@@ -1762,8 +1963,9 @@ def evaluate_solvation_stage(
                     "(common for non-volatile disaccharides and specialty cryoprotectant ether-diols; export the ORCA 6 .inp deck to compute its quantum surface)."
                 )
 
+            pre_orca_entries = _lookup_orca_entries(orca_profiles, canonical_smiles, mol)
             has_cpcm_orca = any(
-                e.get("qc_level") == "CPCM" for e in orca_profiles.get(canonical_smiles, ())
+                e.get("qc_level") == "CPCM" for e in pre_orca_entries
             )
             unspec_multi_stereo = _has_unspecified_multi_stereo(mol)
             ran_orca_geom: str | None = None
@@ -1806,7 +2008,7 @@ def evaluate_solvation_stage(
                 else:
                     warnings_out.append(f"ORCA run for {cat_id} produced no .orcacosmo file.")
 
-            solute_orca_entries = orca_profiles.get(canonical_smiles, [])
+            solute_orca_entries = _lookup_orca_entries(orca_profiles, canonical_smiles, mol)
             has_cpcm_profile = any(e.get("qc_level") == "CPCM" for e in solute_orca_entries)
             crs_block: dict[str, Any] = {
                 "available": False,
@@ -1849,11 +2051,18 @@ def evaluate_solvation_stage(
                     if matched_sol is not None
                     else ""
                 ) or ran_orca_geom or canonical_smiles
-                warnings_out.append(
-                    f"Stereo-unspecified multi-stereocenter solute {chem_name} ({canonical_smiles}): "
-                    f"ORCA profile uses the deterministic ETKDGv3(seed=42) stereoisomer ({geom_label}); "
-                    "supply explicit stereochemical SMILES to evaluate a different diastereomer."
-                )
+                if matched_sol is not None and matched_sol.get("uploaded") and ran_orca_geom is None:
+                    warnings_out.append(
+                        f"Stereo-unspecified multi-stereocenter solute {chem_name} ({canonical_smiles}): "
+                        f"uploaded ORCA profile resolves 3D stereoisomer ({geom_label}); "
+                        "supply explicit stereochemical SMILES to evaluate a specific diastereomer."
+                    )
+                else:
+                    warnings_out.append(
+                        f"Stereo-unspecified multi-stereocenter solute {chem_name} ({canonical_smiles}): "
+                        f"ORCA profile uses the deterministic ETKDGv3(seed=42) stereoisomer ({geom_label}); "
+                        "supply explicit stereochemical SMILES to evaluate a different diastereomer."
+                    )
 
             sigma_profile = None
             sigma_source = None
@@ -1864,15 +2073,19 @@ def evaluate_solvation_stage(
                 areas = _surface_area_split(vt_prof.sigma, vt_prof.area_a2)
                 total_area = vt_prof.total_area_a2
                 sigma_source = vt_prof.profile_source
-            elif matched_sol is not None:
-                parsed = _parse_orcacosmo_text(matched_sol["path"].read_text(encoding="utf-8", errors="replace"))
-                sig_avg = _averaged_sigma(parsed["seg_pos_a"], parsed["seg_area_a2"], parsed["seg_sigma_raw"])
-                sigma_profile = _profile_on_vt2005_grid(sig_avg, parsed["seg_area_a2"])
-                areas = _surface_area_split(sig_avg, parsed["seg_area_a2"])
-                total_area = float(parsed["seg_area_a2"].sum())
-                sigma_source = f"{matched_sol['label']} (ORCA Klamt r_av=0.50 A)"
-                if crs_block["available"]:
+            elif matched_sol is not None and crs_block["available"]:
+                try:
+                    parsed = _parse_orcacosmo_text(matched_sol["path"].read_text(encoding="utf-8", errors="replace"))
+                    sig_avg = _averaged_sigma(parsed["seg_pos_a"], parsed["seg_area_a2"], parsed["seg_sigma_raw"])
+                    sigma_profile = _profile_on_vt2005_grid(sig_avg, parsed["seg_area_a2"])
+                    areas = _surface_area_split(sig_avg, parsed["seg_area_a2"])
+                    total_area = float(parsed["seg_area_a2"].sum())
+                    sigma_source = f"{matched_sol['label']} (ORCA Klamt r_av=0.50 A)"
                     used_orca_sigma_histogram = True
+                except (ValueError, IndexError, OSError) as exc:
+                    warnings_out.append(
+                        f"ORCA sigma profile histogram failed for {chem_name} ({cat_id}): {_sanitize_stage2_text(str(exc))}"
+                    )
 
             # Use COSMO-SAC as consistent primary headline when available; otherwise openCOSMO-RS.
             if sac_block["available"]:
@@ -2017,8 +2230,9 @@ def evaluate_solvation_stage(
             f"NP={water_areas_dict['nonpolar_area_a2']:.2f}, "
             f"HBA={water_areas_dict['hba_area_a2']:.2f} A^2)"
         )
+    warnings_out = [_sanitize_stage2_text(str(w_msg)) for w_msg in warnings_out]
     for w_msg in warnings_out:
-        console_lines.append(f"[WARN] {_sanitize_stage2_text(str(w_msg))}")
+        console_lines.append(f"[WARN] {w_msg}")
     console_lines.append("--- Binary aqueous activity coefficients ln(gamma_solute) ---")
     for r in records:
         st = r["status"]

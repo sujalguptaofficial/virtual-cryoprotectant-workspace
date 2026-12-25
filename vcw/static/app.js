@@ -5205,8 +5205,8 @@
       if (val === null || val === undefined) return "";
       if (typeof val === "number") return Number.isFinite(val) ? String(val) : "";
       let s = String(val);
-      const isPlainNumber = /^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(s.trim());
-      if (!isPlainNumber && /^[=+\-@\t\r]/.test(s.replace(/^ +/, ""))) {
+      const isPlainNumber = /^ *[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)? *$/.test(s);
+      if (!isPlainNumber && (/^[\t\r]/.test(s) || /^[=+\-@\t\r]/.test(s.replace(/^[ \n]+/, "")))) {
         s = "'" + s;
       }
       return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;

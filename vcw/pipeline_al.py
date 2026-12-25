@@ -1627,6 +1627,8 @@ def _select_homogeneous_orca_paths(
     """Select one QC-consistent (CPCM or COSMO) .orcacosmo path for every active solute and water."""
     if not solute_smiles or not water_orca_entries:
         return None, [], None
+    from vcw import stage2_solvation as s2
+
     pref = str(preferred_qc_level or "").strip().upper()
     candidate_levels = (pref,) if pref in {"CPCM", "COSMO"} else ("CPCM", "COSMO")
     for qc_lvl in candidate_levels:
@@ -1636,8 +1638,11 @@ def _select_homogeneous_orca_paths(
         sol_paths: list[Path] = []
         all_ok = True
         for smi in solute_smiles:
-            entries = orca_profiles.get(smi) or orca_profiles.get(_canonical_solute_smiles(smi)) or ()
-            hit = next((e for e in entries if str(e.get("qc_level") or "").upper() == qc_lvl), None)
+            can_s = _canonical_solute_smiles(smi) or smi
+            entries = orca_profiles.get(smi) or orca_profiles.get(can_s)
+            if not entries:
+                entries = s2._lookup_orca_entries(orca_profiles, can_s, Chem.MolFromSmiles(can_s))
+            hit = next((e for e in (entries or ()) if str(e.get("qc_level") or "").upper() == qc_lvl), None)
             if hit is None:
                 all_ok = False
                 break
@@ -1873,12 +1878,35 @@ def _batch_opencosmors_excess_gibbs_253k(
         if qc_lvl is not None and sol_paths and wat_path is not None:
             grouped.setdefault(qc_lvl, []).append((pos_idx, sol_paths, wat_path, x_arr))
 
+    from vcw import stage2_solvation as s2
+
     cosmors_cls, param_fn = orca_engine
     results: dict[int, float] = {}
     for _qc_lvl, items in grouped.items():
+        uncached_items: list[tuple[int, list[Path], Path, np.ndarray]] = []
+        for item in items:
+            pos_idx, sol_paths, wat_path, x_arr = item
+            all_paths = (*sol_paths, wat_path)
+            sigs = tuple(s2._orca_file_sig(p) for p in all_paths)
+            ck = (
+                (id(cosmors_cls), id(param_fn), sigs, tuple(round(float(x), 8) for x in x_arr), 253.15)
+                if all(s is not None for s in sigs)
+                else None
+            )
+            cached_lng = s2._OPENCOSMORS_MULTI_CACHE.get(ck) if ck is not None else None
+            if cached_lng is not None:
+                ge_val = float(np.dot(x_arr, cached_lng))
+                if math.isfinite(ge_val):
+                    results[pos_idx] = round(ge_val, 4)
+            else:
+                uncached_items.append(item)
+
+        if not uncached_items:
+            continue
+
         unique_paths: list[Path] = []
         path_to_idx: dict[str, int] = {}
-        for _, sol_paths, wat_path, _ in items:
+        for _, sol_paths, wat_path, _ in uncached_items:
             for p in (*sol_paths, wat_path):
                 key = str(p)
                 if key not in path_to_idx:
@@ -1892,7 +1920,7 @@ def _batch_opencosmors_excess_gibbs_253k(
                 for p in unique_paths:
                     crs.add_molecule([str(p)])
                 padded_xs: list[np.ndarray] = []
-                for _, sol_paths, wat_path, x_arr in items:
+                for _, sol_paths, wat_path, x_arr in uncached_items:
                     x_pad = np.zeros(n_mol, dtype=float)
                     for comp_i, p in enumerate((*sol_paths, wat_path)):
                         x_pad[path_to_idx[str(p)]] += float(x_arr[comp_i])
@@ -1900,21 +1928,31 @@ def _batch_opencosmors_excess_gibbs_253k(
                     crs.add_job(x_pad, 253.15, refst="pure_component")
                 out = crs.calculate()
             lng_mat = np.asarray(out["tot"]["lng"], dtype=float)
-            for job_i, (pos_idx, _, _, _) in enumerate(items):
+            for job_i, (pos_idx, sol_paths, wat_path, x_arr) in enumerate(uncached_items):
                 xp = padded_xs[job_i]
                 nz = xp > 0.0
                 if not np.any(nz):
                     continue
-                ge_val = float(np.dot(xp[nz], lng_mat[job_i, nz]))
+                comp_lng = np.array(
+                    [float(lng_mat[job_i, path_to_idx[str(p)]]) for p in (*sol_paths, wat_path)],
+                    dtype=float,
+                )
+                if not np.all(np.isfinite(comp_lng)):
+                    continue
+                ge_val = float(np.dot(x_arr, comp_lng))
                 if math.isfinite(ge_val):
                     results[pos_idx] = round(ge_val, 4)
+                    sigs = tuple(s2._orca_file_sig(p) for p in (*sol_paths, wat_path))
+                    if all(s is not None for s in sigs):
+                        ck = (id(cosmors_cls), id(param_fn), sigs, tuple(round(float(x), 8) for x in x_arr), 253.15)
+                        if len(s2._OPENCOSMORS_MULTI_CACHE) >= s2._OPENCOSMORS_CACHE_MAX:
+                            s2._OPENCOSMORS_MULTI_CACHE.pop(next(iter(s2._OPENCOSMORS_MULTI_CACHE)))
+                        s2._OPENCOSMORS_MULTI_CACHE[ck] = comp_lng.copy()
         except Exception:
             # Fall back to single-well evaluation if a batch hits an unexpected profile issue
-            from vcw.stage2_solvation import _opencosmors_multicomponent_ln_gamma
-
-            for pos_idx, sol_paths, wat_path, x_arr in items:
+            for pos_idx, sol_paths, wat_path, x_arr in uncached_items:
                 try:
-                    lng_one = _opencosmors_multicomponent_ln_gamma(
+                    lng_one = s2._opencosmors_multicomponent_ln_gamma(
                         orca_engine, [*sol_paths, wat_path], x_arr, 253.15
                     )
                     ge_val = float(np.dot(x_arr, lng_one))

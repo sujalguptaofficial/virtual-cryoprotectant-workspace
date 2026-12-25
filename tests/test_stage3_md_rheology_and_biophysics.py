@@ -365,6 +365,7 @@ def test_kleinhans_2p_cell_osmotic_excursion_and_ud2017_inchikey_solvation(
     ud_dir = cosmo_sac.resolve_ud_sigma_dir(VT2005_SIBLING_DIR) if VT2005_SIBLING_DIR.is_dir() else None
     if ud_dir is not None:
         monkeypatch.setenv("VCW_VT2005_DIR", str(VT2005_SIBLING_DIR))
+        monkeypatch.setenv("VCW_ORCACOSMO_DIR", "off")
         s2_ud = evaluate_solvation_stage(
             [
                 {"catalog_id": "PC_018", "chemical_name": "Urea", "canonical_smiles": "NC(N)=O"},

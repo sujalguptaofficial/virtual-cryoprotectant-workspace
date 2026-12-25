@@ -796,10 +796,13 @@ def _probe_orcacosmo_status() -> dict[str, Any]:
     elif os.environ.get("VCW_DISABLE_ORCA_AUTODETECT") != "1":
         user_dir = Path.home() / ".vcw_local" / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
         sibling = WORKSPACE_ROOT.parent / "openCOSMO-RS_py" / "tests" / "COSMO_ORCA"
+        gen_dir = Path.home() / ".vcw_local" / "orca_generated_cache"
         if user_dir.is_dir() and any(user_dir.rglob("*.orcacosmo")):
             target_dir = user_dir.resolve()
         elif sibling.is_dir() and any(sibling.rglob("*.orcacosmo")):
             target_dir = sibling.resolve()
+        elif gen_dir.is_dir() and any(gen_dir.rglob("*.orcacosmo")):
+            target_dir = gen_dir.resolve()
 
     if target_dir is None:
         return {
@@ -911,7 +914,7 @@ def _sanitize_host_paths(raw_text: str) -> str:
     )
     cleaned = re.sub(r"/(?:Users|home)/[^\s:/'\"]+", "<user_home>", cleaned)
     cleaned = re.sub(r"/(?:private/)?var/folders/[^\s:'\"]+", "<temp_sandbox>", cleaned)
-    cleaned = re.sub(r"/(?:private/)?tmp/vcw_[^\s:'\"]+", "<temp_sandbox>", cleaned)
+    cleaned = re.sub(r"/(?:private/)?tmp/[^\s:'\"]+", "<temp_sandbox>", cleaned)
     return cleaned
 
 
@@ -1488,9 +1491,9 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                 payload.canonical_smiles,
             )
         except ValueError as exc:
-            raise VCWAPIError(422, "INVALID_SOLUTE", str(exc)) from exc
+            raise VCWAPIError(422, "INVALID_SOLUTE", _sanitize_host_paths(str(exc))) from exc
         except RuntimeError as exc:
-            raise VCWAPIError(409, "ORCA_EXECUTION_FAILED", str(exc)) from exc
+            raise VCWAPIError(409, "ORCA_EXECUTION_FAILED", _sanitize_host_paths(str(exc))) from exc
 
     @app.post("/api/orca-job/start")
     async def pipeline_stage2_orca_job_start(

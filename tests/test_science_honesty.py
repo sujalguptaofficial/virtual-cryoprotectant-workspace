@@ -1694,6 +1694,267 @@ console.log("OK");
     assert cli_ver.get("/api/system/status").json()["version"] == "1.9.1"
 
 
+def test_round2_review_merge_partial_stereo_csv_nan_and_em_legend_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    import re
+    import subprocess
+    import numpy as np
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    from vcw import app as vcw_app
+    from vcw import stage2_solvation as s2
+    from vcw import stage3_gromacs as s3
+    from vcw.stage1_curation import _sanitize_csv_cell
+
+    def _write_synth_orca(dest: Path, smi: str, label: str, qc: str = "CPCM") -> None:
+        m = Chem.AddHs(Chem.MolFromSmiles(smi))
+        params = AllChem.ETKDGv3()
+        params.randomSeed = 42
+        assert AllChem.EmbedMolecule(m, params) == 0
+        AllChem.MMFFOptimizeMolecule(m, maxIters=200)
+        conf = m.GetConformer()
+        atom_lines = [
+            f"  {m.GetAtomWithIdx(i).GetSymbol()} {conf.GetAtomPosition(i).x:.6f} {conf.GetAtomPosition(i).y:.6f} {conf.GetAtomPosition(i).z:.6f}"
+            for i in range(m.GetNumAtoms())
+        ]
+        dest.write_text(
+            f"{label} : DFT_{qc}_BP86_def2-TZVP+def2-TZVPD_SP\n"
+            "#XYZ_FILE\n"
+            f"{m.GetNumAtoms()}\n"
+            "synthetic\n"
+            + "\n".join(atom_lines)
+            + "\n\nSURFACE POINTS (A.U.)\n"
+            "x y z area potential charge\n"
+            "---\n"
+            "0.0 0.0 0.0 1.0 0.0 0.0\n",
+            encoding="utf-8",
+        )
+
+    # 1. Local default mode merges DEFAULT_USER_ORCA_GENERATED_CACHE_DIR with non-empty DEFAULT_USER_ORCACOSMO_DIR
+    ref_dir = tmp_path / "ref_orca"
+    gen_dir = tmp_path / "gen_orca"
+    ref_dir.mkdir()
+    gen_dir.mkdir()
+    _write_synth_orca(ref_dir / "water.orcacosmo", "O", "ref_water", qc="CPCM")
+    _write_synth_orca(ref_dir / "acetamide_cosmo.orcacosmo", "CC(N)=O", "ref_acet", qc="COSMO")
+    _write_synth_orca(ref_dir / "h2o_cosmo.orcacosmo", "O", "ref_h2o_cosmo", qc="COSMO")
+    _write_synth_orca(gen_dir / "vcw_001_iazdpxiomuyvgz-uhfffaoysa-n_orca6_cpcm.orcacosmo", "CS(C)=O", "gen_dmso", qc="CPCM")
+    _write_synth_orca(gen_dir / "vcw_008_dlfvbjfmpxgrib-uhfffaoysa-n_orca6_cpcm.orcacosmo", "CC(N)=O", "gen_acet", qc="CPCM")
+    _write_synth_orca(gen_dir / "h2o_solvent_xlyofnoqvpjjnp-uhfffaoysa-n_orca6_cpcm.orcacosmo", "O", "gen_h2o", qc="CPCM")
+
+    with monkeypatch.context() as mp:
+        mp.delenv("VCW_ORCACOSMO_DIR", raising=False)
+        mp.delenv("VCW_DISABLE_ORCA_AUTODETECT", raising=False)
+        mp.setenv("VCW_VT2005_DIR", "off")
+        mp.setattr(s2, "DEFAULT_USER_ORCACOSMO_DIR", ref_dir)
+        mp.setattr(s2, "DEFAULT_SANDBOX_ORCACOSMO_DIR", tmp_path / "no_sb")
+        mp.setattr(s2, "DEFAULT_USER_ORCA_GENERATED_CACHE_DIR", gen_dir)
+
+        st_merged = s2.probe_orcacosmo_status()
+        assert st_merged["orcacosmo_available"] is True
+        assert {"O", "CC(N)=O", "CS(C)=O"} <= set(st_merged["available_smiles"])
+
+        used_paths: dict[str, str] = {}
+
+        def _fake_lng(_eng, sol_p, wat_p, temps, _x):
+            used_paths[Path(sol_p).name] = Path(wat_p).name
+            return {f"{float(t):.2f}": (-0.549 if "ref_acet" in Path(sol_p).read_text(encoding="utf-8") else -1.54) for t in temps}
+
+        mp.setattr(s2, "_load_opencosmors_engine", lambda: (object, lambda: None))
+        mp.setattr(s2, "_opencosmors_ln_gamma", _fake_lng)
+        mp.setattr(s2, "_opencosmors_multicomponent_ln_gamma", lambda _e, _p, _x, _t: np.array([-1.0, -0.5, -0.2]))
+        res_m = s2.evaluate_solvation_stage(
+            [
+                {"catalog_id": "D1", "chemical_name": "DMSO", "canonical_smiles": "CS(C)=O"},
+                {"catalog_id": "A1", "chemical_name": "Acetamide", "canonical_smiles": "CC(N)=O"},
+            ],
+            run_orca=False,
+        )
+        by_id = {r["catalog_id"]: r for r in res_m["records"]}
+        assert by_id["D1"]["status"] == "opencosmors_orca"
+        assert by_id["A1"]["status"] == "opencosmors_orca"
+        # Reference dir Acetamide (COSMO) takes precedence on run_orca=False while generated-cache DMSO resolves
+        assert by_id["A1"]["opencosmors"]["profile_source"] == "acetamide_cosmo.orcacosmo"
+        assert by_id["D1"]["opencosmors"]["profile_source"] == "vcw_001_iazdpxiomuyvgz-uhfffaoysa-n_orca6_cpcm.orcacosmo"
+
+    # Also verify live workstation local default mode merges both directories cleanly when both exist
+    if (
+        s2.DEFAULT_USER_ORCACOSMO_DIR.is_dir()
+        and s2.DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir()
+        and any(s2.DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.glob("*.orcacosmo"))
+    ):
+        with monkeypatch.context() as mp:
+            mp.delenv("VCW_ORCACOSMO_DIR", raising=False)
+            mp.delenv("VCW_DISABLE_ORCA_AUTODETECT", raising=False)
+            st_live = s2.probe_orcacosmo_status()
+            assert "CS(C)=O" in st_live["available_smiles"]
+            assert "CC(O)C(C)O" in st_live["available_smiles"]
+
+    # 2. Partially specified multi-stereocenter SMILES compatibility and cache round-trip
+    part_2s = "CC(O)[C@H](C)O"
+    part_2r = "CC(O)[C@@H](C)O"
+    part_2s_mol = Chem.MolFromSmiles(part_2s)
+    part_2s_ik = Chem.MolToInchiKey(part_2s_mol).lower()
+    assert s2._orca_geometry_matches_key("C[C@H](O)[C@H](C)O", part_2s_mol) is True
+    assert s2._orca_geometry_matches_key("C[C@H](O)[C@@H](C)O", part_2s_mol) is True
+    assert s2._orca_geometry_matches_key("C[C@@H](O)[C@@H](C)O", part_2s_mol) is False
+
+    part_dir = tmp_path / "part_stereo"
+    part_dir.mkdir()
+    _write_synth_orca(part_dir / "h2o_xlyofnoqvpjjnp-uhfffaoysa-n_orca6_cpcm.orcacosmo", "O", "h2o")
+    _write_synth_orca(part_dir / f"part_{part_2s_ik}_orca6_cpcm.orcacosmo", "C[C@H](O)[C@H](C)O", "part_2s")
+    scanned_part = s2._scan_orcacosmo_dir_entries(part_dir)
+    assert len(s2._lookup_orca_entries(scanned_part, part_2s, part_2s_mol)) == 1
+    assert len(s2._lookup_orca_entries(scanned_part, part_2r, Chem.MolFromSmiles(part_2r))) == 0
+    assert len(s2._lookup_orca_entries(scanned_part, "CC(O)C(C)O", Chem.MolFromSmiles("CC(O)C(C)O"))) == 0
+
+    # Uploaded flat multi-stereocenter profile discloses uploaded geometry (not ETKDGv3(seed=42))
+    with monkeypatch.context() as mp:
+        mp.setenv("VCW_VT2005_DIR", "off")
+        mp.setenv("VCW_ORCACOSMO_DIR", "off")
+        mp.setenv("VCW_DISABLE_ORCA_AUTODETECT", "1")
+        mp.setattr(s2, "_load_opencosmors_engine", lambda: (object, lambda: None))
+        mp.setattr(s2, "_opencosmors_ln_gamma", lambda _e, _s, _w, temps, _x: {f"{float(t):.2f}": 0.5 for t in temps})
+        up_h2o = (part_dir / "h2o_xlyofnoqvpjjnp-uhfffaoysa-n_orca6_cpcm.orcacosmo").read_text(encoding="utf-8")
+        up_bd = (part_dir / f"part_{part_2s_ik}_orca6_cpcm.orcacosmo").read_text(encoding="utf-8")
+        res_up_flat = s2.evaluate_solvation_stage(
+            [{"catalog_id": "BD_UP", "chemical_name": "2,3-Butanediol", "canonical_smiles": "CC(O)C(C)O"}],
+            uploaded_orcacosmo={"O": up_h2o, "CC(O)C(C)O": up_bd},
+        )
+        assert res_up_flat["records"][0]["status"] == "opencosmors_orca"
+        assert any("uploaded ORCA profile resolves 3D stereoisomer" in w for w in res_up_flat["warnings"])
+        assert not any("ETKDGv3(seed=42)" in w for w in res_up_flat["warnings"])
+
+    # 3. Leading control/newline CSV injection checks (JS buildTernaryCsv + Python _sanitize_csv_cell)
+    assert _sanitize_csv_cell("\n=CMD()") == "'\n=CMD()"
+    node_bin = shutil.which("node")
+    if node_bin:
+        app_js = (REPO_ROOT / "vcw" / "static" / "app.js").read_text(encoding="utf-8")
+        m_fn = re.search(r"function buildTernaryCsv\(rows\)\s*\{.*?\n  \}", app_js, flags=re.DOTALL)
+        assert m_fn is not None
+        node_probe = (
+            m_fn.group(0)
+            + """
+const rows = [{
+  cocktail_id: "T1",
+  penetrating_cpa_name: "\\t-123",
+  penetrating_cpa_smiles: "\\r+456",
+  penetrating_cpa_wt_pct: 30,
+  amide_modulator_name: "\\n=CMD()",
+  amide_modulator_smiles: "NC=O",
+  amide_modulator_wt_pct: 20,
+  water_wt_pct: 50,
+  ln_gamma_cpa_253k: -1.5,
+  ln_gamma_amide_253k: "-0.2",
+  synergy_delta_lng_cpa_253k: 0,
+  water_activity_253k: 0.5,
+  excess_gibbs_ge_rt_253k: -0.4,
+  status: "ok"
+}];
+const out = buildTernaryCsv(rows);
+if (!out.includes("'\\t-123")) throw new Error("tab-num not neutralized: " + out);
+if (!out.includes("'\\r+456")) throw new Error("cr-num not neutralized: " + out);
+if (!out.includes("'\\n=CMD()")) throw new Error("nl-eq not neutralized: " + out);
+if (!out.includes(",-1.5,-0.2,0,")) throw new Error("numbers altered: " + out);
+console.log("OK");
+"""
+        )
+        res_node = subprocess.run([node_bin, "-e", node_probe], capture_output=True, text=True, timeout=10, check=False)
+        assert res_node.returncode == 0, f"Node CSV control-char check failed: {res_node.stderr}"
+
+    # 4. Path scrubbing for arbitrary /tmp and /private/tmp paths + result["warnings"] sanitization
+    for raw_p in ("/tmp/pytest_foo/secret.orcacosmo", "/private/tmp/orca_999/run.inp"):
+        assert "/tmp/" not in vcw_app._sanitize_host_paths(f"err at {raw_p}")
+        assert "/tmp/" not in s2._sanitize_stage2_text(f"err at {raw_p}")
+
+    # 5. Non-finite openCOSMO-RS output (NaN) raises cleanly and isolates into Stage 2 warning with valid JSON
+    class _NanCRS:
+        def __init__(self, _par):
+            self._n = 0
+
+        def add_molecule(self, _paths):
+            pass
+
+        def add_job(self, _x, _t, refst="pure_component"):
+            self._n += 1
+
+        def calculate(self):
+            return {"tot": {"lng": np.full((max(1, self._n), 2), np.nan)}}
+
+    with monkeypatch.context() as mp:
+        mp.setenv("VCW_VT2005_DIR", "off")
+        mp.setenv("VCW_ORCACOSMO_DIR", str(gen_dir))
+        mp.setattr(s2, "_load_opencosmors_engine", lambda: (_NanCRS, lambda: None))
+        res_nan = s2.evaluate_solvation_stage(
+            [{"catalog_id": "D1", "chemical_name": "DMSO", "canonical_smiles": "CS(C)=O"}]
+        )
+        assert res_nan["records"][0]["status"] == "pending_external_qc"
+        assert any("Non-finite" in w for w in res_nan["warnings"])
+        json.dumps(res_nan, allow_nan=False)
+
+    # 6. Stage 3 EM legend fallback never misattributes Coul-SR:SOL-SOL / LJ-SR:SOL-SOL as solute-water energy
+    sol_only_xvg = (
+        '@ s0 legend "Potential"\n'
+        '@ s1 legend "Coul-SR:SOL-SOL"\n'
+        '@ s2 legend "LJ-SR:SOL-SOL"\n'
+        '    0.000000  -45000.0  -50000.0  8000.0\n'
+    )
+    dmso_prep = s3.prepare_3d_solvation_stage(
+        [{"catalog_id": "VCW_001", "chemical_name": "DMSO", "canonical_smiles": "CS(C)=O"}],
+        run_gmx_solvate=False,
+    )["records"][0]
+    dmso_syms = [a[0] for a in dmso_prep["viewer_3d"]["solute_atoms"]]
+    dmso_bonds = dmso_prep["viewer_3d"]["solute_bonds"]
+
+    class _FakeRun:
+        def __init__(self, stdout: str = "", stderr: str = "", returncode: int = 0) -> None:
+            self.stdout = stdout
+            self.stderr = stderr
+            self.returncode = returncode
+
+    def _fake_gmx_sol_only(cmd, cwd=None, **_kw):
+        subcmd = str(cmd[1])
+        cwd_p = Path(cwd)
+        if subcmd == "grompp":
+            (cwd_p / "em.tpr").write_text("tpr", encoding="utf-8")
+            return _FakeRun()
+        if subcmd == "mdrun":
+            (cwd_p / "em.gro").write_text(dmso_prep["gro_content"], encoding="utf-8")
+            (cwd_p / "em.edr").write_text("edr", encoding="utf-8")
+            (cwd_p / "em.log").write_text("Steepest Descents converged in 5 steps\n", encoding="utf-8")
+            return _FakeRun(stderr="Steepest Descents converged in 5 steps")
+        if subcmd == "energy":
+            (cwd_p / "em_terms.xvg").write_text(sol_only_xvg, encoding="utf-8")
+            return _FakeRun()
+        return _FakeRun()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(s3.subprocess, "run", _fake_gmx_sol_only)
+        em_sol = s3._run_gmx_em_and_interaction(
+            gmx_bin="/usr/bin/gmx",
+            gro_filename=dmso_prep["gro_filename"],
+            gro_content=dmso_prep["gro_content"],
+            itp_filename=dmso_prep["itp_filename"],
+            itp_content=dmso_prep["itp_content"],
+            top_filename=dmso_prep["top_filename"],
+            top_content=dmso_prep["top_content"],
+            res_name="VCW00",
+            n_solute_atoms=dmso_prep["atom_count_with_h"],
+            symbols=dmso_syms,
+            solute_bonds=dmso_bonds,
+            box_nm=3.0,
+            solvate_log="solvate ok",
+        )
+    assert em_sol["gmx_em_potential_kj_mol"] == -45000.0
+    assert em_sol["gmx_solute_water_coul_kj_mol"] is None
+    assert em_sol["gmx_solute_water_lj_kj_mol"] is None
+    assert em_sol["gmx_solute_water_interaction_kj_mol"] is None
+
+
+
 
 
 

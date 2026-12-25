@@ -1314,6 +1314,7 @@ def _run_gmx_em_and_interaction(
                 coul_alt = f"Coul-SR:SOL-{res_name}"
                 lj_key = f"LJ-SR:{res_name}-SOL"
                 lj_alt = f"LJ-SR:SOL-{res_name}"
+                res_low = res_name.lower()
                 if "Potential" in xvg_map:
                     pot_kj = round(float(xvg_map["Potential"]), 2)
                 if coul_key in xvg_map:
@@ -1322,7 +1323,8 @@ def _run_gmx_em_and_interaction(
                     coul_kj = round(float(xvg_map[coul_alt]), 2)
                 else:
                     for lg_k, lg_v in xvg_map.items():
-                        if lg_k.lower().startswith("coul-sr:"):
+                        lg_low = lg_k.lower()
+                        if lg_low.startswith("coul-sr:") and res_low in lg_low and "sol" in lg_low:
                             coul_kj = round(float(lg_v), 2)
                             break
                 if lj_key in xvg_map:
@@ -1331,7 +1333,8 @@ def _run_gmx_em_and_interaction(
                     lj_kj = round(float(xvg_map[lj_alt]), 2)
                 else:
                     for lg_k, lg_v in xvg_map.items():
-                        if lg_k.lower().startswith("lj-sr:"):
+                        lg_low = lg_k.lower()
+                        if lg_low.startswith("lj-sr:") and res_low in lg_low and "sol" in lg_low:
                             lj_kj = round(float(lg_v), 2)
                             break
 
