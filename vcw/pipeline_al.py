@@ -1109,14 +1109,50 @@ def _normalize_lngamma_entry(raw_entry: Any) -> dict[str, Any]:
     return {src_str: (float(val), src_str)}
 
 
+def _select_plate_preferred_engine(
+    palette_smiles: set[str],
+    lngamma_map: Mapping[str, Any],
+) -> str | None:
+    """Lock a 96-well plate to one uniform-QC openCOSMO-RS engine when COSMO-SAC is incomplete.
+
+    When COSMO-SAC misses >= 1 active candidate in the palette (for example, ORCA-only disaccharides
+    or trisaccharides) AND a single uniform-QC openCOSMO-RS level (CPCM or COSMO, already verified
+    with matching water in Stage 2) covers 100% of the active candidate palette, using
+    opencosmors_orca across all 96 wells eliminates cross-engine b_solv jumps between sugar-free and
+    sugar-containing wells. Otherwise return None to keep standard per-well fallback.
+    """
+    active_canon = sorted({_canonical_solute_smiles(s) for s in palette_smiles if s})
+    if not active_canon:
+        return None
+    entries: list[dict[str, Any]] = []
+    for smi in active_canon:
+        raw_ent = lngamma_map.get(smi)
+        if raw_ent is None:
+            return None
+        entries.append(_normalize_lngamma_entry(raw_ent))
+    if all("cosmo_sac" in ent for ent in entries):
+        return None
+    if all("opencosmors_orca" in ent for ent in entries):
+        raw_qcs = [str(ent.get("opencosmors_qc_level") or "").strip().upper() for ent in entries]
+        known_qcs = {q for q in raw_qcs if q in {"CPCM", "COSMO"}}
+        has_unknown_qc = any(q not in {"CPCM", "COSMO"} for q in raw_qcs)
+        if len(known_qcs) == 1 and not has_unknown_qc:
+            return "opencosmors_orca"
+    return None
+
+
 def _mixture_solute_ln_gamma_253k(
     row: Mapping[str, Any],
     lngamma_map: Mapping[str, Any],
+    preferred_engine: str | None = None,
 ) -> tuple[float | None, str | None]:
     """Compute solute-mole-weighted ln(gamma, 253.15 K) using one homogeneous thermodynamic engine.
 
-    Prefers COSMO-SAC (VT-2005 / UD-2017) when every active solute has a COSMO-SAC profile; otherwise falls
-    back to openCOSMO-RS (ORCA) when every active solute shares a QC-consistent (CPCM or COSMO) profile.
+    By default prefers COSMO-SAC (VT-2005 / UD-2017) when every active solute has a COSMO-SAC profile,
+    otherwise falls back to openCOSMO-RS (ORCA) when every active solute shares a QC-consistent
+    (CPCM or COSMO) profile. When preferred_engine == 'opencosmors_orca' (plate-wide uniform ORCA
+    coverage on a mixed palette), evaluates QC-consistent openCOSMO-RS first so every well on the
+    plate shares one thermodynamic scale.
     """
     slots = (
         ("penetrating_cpa_smiles", "penetrating_cpa_pct"),
@@ -1146,24 +1182,35 @@ def _mixture_solute_ln_gamma_253k(
     if not active_entries or moles_sum <= 1e-12:
         return None, None
 
-    # 1. Prefer homogeneous COSMO-SAC across all active solutes
-    if all("cosmo_sac" in ent for _, ent in active_entries):
-        weighted_lng = sum(m * float(ent["cosmo_sac"][0]) for m, ent in active_entries)
-        sources = {str(ent["cosmo_sac"][1]) for _, ent in active_entries}
-        source_tag = "cosmo_sac_ud2017" if "cosmo_sac_ud2017" in sources else "cosmo_sac_vt2005"
-        return round(weighted_lng / moles_sum, 4), source_tag
+    def _eval_cosmo_sac() -> tuple[float | None, str | None]:
+        if all("cosmo_sac" in ent for _, ent in active_entries):
+            weighted_lng = sum(m * float(ent["cosmo_sac"][0]) for m, ent in active_entries)
+            sources = {str(ent["cosmo_sac"][1]) for _, ent in active_entries}
+            source_tag = "cosmo_sac_ud2017" if "cosmo_sac_ud2017" in sources else "cosmo_sac_vt2005"
+            return round(weighted_lng / moles_sum, 4), source_tag
+        return None, None
 
-    # 2. Fall back to homogeneous QC-consistent openCOSMO-RS across all active solutes
-    if all("opencosmors_orca" in ent for _, ent in active_entries):
-        raw_qcs = [str(ent.get("opencosmors_qc_level") or "").strip().upper() for _, ent in active_entries]
-        known_qcs = {q for q in raw_qcs if q in {"CPCM", "COSMO"}}
-        has_unknown_qc = any(q not in {"CPCM", "COSMO"} for q in raw_qcs)
-        if len(known_qcs) > 1 or (known_qcs and has_unknown_qc):
-            return None, None
-        weighted_lng = sum(m * float(ent["opencosmors_orca"][0]) for m, ent in active_entries)
-        return round(weighted_lng / moles_sum, 4), "opencosmors_orca"
+    def _eval_opencosmors() -> tuple[float | None, str | None]:
+        if all("opencosmors_orca" in ent for _, ent in active_entries):
+            raw_qcs = [str(ent.get("opencosmors_qc_level") or "").strip().upper() for _, ent in active_entries]
+            known_qcs = {q for q in raw_qcs if q in {"CPCM", "COSMO"}}
+            has_unknown_qc = any(q not in {"CPCM", "COSMO"} for q in raw_qcs)
+            if len(known_qcs) > 1 or (known_qcs and has_unknown_qc):
+                return None, None
+            weighted_lng = sum(m * float(ent["opencosmors_orca"][0]) for m, ent in active_entries)
+            return round(weighted_lng / moles_sum, 4), "opencosmors_orca"
+        return None, None
 
-    return None, None
+    if preferred_engine == "opencosmors_orca":
+        orca_res = _eval_opencosmors()
+        if orca_res[0] is not None:
+            return orca_res
+        return _eval_cosmo_sac()
+
+    sac_res = _eval_cosmo_sac()
+    if sac_res[0] is not None:
+        return sac_res
+    return _eval_opencosmors()
 
 
 # Log-linear ordinary least-squares fits to the 22 published CWR rows of Hopkins, Badeau, Warkentin,
@@ -2289,7 +2336,10 @@ def run_active_learning_plate(
         if smi
     }
     lngamma_map = _build_solute_lngamma_map(palette_smiles, solvation_records, cas_by_smiles=cas_by_smiles)
-    pool_lngamma_eval = [_mixture_solute_ln_gamma_253k(r, lngamma_map) for r in pool_rows]
+    plate_preferred_engine = _select_plate_preferred_engine(palette_smiles, lngamma_map)
+    pool_lngamma_eval = [
+        _mixture_solute_ln_gamma_253k(r, lngamma_map, preferred_engine=plate_preferred_engine) for r in pool_rows
+    ]
     pool_lng253 = [val for val, _ in pool_lngamma_eval]
     pool_lng_src = [src for _, src in pool_lngamma_eval]
     solvation_bonus = np.array(
@@ -3046,8 +3096,28 @@ def score_custom_formulation(
         std_glass_val = float(np.std(glass_preds))
 
     active_smiles = {s for s in (pen_smi, am_smi, sug_smi) if s}
-    lngamma_map = _build_solute_lngamma_map(active_smiles, solvation_records, cas_by_smiles=cas_by_smiles)
-    lng_253_val, lng_253_src = _mixture_solute_ln_gamma_253k(custom_row, lngamma_map)
+    plate_palette_smiles: set[str] = set()
+    if candidates:
+        c_pen, c_am, c_sug = _extract_solute_palettes(candidates)
+        plate_palette_smiles = {
+            smi
+            for group in (c_pen, c_am, c_sug)
+            for _nm, smi in group
+            if smi
+        }
+    lngamma_map = _build_solute_lngamma_map(
+        active_smiles | plate_palette_smiles,
+        solvation_records,
+        cas_by_smiles=cas_by_smiles,
+    )
+    plate_preferred_engine = (
+        _select_plate_preferred_engine(plate_palette_smiles, lngamma_map) if plate_palette_smiles else None
+    )
+    lng_253_val, lng_253_src = _mixture_solute_ln_gamma_253k(
+        custom_row,
+        lngamma_map,
+        preferred_engine=plate_preferred_engine,
+    )
     solv_bonus = float(np.clip(-0.042 * lng_253_val, -0.025, 0.068)) if lng_253_val is not None else 0.0
 
     cwr_est, devit_risk, cwr_note = estimate_critical_warming_rate(custom_row)

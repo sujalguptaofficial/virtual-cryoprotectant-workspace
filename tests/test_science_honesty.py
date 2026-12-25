@@ -1954,6 +1954,110 @@ console.log("OK");
     assert em_sol["gmx_solute_water_interaction_kj_mol"] is None
 
 
+def test_stage2_butane23diol_diastereomer_blocking_end_to_end_and_plate_wide_engine_homogeneity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify end-to-end evaluate_solvation_stage() blocks chiral 2,3-butanediol from meso VT-2005 #569,
+    and verify run_active_learning_plate() locks to homogeneous openCOSMO-RS when COSMO-SAC misses a palette solute."""
+    from vcw.pipeline_al import KNOWN_SOLUTE_SMILES, run_active_learning_plate, score_custom_formulation
+
+    if VT2005_SIBLING_DIR.is_dir():
+        monkeypatch.setenv("VCW_VT2005_DIR", str(VT2005_SIBLING_DIR))
+        monkeypatch.setenv("VCW_ORCACOSMO_DIR", "")
+        monkeypatch.setenv("VCW_DISABLE_ORCA_AUTODETECT", "1")
+
+        res = evaluate_solvation_stage(
+            [
+                {"catalog_id": "BD_FLAT", "chemical_name": "2,3-Butanediol (flat)", "canonical_smiles": "CC(O)C(C)O", "cas_number": "513-85-9"},
+                {"catalog_id": "BD_MESO", "chemical_name": "meso-2,3-Butanediol", "canonical_smiles": "C[C@H](O)[C@@H](C)O", "cas_number": "5341-95-7"},
+                {"catalog_id": "BD_RR", "chemical_name": "(2R,3R)-2,3-Butanediol", "canonical_smiles": "C[C@@H](O)[C@@H](C)O", "cas_number": "24347-58-8"},
+                {"catalog_id": "BD_SS", "chemical_name": "(2S,3S)-2,3-Butanediol", "canonical_smiles": "C[C@H](O)[C@H](C)O", "cas_number": "19132-06-0"},
+                {"catalog_id": "BD_SS_SPOOF", "chemical_name": "(2S,3S) with meso CAS", "canonical_smiles": "C[C@H](O)[C@H](C)O", "cas_number": "6982-25-8"},
+            ],
+            temps_k=[298.15, 253.15],
+        )
+        by_id = {r["catalog_id"]: r for r in res["records"]}
+        assert by_id["BD_FLAT"]["status"] == "cosmo_sac_vt2005"
+        assert by_id["BD_MESO"]["status"] == "cosmo_sac_vt2005"
+        assert by_id["BD_FLAT"]["cosmo_sac_ln_gamma_253k"] == by_id["BD_MESO"]["cosmo_sac_ln_gamma_253k"]
+        for chiral_id in ("BD_RR", "BD_SS", "BD_SS_SPOOF"):
+            assert by_id[chiral_id]["status"] == "pending_external_qc"
+            assert by_id[chiral_id]["cosmo_sac_ln_gamma_253k"] is None
+            assert by_id[chiral_id]["ln_gamma_253k"] is None
+
+    # Plate-wide engine homogeneity: COSMO-SAC misses Trehalose, while uniform CPCM openCOSMO-RS covers 100% of palette
+    tre_smi = KNOWN_SOLUTE_SMILES["trehalose"]
+    cands_mixed = [
+        {"catalog_id": "P1", "chemical_name": "Dimethyl sulfoxide", "canonical_smiles": "CS(C)=O", "cryo_role": "penetrating_solute"},
+        {"catalog_id": "P2", "chemical_name": "Ethylene glycol", "canonical_smiles": "OCCO", "cryo_role": "penetrating_solute"},
+        {"catalog_id": "A1", "chemical_name": "Formamide", "canonical_smiles": "NC=O", "cryo_role": "penetrating_solute"},
+        {"catalog_id": "S1", "chemical_name": "D-(+)-Trehalose", "canonical_smiles": tre_smi, "cryo_role": "extracellular_protectant"},
+    ]
+    s2_uniform_orca = [
+        {
+            "canonical_smiles": "CS(C)=O",
+            "cosmo_sac_ln_gamma_253k": -1.802,
+            "opencosmors_ln_gamma_253k": -2.721,
+            "provenance": "cosmo_sac_vt2005",
+            "opencosmors": {"available": True, "qc_level": "CPCM"},
+        },
+        {
+            "canonical_smiles": "OCCO",
+            "cosmo_sac_ln_gamma_253k": 0.145,
+            "opencosmors_ln_gamma_253k": 0.093,
+            "provenance": "cosmo_sac_vt2005",
+            "opencosmors": {"available": True, "qc_level": "CPCM"},
+        },
+        {
+            "canonical_smiles": "NC=O",
+            "cosmo_sac_ln_gamma_253k": -0.233,
+            "opencosmors_ln_gamma_253k": -0.171,
+            "provenance": "cosmo_sac_vt2005",
+            "opencosmors": {"available": True, "qc_level": "CPCM"},
+        },
+        {
+            "canonical_smiles": tre_smi,
+            "cosmo_sac_ln_gamma_253k": None,
+            "opencosmors_ln_gamma_253k": -0.266,
+            "provenance": "opencosmors_orca",
+            "opencosmors": {"available": True, "qc_level": "CPCM"},
+        },
+    ]
+    plate_hom = run_active_learning_plate(candidates=cands_mixed, solvation_records=s2_uniform_orca)
+    assert len(plate_hom["wells"]) == 96
+    assert all(w["solute_ln_gamma_source"] == "opencosmors_orca" for w in plate_hom["wells"])
+    sugar_free_dmso = [
+        w for w in plate_hom["wells"]
+        if w["penetrating_cpa_smiles"] == "CS(C)=O" and w["amide_modulator_pct"] == 0.0 and w["extracellular_sugar_pct"] == 0.0
+    ]
+    assert sugar_free_dmso and all(abs(float(w["solute_ln_gamma_253k"]) - (-2.721)) < 1e-3 for w in sugar_free_dmso)
+
+    # Custom scoring with the same plate candidates matches plate_hom homogeneously
+    custom_dmso = score_custom_formulation(
+        penetrating_cpa_name="Dimethyl sulfoxide",
+        penetrating_cpa_smiles="CS(C)=O",
+        penetrating_cpa_pct=40.0,
+        water_pct=60.0,
+        candidates=cands_mixed,
+        solvation_records=s2_uniform_orca,
+    )["well"]
+    assert custom_dmso["solute_ln_gamma_source"] == "opencosmors_orca"
+    assert abs(float(custom_dmso["solute_ln_gamma_253k"]) - (-2.721)) < 1e-3
+
+    # When ORCA misses one palette solute (or mixes QC levels), per-well fallback is preserved
+    s2_partial_orca = [
+        {**s2_uniform_orca[0]},
+        {**s2_uniform_orca[1], "opencosmors_ln_gamma_253k": None, "opencosmors": {"available": False}},
+        {**s2_uniform_orca[2]},
+        {**s2_uniform_orca[3]},
+    ]
+    plate_partial = run_active_learning_plate(candidates=cands_mixed, solvation_records=s2_partial_orca)
+    sources_partial = {w["solute_ln_gamma_source"] for w in plate_partial["wells"]}
+    assert "cosmo_sac_vt2005" in sources_partial
+    assert "opencosmors_orca" in sources_partial
+
+
+
 
 
 

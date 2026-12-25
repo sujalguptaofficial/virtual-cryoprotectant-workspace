@@ -749,17 +749,21 @@ def _find_orca_executable() -> str | None:
             home_dir / "miniconda3" / "bin" / "orca",
         ]
     )
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
     for search_root in (Path("/Applications"), Path("/opt"), home_dir / "Library", home_dir / ".vcw_local", home_dir, home_dir / "Downloads"):
         if search_root.is_dir():
             for app_orca in sorted(search_root.glob("ORCA*"), reverse=True) + sorted(search_root.glob("orca*"), reverse=True):
                 if app_orca.is_dir():
-                    candidates.extend([app_orca / "orca", app_orca / "bin" / "orca"])
+                    for cand in (app_orca / "orca", app_orca / "bin" / "orca"):
+                        if cand.is_file():
+                            return str(cand)
     for win_root in _windows_install_roots(home_dir):
         for win_orca in sorted(win_root.glob("ORCA*"), reverse=True) + sorted(win_root.glob("orca*"), reverse=True):
-            candidates.extend([win_orca / "orca.exe", win_orca / "bin" / "orca.exe"])
-    for cand in candidates:
-        if cand.is_file():
-            return str(cand)
+            for cand in (win_orca / "orca.exe", win_orca / "bin" / "orca.exe"):
+                if cand.is_file():
+                    return str(cand)
     return None
 
 

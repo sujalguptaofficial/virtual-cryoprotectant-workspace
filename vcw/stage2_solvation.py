@@ -136,11 +136,16 @@ def _find_orca_binary() -> str | None:
             home / "miniconda3" / "bin" / "orca",
         ]
     )
+    for path in candidates:
+        if path.is_file():
+            return str(path)
     for search_root in (Path("/Applications"), Path("/opt"), home / "Library", home / ".vcw_local", home, home / "Downloads"):
         if search_root.is_dir():
             for orca_dir in sorted(search_root.glob("ORCA*"), reverse=True) + sorted(search_root.glob("orca*"), reverse=True):
                 if orca_dir.is_dir():
-                    candidates.extend([orca_dir / "orca", orca_dir / "bin" / "orca"])
+                    for candidate in (orca_dir / "orca", orca_dir / "bin" / "orca"):
+                        if candidate.is_file():
+                            return str(candidate)
     win_roots: list[Path] = []
     for env_key in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
         env_val = os.environ.get(env_key, "").strip()
@@ -158,10 +163,9 @@ def _find_orca_binary() -> str | None:
         if r_key not in seen_roots and win_root.is_dir():
             seen_roots.add(r_key)
             for win_orca in sorted(win_root.glob("ORCA*"), reverse=True) + sorted(win_root.glob("orca*"), reverse=True):
-                candidates.extend([win_orca / "orca.exe", win_orca / "bin" / "orca.exe"])
-    for path in candidates:
-        if path.is_file():
-            return str(path)
+                for candidate in (win_orca / "orca.exe", win_orca / "bin" / "orca.exe"):
+                    if candidate.is_file():
+                        return str(candidate)
     return None
 
 

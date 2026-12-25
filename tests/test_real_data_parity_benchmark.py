@@ -56,11 +56,12 @@ def test_pubchem_benchmark_stage1_exact_parity_and_electrophile_quarantine(
     if VT2005_SIBLING_DIR.is_dir():
         from vcw import cosmo_sac
 
-        # Achiral 513-85-9 and enantiomeric (2R,3R)/(2S,3S) resolve to VT2005-0569, while diastereomeric meso does not
-        assert cosmo_sac.profile_for_smiles("C[C@@H](O)[C@@H](C)O", VT2005_SIBLING_DIR) is not None
-        assert cosmo_sac.profile_for_smiles("C[C@H](O)[C@H](C)O", VT2005_SIBLING_DIR) is not None
+        # VT2005-0569 (569.car) is physically (2R,3S) meso-butane-2,3-diol (OWBTYPJTUOEWEK-ZXZARUISSA-N):
+        # meso (5341-95-7) and stereo-unspecified flat PC_004 (513-85-9) resolve, while chiral (2R,3R)/(2S,3S) are blocked.
+        assert cosmo_sac.profile_for_smiles("C[C@@H](O)[C@@H](C)O", VT2005_SIBLING_DIR) is None
+        assert cosmo_sac.profile_for_smiles("C[C@H](O)[C@H](C)O", VT2005_SIBLING_DIR, cas_hint="19132-06-0") is None
         assert cosmo_sac.profile_for_smiles("CC(O)C(C)O", VT2005_SIBLING_DIR, cas_hint="513-85-9") is not None
-        assert cosmo_sac.profile_for_smiles("C[C@H](O)[C@@H](C)O", VT2005_SIBLING_DIR, cas_hint="5341-95-7") is None
+        assert cosmo_sac.profile_for_smiles("C[C@H](O)[C@@H](C)O", VT2005_SIBLING_DIR, cas_hint="5341-95-7") is not None
 
     # Verify dipolar DMSO C[S+](C)[O-] normalizes to CS(C)=O and deduplicates against PC_001
     assert cands_by_id["PC_001"]["canonical_smiles"] == "CS(C)=O"

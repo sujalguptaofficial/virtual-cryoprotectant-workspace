@@ -59,9 +59,11 @@ SMILES_TO_CAS: dict[str, str] = {
     "CC(O)CO": "57-55-6",
     "OCCCO": "504-63-2",
     "OCC(O)CO": "56-81-5",
+    # VT-2005 #569 (CAS 6982-25-8) DMol3 coordinates (569.car) are (2R,3S) meso-butane-2,3-diol
+    # (OWBTYPJTUOEWEK-ZXZARUISSA-N). Map meso and stereo-unspecified PC_004 (flat CC(O)C(C)O, CAS 513-85-9)
+    # here while blocking chiral (2R,3R) and (2S,3S) diastereomers from matching meso #569.
     "CC(O)C(C)O": "6982-25-8",
-    "C[C@@H](O)[C@@H](C)O": "6982-25-8",
-    "C[C@H](O)[C@H](C)O": "6982-25-8",
+    "C[C@H](O)[C@@H](C)O": "6982-25-8",
     "CCC(O)CO": "584-03-2",
     "CC(O)CCO": "107-88-0",
     "OCCCCO": "110-63-4",
@@ -105,7 +107,7 @@ SMILES_TO_CAS: dict[str, str] = {
 }
 CAS_SYNONYM_TO_VT2005: dict[str, str] = {
     "513-85-9": "6982-25-8",
-    "19132-06-0": "6982-25-8",
+    "5341-95-7": "6982-25-8",
 }
 CAS_TO_SMILES: dict[str, str] = {}
 for _smi_key, _cas_val in SMILES_TO_CAS.items():
