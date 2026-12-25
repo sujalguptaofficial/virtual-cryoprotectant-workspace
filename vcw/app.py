@@ -928,7 +928,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
     server_boot_id = uuid.uuid4().hex[:16]
     app = FastAPI(
         title="Virtual Cryoprotectant Workspace",
-        version="1.9.1",
+        version="1.9.2",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -1212,7 +1212,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             "status": "ok",
             "server_boot_id": server_boot_id,
             "product": "Virtual Cryoprotectant Workspace",
-            "version": "1.9.1",
+            "version": "1.9.2",
             "license": "AGPL-3.0-only",
             "author": "Sujal Gupta",
             "contact_email": AUTHOR_EMAIL,

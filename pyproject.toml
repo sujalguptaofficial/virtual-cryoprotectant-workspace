@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "virtual-cryoprotectant-workspace"
-version = "1.9.1"
+version = "1.9.2"
 description = "Computational chemistry, continuum solvation, 3D hydration, and active-learning microplate formulation workbench for cryoprotectant discovery."
 readme = "README.md"
 requires-python = ">=3.11"

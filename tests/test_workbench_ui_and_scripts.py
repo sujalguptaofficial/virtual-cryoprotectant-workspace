@@ -80,7 +80,7 @@ def test_open_ui_zero_login_gate_and_stage2_engine_header() -> None:
     assert 'id="code-drawer-content"' in html_text
 
     uv_lock_text = (REPO_ROOT / "uv.lock").read_text(encoding="utf-8")
-    assert 'name = "virtual-cryoprotectant-workspace"\nversion = "1.9.1"' in uv_lock_text
+    assert 'name = "virtual-cryoprotectant-workspace"\nversion = "1.9.2"' in uv_lock_text
     assert 'id="btn-animate-plate"' in html_text
     assert 'id="stage4-recipes-tbody"' in html_text
     assert 'id="pred-lngamma"' in html_text

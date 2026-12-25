@@ -4,7 +4,7 @@
 # This module is an independent Python implementation of the COSMO-SAC model
 # (Lin and Sandler, Ind. Eng. Chem. Res. 2002, 41, 899-913) with the parameter
 # set of the VT-2005 sigma-profile database (Mullins, Oldland, Liu, Wang,
-# Sandler, Chen and Satyro, Ind. Eng. Chem. Res. 2006, 45, 4389-4415).
+# Sandler, Chen, Zwolak, and Seavey, Ind. Eng. Chem. Res. 2006, 45, 4389-4415).
 #
 # Equations and constants follow the NIST COSMO-SAC reference code
 # (COSMO-PurePython.ipynb and include/COSMO_SAC/COSMO.hpp, class COSMO1) by

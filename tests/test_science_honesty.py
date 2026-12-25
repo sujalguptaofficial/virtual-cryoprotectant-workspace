@@ -1683,15 +1683,15 @@ console.log("OK");
         res_node = subprocess.run([node_bin, "-e", node_probe], capture_output=True, text=True, timeout=10, check=False)
         assert res_node.returncode == 0, f"Node buildTernaryCsv check failed: {res_node.stderr}"
 
-    # 11. Version 1.9.1 consistency across package, pyproject, CITATION.cff, uv.lock, and API
-    assert vcw.__version__ == "1.9.1"
-    assert 'version = "1.9.1"' in (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    # 11. Version 1.9.2 consistency across package, pyproject, CITATION.cff, uv.lock, and API
+    assert vcw.__version__ == "1.9.2"
+    assert 'version = "1.9.2"' in (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     cff_now = (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8")
-    assert 'version: "1.9.1"' in cff_now
+    assert 'version: "1.9.2"' in cff_now
     assert 'date-released: "2026-12-25"' in cff_now
     ctx_ver = make_isolated_app(tmp_path, monkeypatch, subdir="r2_ver")
     cli_ver = TestClient(ctx_ver.app, base_url="http://127.0.0.1:8765")
-    assert cli_ver.get("/api/system/status").json()["version"] == "1.9.1"
+    assert cli_ver.get("/api/system/status").json()["version"] == "1.9.2"
 
 
 def test_orca_cache_merge_partial_stereo_csv_nan_and_em_legend_guards(

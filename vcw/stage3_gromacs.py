@@ -71,7 +71,7 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         40.10,
         -118.0,
         1.38,
-        "CRC Handbook; George et al., J. Chem. Eng. Data 2003 (Tg: unreferenced empirical Gordon-Taylor default)",
+        "CRC Handbook; George & Sastry, J. Chem. Eng. Data 2003 (Tg: unreferenced empirical Gordon-Taylor default)",
     ),
     "OCC(O)CO": (
         "liquid",
@@ -122,7 +122,7 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         54.00,
         -109.0,
         1.50,
-        "Wowk & Fahy, Cryobiology 2002 (3-methoxy-1,2-propanediol; Tg: unreferenced empirical Gordon-Taylor default)",
+        "Wowk et al., Cryobiology 1999 (3-methoxy-1,2-propanediol; Tg: unreferenced empirical Gordon-Taylor default)",
     ),
     "OCCOCCO": ("liquid", 30.20, 3.10, 4.55, 30.20, -116.0, 1.36, "CRC Handbook (Tg: unreferenced empirical Gordon-Taylor default)"),
     "OCCOCCOCCO": ("liquid", 39.10, 3.50, 5.30, 39.10, -111.0, 1.44, "CRC Handbook (Tg: unreferenced empirical Gordon-Taylor default)"),
@@ -173,7 +173,7 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         1800.0,
         -3.0,
         3.10,
-        "Angell, Chem. Rev. 2002; Roe & Labuza 2005 (D-sorbitol)",
+        "Angell, Chem. Rev. 2002 (D-sorbitol)",
     ),
     "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O": (
         "crystalline_solid",
@@ -203,7 +203,7 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         14000.0,
         104.0,
         5.55,
-        "Saleki-Gerhardt & Zografi, Pharm. Res. 1994 (D-raffinose)",
+        "Saleki-Gerhardt et al., J. Pharm. Sci. 1995 (D-raffinose)",
     ),
 }
 

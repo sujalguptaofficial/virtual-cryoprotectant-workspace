@@ -68,7 +68,7 @@ Optional external tools (not bundled and not redistributed)
 
 - VT-2005 and UD-2017 sigma profile databases (Mullins et al., Ind. Eng.
   Chem. Res. 2006, 45, 4389, https://doi.org/10.1021/ie060370h; Fingerhut et
-  al., Ind. Eng. Chem. Res. 2017, 56, 9860,
+  al., Ind. Eng. Chem. Res. 2017, 56, 9868-9884,
   https://doi.org/10.1021/acs.iecr.7b01360). The NIST COSMOSAC repository
   states that its profiles/VT2005 and profiles/UD files are covered by
   licenses less permissive than the NIST code license, limited to academic,
