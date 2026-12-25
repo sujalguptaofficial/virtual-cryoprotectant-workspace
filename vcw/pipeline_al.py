@@ -13,6 +13,8 @@ from __future__ import annotations
 import csv
 import io
 import math
+import os
+import warnings
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -77,7 +79,7 @@ KNOWN_SOLUTE_SMILES: dict[str, str] = {
     "urea": "NC(N)=O",
     "trehalose": "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
     "d-(+)-trehalose": "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
-    "sucrose": "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
+    "sucrose": "OC[C@H]1O[C@@](CO)(O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@@H](O)[C@@H]1O",
     "d-sorbitol": "OC[C@@H](O)[C@@H](O)[C@H](O)[C@@H](O)CO",
     "sorbitol": "OC[C@@H](O)[C@@H](O)[C@H](O)[C@@H](O)CO",
     "d-raffinose": "OC[C@H]1O[C@H](OC[C@H]2O[C@H](O[C@]3(CO)O[C@H](CO)[C@@H](O)[C@@H]3O)[C@H](O)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@H]1O",
@@ -930,120 +932,232 @@ def _cooling_rate_feature(rows: Sequence[dict[str, Any]]) -> np.ndarray | None:
     return np.array(rates, dtype=float).reshape(-1, 1)
 
 
+def _canonical_solute_smiles(raw_smiles: str) -> str:
+    """Return dipolar-normalized canonical RDKit SMILES for consistent cross-stage keying."""
+    from vcw.stage1_curation import normalize_dipolar_sulfoxides
+
+    clean = str(raw_smiles or "").strip()
+    if not clean:
+        return ""
+    mol = Chem.MolFromSmiles(clean)
+    if mol is None or mol.GetNumAtoms() == 0:
+        return clean
+    mol = normalize_dipolar_sulfoxides(mol)
+    return Chem.MolToSmiles(mol, canonical=True)
+
+
 def _verified_vt_profile(
     smiles: str,
     vt_dir: Path | None,
     cas_by_smiles: Mapping[str, str] | None = None,
 ) -> cosmo_sac.SigmaProfile | None:
-    """Resolve a NIST VT-2005 (or sibling UD-2017 InChIKey) profile by SMILES or formula-verified CAS hint."""
+    """Resolve a NIST VT-2005 (or sibling UD-2017 InChIKey) profile with Stage 2 stereo-safe rules."""
+    from vcw.stage1_curation import normalize_dipolar_sulfoxides
+    from vcw.stage2_solvation import _ud_stereo_lookup_flags
+
     if vt_dir is None or not smiles:
         return None
-    cas_hint = (cas_by_smiles or {}).get(smiles)
-    prof = cosmo_sac.profile_for_smiles(smiles, vt_dir, cas_hint=cas_hint)
-    if prof is not None and smiles not in cosmo_sac.SMILES_TO_CAS and prof.formula:
-        mol = Chem.MolFromSmiles(smiles)
-        if mol is None:
-            return None
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None or mol.GetNumAtoms() == 0:
+        return None
+    mol = normalize_dipolar_sulfoxides(mol)
+    can_smi = Chem.MolToSmiles(mol, canonical=True)
+    cas_hint = (cas_by_smiles or {}).get(can_smi) or (cas_by_smiles or {}).get(smiles)
+
+    prof = cosmo_sac.profile_for_smiles(can_smi, vt_dir, cas_hint=cas_hint)
+    if prof is not None and can_smi not in cosmo_sac.SMILES_TO_CAS and prof.formula:
         mol_formula = rdMolDescriptors.CalcMolFormula(mol).upper()
         vt_base = prof.formula.split("-", 1)[0].upper()
         if mol_formula != vt_base:
-            return None
+            prof = None
     if prof is None:
-        mol = Chem.MolFromSmiles(smiles)
-        if mol is not None:
-            inchikey = Chem.MolToInchiKey(mol)
-            if inchikey:
-                prof = cosmo_sac.ud_profile_for_inchikey(
-                    inchikey,
-                    vt2005_dir=vt_dir,
-                    cas_hint=str(cas_hint or ""),
-                    formula_hint=rdMolDescriptors.CalcMolFormula(mol),
-                )
+        inchikey = Chem.MolToInchiKey(mol)
+        if inchikey:
+            enant_ik, allow_flat_ud = _ud_stereo_lookup_flags(mol)
+            prof = cosmo_sac.ud_profile_for_inchikey(
+                inchikey,
+                vt2005_dir=vt_dir,
+                cas_hint=str(cas_hint or ""),
+                formula_hint=rdMolDescriptors.CalcMolFormula(mol),
+                enantiomer_inchikey=enant_ik,
+                allow_flat_fallback=allow_flat_ud,
+            )
     return prof
+
+
+def _extract_orca_qc_level_from_record(rec: Mapping[str, Any]) -> str:
+    """Read QC level (CPCM vs COSMO) from a Stage 2 solvation record when present."""
+    ocrs_sub = rec.get("opencosmors")
+    if isinstance(ocrs_sub, Mapping):
+        raw_qc = str(ocrs_sub.get("qc_level") or "").strip().upper()
+        if raw_qc in {"CPCM", "COSMO"}:
+            return raw_qc
+        raw_model = str(ocrs_sub.get("model") or "").upper()
+        if "CPCM" in raw_model:
+            return "CPCM"
+        if "COSMO" in raw_model:
+            return "COSMO"
+    raw_eng = str(rec.get("ln_gamma_engine") or "").upper()
+    if "CPCM" in raw_eng:
+        return "CPCM"
+    if "(COSMO)" in raw_eng:
+        return "COSMO"
+    return ""
 
 
 def _build_solute_lngamma_map(
     solute_smiles_set: set[str],
     solvation_records: Sequence[Mapping[str, Any]] | None = None,
     cas_by_smiles: Mapping[str, str] | None = None,
-) -> dict[str, tuple[float, str]]:
-    """Map canonical SMILES to verified Stage 2 ln(gamma, 253.15 K) and provenance without synthetic fallbacks."""
-    verified: dict[str, tuple[float, str]] = {}
+) -> dict[str, dict[str, Any]]:
+    """Map canonical SMILES to all verified Stage 2 ln(gamma, 253.15 K) engines without synthetic fallbacks.
+
+    Preserves both COSMO-SAC (VT-2005 / UD-2017) and openCOSMO-RS (ORCA) values when available on the
+    same solute so multi-solute recipes containing an ORCA-only solute (e.g. Trehalose, Sucrose, Raffinose,
+    or 3-Methoxy-1,2-propanediol) can still evaluate a homogeneous QC-consistent openCOSMO-RS mixture.
+    """
+    verified: dict[str, dict[str, Any]] = {}
+    stage2_seen_smiles: set[str] = set()
     if solvation_records:
         for rec in solvation_records:
             raw_smi = str(rec.get("canonical_smiles") or rec.get("smiles") or "").strip()
             if not raw_smi:
                 continue
-            mol = Chem.MolFromSmiles(raw_smi)
-            can_smi = Chem.MolToSmiles(mol, canonical=True) if mol is not None else raw_smi
+            can_smi = _canonical_solute_smiles(raw_smi)
+            stage2_seen_smiles.add(can_smi)
             crs_val = rec.get("opencosmors_ln_gamma_253k")
             sac_val = rec.get("cosmo_sac_ln_gamma_253k")
             head_val = rec.get("ln_gamma_253k")
             prov = str(rec.get("provenance") or rec.get("status") or "")
             prof_src = str(rec.get("profile_source") or "").lower()
+            sac_sub = rec.get("cosmo_sac")
+            sac_sub_eng = str(sac_sub.get("engine") or "") if isinstance(sac_sub, Mapping) else ""
+            sac_sub_src = str(sac_sub.get("profile_source") or "").lower() if isinstance(sac_sub, Mapping) else ""
+
+            entry = verified.setdefault(can_smi, {})
             if sac_val is not None and math.isfinite(float(sac_val)):
-                sac_prov = (
-                    "cosmo_sac_ud2017"
-                    if (prov == "cosmo_sac_ud2017" or "ud-2017" in prof_src)
-                    else "cosmo_sac_vt2005"
+                is_ud = (
+                    sac_sub_eng == "cosmo_sac_ud2017"
+                    or prov == "cosmo_sac_ud2017"
+                    or "ud-2017" in prof_src
+                    or "ud-2017" in sac_sub_src
                 )
-                verified[can_smi] = (float(sac_val), sac_prov)
-            elif crs_val is not None and math.isfinite(float(crs_val)):
-                verified[can_smi] = (float(crs_val), "opencosmors_orca")
-            elif (
-                head_val is not None
+                sac_prov = "cosmo_sac_ud2017" if is_ud else "cosmo_sac_vt2005"
+                entry["cosmo_sac"] = (float(sac_val), sac_prov)
+            if crs_val is not None and math.isfinite(float(crs_val)):
+                entry["opencosmors_orca"] = (float(crs_val), "opencosmors_orca")
+                qc_lvl = _extract_orca_qc_level_from_record(rec)
+                if qc_lvl:
+                    entry["opencosmors_qc_level"] = qc_lvl
+            if (
+                "cosmo_sac" not in entry
+                and "opencosmors_orca" not in entry
+                and head_val is not None
                 and math.isfinite(float(head_val))
                 and prov in {"opencosmors_orca", "cosmo_sac_vt2005", "cosmo_sac_ud2017"}
             ):
-                verified[can_smi] = (float(head_val), prov)
+                if prov == "opencosmors_orca":
+                    entry["opencosmors_orca"] = (float(head_val), "opencosmors_orca")
+                    qc_lvl = _extract_orca_qc_level_from_record(rec)
+                    if qc_lvl:
+                        entry["opencosmors_qc_level"] = qc_lvl
+                else:
+                    entry["cosmo_sac"] = (float(head_val), prov)
+            if not entry:
+                verified.pop(can_smi, None)
 
-    # Supplement with local VT-2005 / UD-2017 COSMO-SAC at 253.15 K (x = 0.20) when available on disk
+    # Supplement solutes absent from Stage 2 records with local VT-2005 / UD-2017 COSMO-SAC at 253.15 K (x = 0.20)
     vt_dir = cosmo_sac.resolve_vt2005_dir()
     water_prof = cosmo_sac.profile_for_smiles("O", vt_dir) if vt_dir is not None else None
     if vt_dir is not None and water_prof is not None:
-        for smi in sorted(solute_smiles_set):
-            if not smi or smi in verified:
+        for raw_smi in sorted(solute_smiles_set):
+            if not raw_smi:
                 continue
-            prof = _verified_vt_profile(smi, vt_dir, cas_by_smiles)
+            can_smi = _canonical_solute_smiles(raw_smi)
+            if can_smi in stage2_seen_smiles or "cosmo_sac" in verified.get(can_smi, {}):
+                continue
+            prof = _verified_vt_profile(can_smi, vt_dir, cas_by_smiles)
             if prof is not None:
                 lng_253 = float(cosmo_sac.ln_gamma(253.15, [0.20, 0.80], [prof, water_prof])[0])
-                disk_prov = "cosmo_sac_ud2017" if getattr(prof, "database", "vt2005") == "ud2017" else "cosmo_sac_vt2005"
-                verified[smi] = (round(lng_253, 6), disk_prov)
+                disk_prov = (
+                    "cosmo_sac_ud2017"
+                    if getattr(prof, "database", "vt2005") == "ud_2017"
+                    else "cosmo_sac_vt2005"
+                )
+                verified.setdefault(can_smi, {})["cosmo_sac"] = (round(lng_253, 6), disk_prov)
     return verified
+
+
+def _normalize_lngamma_entry(raw_entry: Any) -> dict[str, Any]:
+    """Normalize either a multi-engine dict or a legacy (val, provenance) tuple into a uniform engine map."""
+    if isinstance(raw_entry, Mapping):
+        return dict(raw_entry)
+    val, src = raw_entry
+    src_str = str(src)
+    if src_str.startswith("cosmo_sac"):
+        return {"cosmo_sac": (float(val), src_str)}
+    if src_str == "opencosmors_orca":
+        return {"opencosmors_orca": (float(val), "opencosmors_orca")}
+    return {src_str: (float(val), src_str)}
 
 
 def _mixture_solute_ln_gamma_253k(
     row: Mapping[str, Any],
-    lngamma_map: Mapping[str, tuple[float, str]],
+    lngamma_map: Mapping[str, Any],
 ) -> tuple[float | None, str | None]:
-    """Compute solute-mole-weighted ln(gamma, 253.15 K) when every active solute shares a single thermodynamic engine."""
+    """Compute solute-mole-weighted ln(gamma, 253.15 K) using one homogeneous thermodynamic engine.
+
+    Prefers COSMO-SAC (VT-2005 / UD-2017) when every active solute has a COSMO-SAC profile; otherwise falls
+    back to openCOSMO-RS (ORCA) when every active solute shares a QC-consistent (CPCM or COSMO) profile.
+    """
     slots = (
         ("penetrating_cpa_smiles", "penetrating_cpa_pct"),
         ("amide_modulator_smiles", "amide_modulator_pct"),
         ("extracellular_sugar_smiles", "extracellular_sugar_pct"),
     )
+    active_entries: list[tuple[float, dict[str, Any]]] = []
     moles_sum = 0.0
-    weighted_lng = 0.0
-    sources: set[str] = set()
-    engine_families: set[str] = set()
     for smi_col, pct_col in slots:
         pct = float(row.get(pct_col) or 0.0)
         if pct <= 1e-6:
             continue
         smi = str(row.get(smi_col) or "").strip()
-        if not smi or smi not in lngamma_map:
+        if not smi:
+            return None, None
+        raw_entry = lngamma_map.get(smi)
+        if raw_entry is None:
+            can_smi = _canonical_solute_smiles(smi)
+            raw_entry = lngamma_map.get(can_smi)
+        if raw_entry is None:
             return None, None
         mw = max(_solute_descriptors(smi)[0], 1.0)
         mol_proxy = pct / mw
-        lng_val, src = lngamma_map[smi]
         moles_sum += mol_proxy
-        weighted_lng += mol_proxy * lng_val
-        sources.add(src)
-        engine_families.add("cosmo_sac" if src.startswith("cosmo_sac") else src)
-    if moles_sum <= 1e-12 or len(engine_families) > 1:
+        active_entries.append((mol_proxy, _normalize_lngamma_entry(raw_entry)))
+
+    if not active_entries or moles_sum <= 1e-12:
         return None, None
-    source_tag = next(iter(sources)) if len(sources) == 1 else "cosmo_sac_vt2005"
-    return round(weighted_lng / moles_sum, 4), source_tag
+
+    # 1. Prefer homogeneous COSMO-SAC across all active solutes
+    if all("cosmo_sac" in ent for _, ent in active_entries):
+        weighted_lng = sum(m * float(ent["cosmo_sac"][0]) for m, ent in active_entries)
+        sources = {str(ent["cosmo_sac"][1]) for _, ent in active_entries}
+        source_tag = "cosmo_sac_ud2017" if "cosmo_sac_ud2017" in sources else "cosmo_sac_vt2005"
+        return round(weighted_lng / moles_sum, 4), source_tag
+
+    # 2. Fall back to homogeneous QC-consistent openCOSMO-RS across all active solutes
+    if all("opencosmors_orca" in ent for _, ent in active_entries):
+        qc_levels = {
+            str(ent.get("opencosmors_qc_level") or "").upper()
+            for _, ent in active_entries
+            if str(ent.get("opencosmors_qc_level") or "").upper() in {"CPCM", "COSMO"}
+        }
+        if len(qc_levels) > 1:
+            return None, None
+        weighted_lng = sum(m * float(ent["opencosmors_orca"][0]) for m, ent in active_entries)
+        return round(weighted_lng / moles_sum, 4), "opencosmors_orca"
+
+    return None, None
 
 
 # Log-linear ordinary least-squares fits to the 22 published CWR rows of Hopkins, Badeau, Warkentin,
@@ -1062,11 +1176,22 @@ _HOPKINS_FIT_RANGE_WT: dict[str, tuple[float, float]] = {
     "OCC(O)CO": (40.0, 54.0),
     "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O": (58.0, 64.0),
 }
+# Canonical-SMILES lookup mirrors so both raw CSV SMILES and RDKit canonical SMILES (e.g. Sucrose) resolve identically
+_HOPKINS_CWR_PARAMS_CANON: dict[str, tuple[float, float]] = {}
+_HOPKINS_FIT_RANGE_CANON: dict[str, tuple[float, float]] = {}
+for _hk_raw, _hk_val in _HOPKINS_2012_CWR_PARAMS.items():
+    _HOPKINS_CWR_PARAMS_CANON[_hk_raw] = _hk_val
+    _HOPKINS_FIT_RANGE_CANON[_hk_raw] = _HOPKINS_FIT_RANGE_WT[_hk_raw]
+    _hk_can = _canonical_solute_smiles(_hk_raw)
+    if _hk_can:
+        _HOPKINS_CWR_PARAMS_CANON[_hk_can] = _hk_val
+        _HOPKINS_FIT_RANGE_CANON[_hk_can] = _HOPKINS_FIT_RANGE_WT[_hk_raw]
 
 
-# Illustrative reference-cell membrane solute permeabilities Ps (cm/min at 22-25 C; uncited per-entry estimates)
-# and pure-component densities (kg/L) for the Kleinhans (Cryobiology 1998, 37:271-289) Two-Parameter (2P)
-# coupled water + CPA transport ODEs. Permeability in this model is determined from molecular structure (independent of recipe slot).
+# Illustrative generic mammalian reference-cell solute permeabilities Ps (cm/min at 22-25 C; empirical model
+# reference set, not fitted to a specific cell line) and pure-component densities (kg/L) for the Kleinhans
+# (Cryobiology 1998, 37:271-289) Two-Parameter (2P) coupled water + CPA transport ODEs. Membrane permeability
+# is determined from molecular structure (independent of recipe slot).
 _RAW_MEMBRANE_PS_AND_DENSITY: dict[str, tuple[float, float]] = {
     "NC=O": (5.2e-3, 1.133),
     "CNC=O": (4.8e-3, 1.003),
@@ -1137,10 +1262,11 @@ def _step_kleinhans_2p_stage(
     duration_s: float = 180.0,
     dt_s: float = 0.02,
 ) -> tuple[float, list[float], float, float]:
-    """Integrate nondilute Kleinhans (1998) 2P water + multi-solute molal ODEs via an implicit backward-Euler/exponential split scheme (dt=0.02 s).
+    """Integrate nondilute Kleinhans (Cryobiology 1998, 37:271-289) 2P water + multi-solute molal ODEs via an implicit backward-Euler/exponential split scheme (dt=0.02 s).
 
-    Uses illustrative reference-cell parameters (uncited): V0 = 1800 um^3, Vb = 0.30*V0, Vw0 = 1260 um^3,
-    A = 715.75 um^2, Lp = 0.65 um/(min*atm), R*T = 24.465 L*atm/mol, M_iso = 0.290 Osm/kg H2O.
+    Uses an illustrative generic mammalian reference cell (not cell-line specific; substitute measured parameters
+    before wet-lab protocol design): V0 = 1800 um^3, Vb = 0.30*V0, Vw0 = 1260 um^3, A = 715.75 um^2,
+    Lp = 0.65 um/(min*atm), R*T = 24.465 L*atm/mol, M_iso = 0.290 Osm/kg H2O.
     Verified within 0.0002 V0 of scipy.integrate.solve_ivp(method='Radau') on 40 wt% DMSO 1-step loading.
     """
     kw_per_s = (0.65 * 715.75 * 24.465 / 1260.0) / 60.0
@@ -1217,10 +1343,11 @@ def _step_kleinhans_2p_stage(
 
 
 def simulate_cell_osmotic_excursion(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Simulate 1-step, 2-step, and 3-step CPA loading plus sucrose-buffered washout via nondilute Kleinhans (1998) 2P ODEs.
+    """Simulate 1-step, 2-step, and 3-step CPA loading plus sucrose-buffered washout via nondilute Kleinhans (Cryobiology 1998, 37:271-289) 2P ODEs.
 
-    Uses illustrative reference-cell parameters (uncited: Lp=0.65, Ps table, 0.58/0.55/1.35 V0 bounds,
-    4.0/7.5 mol/kg molality cutoffs); permeability is determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2).
+    Uses an illustrative generic mammalian reference cell (Lp=0.65 um/(min*atm), empirical Ps table,
+    0.58/0.55/1.35 V0 shrink/swell bounds, 4.0/7.5 mol/kg molality tiers; not fitted to a specific cell line);
+    membrane permeability is determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2).
     """
     water_pct = max(float(row.get("water_pct") or 0.0), 1.0)
     slots = (
@@ -1316,8 +1443,8 @@ def simulate_cell_osmotic_excursion(row: Mapping[str, Any]) -> dict[str, Any]:
         w3, c3, vm, _ = _run_fraction_step(w3, c3, frac, 0.0, 150.0)
         vmin3 = min(vmin3, vm)
 
-    # Illustrative reference-cell tolerance limits (uncited): 4.0 / 7.5 mol/kg penetrating molality
-    # and 0.58 / 0.55 / 1.35 V0 shrink/swell bounds.
+    # Illustrative generic mammalian reference-cell tolerance bounds (not cell-line specific):
+    # 4.0 / 7.5 mol/kg penetrating molality tiers and 0.58 / 0.55 / 1.35 V0 shrink/swell bounds.
     if vmin1 >= 0.58 and pen_molality <= 4.0:
         rec_prot = "1-step"
         w_end, c_end, vmin_prot = w1, c1, vmin1
@@ -1388,16 +1515,14 @@ def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float | None
             continue
         smi_raw = str(row.get(smi_col) or "").strip()
         smi = smi_raw
-        if smi and smi not in _HOPKINS_2012_CWR_PARAMS:
-            mol_c = Chem.MolFromSmiles(smi)
-            if mol_c is not None:
-                smi = Chem.MolToSmiles(mol_c, canonical=True)
+        if smi and smi not in _HOPKINS_CWR_PARAMS_CANON:
+            smi = _canonical_solute_smiles(smi)
         tot_wt += pct
-        if smi not in _HOPKINS_2012_CWR_PARAMS:
+        if smi not in _HOPKINS_CWR_PARAMS_CANON:
             unfitted = True
             continue
-        ln_q0, alpha = _HOPKINS_2012_CWR_PARAMS[smi]
-        active_ranges.append(_HOPKINS_FIT_RANGE_WT[smi])
+        ln_q0, alpha = _HOPKINS_CWR_PARAMS_CANON[smi]
+        active_ranges.append(_HOPKINS_FIT_RANGE_CANON[smi])
         weighted_ln_q0 += pct * ln_q0
         weighted_alpha += pct * alpha
         mw = max(_solute_descriptors(smi)[0], 18.0)
@@ -1448,42 +1573,258 @@ def estimate_critical_warming_rate(row: Mapping[str, Any]) -> tuple[float | None
     return cwr_c_min, risk, note
 
 
-def _mixture_excess_gibbs_253k(
-    row: Mapping[str, Any],
-    vt_dir: Path | None,
-    water_prof: cosmo_sac.SigmaProfile | None,
-    cas_by_smiles: Mapping[str, str] | None = None,
-) -> float | None:
-    """Compute exact multi-component COSMO-SAC G^E/RT at 253.15 K when all active solutes have VT-2005 profiles."""
-    if vt_dir is None or water_prof is None:
-        return None
+def _load_stage4_orca_context(
+    solvation_records: Sequence[Mapping[str, Any]] | None = None,
+) -> tuple[tuple[Any, Any] | None, dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Load openCOSMO-RS engine and disk .orcacosmo entries (including local ORCA cache when Stage 2 solved ORCA)."""
+    from vcw import stage2_solvation as s2
+
+    engine = s2._load_opencosmors_engine()
+    if engine is None:
+        return None, {}, []
+
+    orca_profiles: dict[str, list[dict[str, Any]]] = {}
+    env_dir = s2.resolve_orcacosmo_dir()
+    if env_dir is not None:
+        orca_profiles = s2._scan_orcacosmo_dir_entries(env_dir)
+
+    has_stage2_orca = bool(
+        solvation_records
+        and any(
+            rec.get("opencosmors_ln_gamma_253k") is not None
+            or str(rec.get("provenance") or rec.get("status") or "") == "opencosmors_orca"
+            for rec in solvation_records
+        )
+    )
+    use_gen_cache = bool(
+        has_stage2_orca
+        and os.environ.get("VCW_ORCACOSMO_DIR") is None
+        and os.environ.get("VCW_DISABLE_ORCA_AUTODETECT") != "1"
+        and s2.DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir()
+    )
+    if use_gen_cache:
+        for gen_smi, gen_entries in s2._scan_orcacosmo_dir_entries(s2.DEFAULT_USER_ORCA_GENERATED_CACHE_DIR).items():
+            if gen_smi not in orca_profiles:
+                orca_profiles[gen_smi] = list(gen_entries)
+            else:
+                orca_profiles[gen_smi].extend(gen_entries)
+                orca_profiles[gen_smi].sort(key=s2._orca_entry_sort_key)
+
+    return engine, orca_profiles, list(orca_profiles.get("O", []))
+
+
+def _select_homogeneous_orca_paths(
+    solute_smiles: Sequence[str],
+    orca_profiles: Mapping[str, Sequence[Mapping[str, Any]]],
+    water_orca_entries: Sequence[Mapping[str, Any]],
+    preferred_qc_level: str | None = None,
+) -> tuple[str | None, list[Path], Path | None]:
+    """Select one QC-consistent (CPCM or COSMO) .orcacosmo path for every active solute and water."""
+    if not solute_smiles or not water_orca_entries:
+        return None, [], None
+    pref = str(preferred_qc_level or "").strip().upper()
+    candidate_levels = (pref,) if pref in {"CPCM", "COSMO"} else ("CPCM", "COSMO")
+    for qc_lvl in candidate_levels:
+        wat_match = next((e for e in water_orca_entries if str(e.get("qc_level") or "").upper() == qc_lvl), None)
+        if wat_match is None:
+            continue
+        sol_paths: list[Path] = []
+        all_ok = True
+        for smi in solute_smiles:
+            entries = orca_profiles.get(smi) or orca_profiles.get(_canonical_solute_smiles(smi)) or ()
+            hit = next((e for e in entries if str(e.get("qc_level") or "").upper() == qc_lvl), None)
+            if hit is None:
+                all_ok = False
+                break
+            sol_paths.append(Path(hit["path"]))
+        if all_ok:
+            return qc_lvl, sol_paths, Path(wat_match["path"])
+    return None, [], None
+
+
+def _active_mixture_solutes_and_x(row: Mapping[str, Any]) -> tuple[list[str], np.ndarray] | None:
+    """Return canonical active solute SMILES and full [solutes..., water] mole fraction vector."""
     slots = (
         ("penetrating_cpa_smiles", "penetrating_cpa_pct"),
         ("amide_modulator_smiles", "amide_modulator_pct"),
         ("extracellular_sugar_smiles", "extracellular_sugar_pct"),
     )
-    profs: list[cosmo_sac.SigmaProfile] = []
-    moles: list[float] = []
+    active_smiles: list[str] = []
+    moles_by_smi: dict[str, float] = {}
     for smi_col, pct_col in slots:
         pct = float(row.get(pct_col) or 0.0)
         if pct <= 1e-6:
             continue
-        smi = str(row.get(smi_col) or "").strip()
-        prof = _verified_vt_profile(smi, vt_dir, cas_by_smiles)
-        if prof is None:
+        smi = _canonical_solute_smiles(str(row.get(smi_col) or ""))
+        if not smi:
             return None
         mw = max(_solute_descriptors(smi)[0], 18.0)
-        profs.append(prof)
-        moles.append(pct / mw)
-    if not profs:
+        if smi not in moles_by_smi:
+            active_smiles.append(smi)
+            moles_by_smi[smi] = pct / mw
+        else:
+            moles_by_smi[smi] += pct / mw
+    if not active_smiles:
         return None
+    moles = [moles_by_smi[s] for s in active_smiles]
     water_pct = max(float(row.get("water_pct") or 0.0), 0.1)
-    profs.append(water_prof)
     moles.append(water_pct / 18.01528)
     x_arr = np.array(moles, dtype=float)
     x_arr /= float(x_arr.sum())
-    lng_arr = cosmo_sac.ln_gamma(253.15, x_arr, profs)
-    return round(float(np.dot(x_arr, lng_arr)), 4)
+    return active_smiles, x_arr
+
+
+def _preferred_orca_qc_for_row(
+    row: Mapping[str, Any],
+    lngamma_map: Mapping[str, Any] | None,
+) -> str | None:
+    """Infer a consistent openCOSMO-RS QC level (CPCM vs COSMO) from Stage 2 records for active solutes."""
+    if not lngamma_map:
+        return None
+    qcs: set[str] = set()
+    for smi_col, pct_col in (
+        ("penetrating_cpa_smiles", "penetrating_cpa_pct"),
+        ("amide_modulator_smiles", "amide_modulator_pct"),
+        ("extracellular_sugar_smiles", "extracellular_sugar_pct"),
+    ):
+        if float(row.get(pct_col) or 0.0) <= 1e-6:
+            continue
+        smi = str(row.get(smi_col) or "").strip()
+        raw = lngamma_map.get(smi) or lngamma_map.get(_canonical_solute_smiles(smi))
+        if isinstance(raw, Mapping):
+            ql = str(raw.get("opencosmors_qc_level") or "").upper()
+            if ql in {"CPCM", "COSMO"}:
+                qcs.add(ql)
+    return next(iter(qcs)) if len(qcs) == 1 else None
+
+
+def _mixture_excess_gibbs_253k(
+    row: Mapping[str, Any],
+    vt_dir: Path | None,
+    water_prof: cosmo_sac.SigmaProfile | None,
+    cas_by_smiles: Mapping[str, str] | None = None,
+    *,
+    orca_engine: tuple[Any, Any] | None = None,
+    orca_profiles: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    water_orca_entries: Sequence[Mapping[str, Any]] | None = None,
+    preferred_orca_qc_level: str | None = None,
+) -> float | None:
+    """Compute exact multi-component G^E/RT at 253.15 K via COSMO-SAC or QC-consistent openCOSMO-RS."""
+    parsed_mix = _active_mixture_solutes_and_x(row)
+    if parsed_mix is None:
+        return None
+    active_smiles, x_arr = parsed_mix
+
+    # 1. Exact COSMO-SAC multi-component G^E/RT when all active solutes have VT-2005 / UD-2017 profiles
+    if vt_dir is not None and water_prof is not None:
+        profs: list[cosmo_sac.SigmaProfile] = []
+        all_vt = True
+        for smi in active_smiles:
+            prof = _verified_vt_profile(smi, vt_dir, cas_by_smiles)
+            if prof is None:
+                all_vt = False
+                break
+            profs.append(prof)
+        if all_vt and profs:
+            profs.append(water_prof)
+            lng_arr = cosmo_sac.ln_gamma(253.15, x_arr, profs)
+            return round(float(np.dot(x_arr, lng_arr)), 4)
+
+    # 2. Exact openCOSMO-RS (openCOSMORS24a) multi-component G^E/RT when all active solutes + water share one QC level
+    if orca_engine is not None and orca_profiles and water_orca_entries:
+        from vcw.stage2_solvation import _opencosmors_multicomponent_ln_gamma
+
+        _qc_lvl, sol_paths, wat_path = _select_homogeneous_orca_paths(
+            active_smiles,
+            orca_profiles,
+            water_orca_entries,
+            preferred_qc_level=preferred_orca_qc_level,
+        )
+        if sol_paths and wat_path is not None:
+            try:
+                lng_arr = _opencosmors_multicomponent_ln_gamma(
+                    orca_engine, [*sol_paths, wat_path], x_arr, 253.15
+                )
+                val = float(np.dot(x_arr, lng_arr))
+                if math.isfinite(val):
+                    return round(val, 4)
+            except Exception:
+                return None
+
+    return None
+
+
+def _batch_opencosmors_excess_gibbs_253k(
+    jobs: Sequence[tuple[int, Mapping[str, Any], str | None]],
+    orca_engine: tuple[Any, Any] | None,
+    orca_profiles: Mapping[str, Sequence[Mapping[str, Any]]],
+    water_orca_entries: Sequence[Mapping[str, Any]],
+) -> dict[int, float]:
+    """Batch multi-component openCOSMORS24a G^E/RT calculations per QC level so each .orcacosmo file parses once."""
+    if not jobs or orca_engine is None or not orca_profiles or not water_orca_entries:
+        return {}
+
+    grouped: dict[str, list[tuple[int, list[Path], Path, np.ndarray]]] = {}
+    for pos_idx, row, pref_qc in jobs:
+        parsed_mix = _active_mixture_solutes_and_x(row)
+        if parsed_mix is None:
+            continue
+        active_smiles, x_arr = parsed_mix
+        qc_lvl, sol_paths, wat_path = _select_homogeneous_orca_paths(
+            active_smiles,
+            orca_profiles,
+            water_orca_entries,
+            preferred_qc_level=pref_qc,
+        )
+        if qc_lvl is not None and sol_paths and wat_path is not None:
+            grouped.setdefault(qc_lvl, []).append((pos_idx, sol_paths, wat_path, x_arr))
+
+    cosmors_cls, param_fn = orca_engine
+    results: dict[int, float] = {}
+    for _qc_lvl, items in grouped.items():
+        unique_paths: list[Path] = []
+        path_to_idx: dict[str, int] = {}
+        for _, sol_paths, wat_path, _ in items:
+            for p in (*sol_paths, wat_path):
+                key = str(p)
+                if key not in path_to_idx:
+                    path_to_idx[key] = len(unique_paths)
+                    unique_paths.append(p)
+        n_mol = len(unique_paths)
+        try:
+            crs = cosmors_cls(param_fn())
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                for p in unique_paths:
+                    crs.add_molecule([str(p)])
+                padded_xs: list[np.ndarray] = []
+                for _, sol_paths, wat_path, x_arr in items:
+                    x_pad = np.zeros(n_mol, dtype=float)
+                    for comp_i, p in enumerate((*sol_paths, wat_path)):
+                        x_pad[path_to_idx[str(p)]] += float(x_arr[comp_i])
+                    padded_xs.append(x_pad)
+                    crs.add_job(x_pad, 253.15, refst="pure_component")
+                out = crs.calculate()
+            lng_mat = np.asarray(out["tot"]["lng"], dtype=float)
+            for job_i, (pos_idx, _, _, _) in enumerate(items):
+                ge_val = float(np.dot(padded_xs[job_i], lng_mat[job_i]))
+                if math.isfinite(ge_val):
+                    results[pos_idx] = round(ge_val, 4)
+        except Exception:
+            # Fall back to single-well evaluation if a batch hits an unexpected profile issue
+            from vcw.stage2_solvation import _opencosmors_multicomponent_ln_gamma
+
+            for pos_idx, sol_paths, wat_path, x_arr in items:
+                try:
+                    lng_one = _opencosmors_multicomponent_ln_gamma(
+                        orca_engine, [*sol_paths, wat_path], x_arr, 253.15
+                    )
+                    ge_val = float(np.dot(x_arr, lng_one))
+                    if math.isfinite(ge_val):
+                        results[pos_idx] = round(ge_val, 4)
+                except Exception:
+                    continue
+    return results
 
 
 def _detect_bundled_upload_kind(csv_text: str | None) -> str | None:
@@ -1801,8 +2142,7 @@ def run_active_learning_plate(
             raw_smi = str(cand.get("canonical_smiles") or cand.get("smiles") or "").strip()
             raw_cas = str(cand.get("cas_number") or cand.get("cas") or "").strip()
             if raw_smi and raw_cas:
-                mol_c = Chem.MolFromSmiles(raw_smi)
-                can_c = Chem.MolToSmiles(mol_c, canonical=True) if mol_c is not None else raw_smi
+                can_c = _canonical_solute_smiles(raw_smi)
                 cas_by_smiles.setdefault(can_c, raw_cas)
 
     palette_smiles = {
@@ -2068,6 +2408,24 @@ def run_active_learning_plate(
     plate_rows_letters = "ABCDEFGH"
     vt_dir_for_plate = cosmo_sac.resolve_vt2005_dir()
     water_vt_for_plate = cosmo_sac.profile_for_smiles("O", vt_dir_for_plate) if vt_dir_for_plate is not None else None
+    ge_rt_by_pos: dict[int, float | None] = {}
+    orca_ge_jobs: list[tuple[int, Mapping[str, Any], str | None]] = []
+    for pos_idx, pool_i in enumerate(selected_indices):
+        base = pool_rows[pool_i]
+        well_lng_src = pool_lng_src[pool_i]
+        if well_lng_src == "opencosmors_orca":
+            ge_rt_by_pos[pos_idx] = None
+            orca_ge_jobs.append((pos_idx, base, _preferred_orca_qc_for_row(base, lngamma_map)))
+        else:
+            ge_rt_by_pos[pos_idx] = _mixture_excess_gibbs_253k(
+                base, vt_dir_for_plate, water_vt_for_plate, cas_by_smiles=cas_by_smiles
+            )
+    if orca_ge_jobs:
+        orca_eng, orca_profs, water_orca_list = _load_stage4_orca_context(solvation_records)
+        ge_rt_by_pos.update(
+            _batch_opencosmors_excess_gibbs_253k(orca_ge_jobs, orca_eng, orca_profs, water_orca_list)
+        )
+
     wells: list[dict[str, Any]] = []
     for pos_idx, pool_i in enumerate(selected_indices):
         row_letter = plate_rows_letters[pos_idx // 12]
@@ -2104,9 +2462,7 @@ def run_active_learning_plate(
             wat_pct,
         )
         cwr_est, devit_risk, cwr_note = pool_cwr_eval[pool_i]
-        ge_rt_val = _mixture_excess_gibbs_253k(
-            base, vt_dir_for_plate, water_vt_for_plate, cas_by_smiles=cas_by_smiles
-        )
+        ge_rt_val = ge_rt_by_pos.get(pos_idx)
 
         well_rec = PlateWellRecommendation(
             well_id=well_id,
@@ -2195,10 +2551,12 @@ def run_active_learning_plate(
         "domain_note",
         "data_origin",
     ]
+    from vcw.stage1_curation import _sanitize_csv_cell
+
     writer = csv.DictWriter(csv_buf, fieldnames=plate_fields, lineterminator="\n")
     writer.writeheader()
     for w in wells:
-        writer.writerow({k: w[k] for k in plate_fields})
+        writer.writerow({k: _sanitize_csv_cell(w[k]) for k in plate_fields})
 
     n_wells_in_domain = sum(1 for w in wells if w["in_training_domain"])
     n_wells_extrapolated = len(wells) - n_wells_in_domain
@@ -2352,7 +2710,7 @@ def score_custom_formulation(
             mol_c = Chem.MolFromSmiles(raw_smi)
             if mol_c is None:
                 continue
-            can_c = Chem.MolToSmiles(mol_c, canonical=True)
+            can_c = _canonical_solute_smiles(raw_smi)
             if c_name:
                 candidate_smiles_by_name.setdefault(c_name.lower(), can_c)
             if raw_cas:
@@ -2561,9 +2919,22 @@ def score_custom_formulation(
         wat_pct,
     )
 
-    vt_dir = cosmo_sac.resolve_vt2005_dir()
-    water_vt = cosmo_sac.profile_for_smiles("O", vt_dir) if vt_dir is not None else None
-    ge_rt_val = _mixture_excess_gibbs_253k(custom_row, vt_dir, water_vt, cas_by_smiles=cas_by_smiles)
+    if lng_253_src == "opencosmors_orca":
+        orca_eng, orca_profs, water_orca_list = _load_stage4_orca_context(solvation_records)
+        ge_rt_val = _mixture_excess_gibbs_253k(
+            custom_row,
+            None,
+            None,
+            cas_by_smiles=cas_by_smiles,
+            orca_engine=orca_eng,
+            orca_profiles=orca_profs,
+            water_orca_entries=water_orca_list,
+            preferred_orca_qc_level=_preferred_orca_qc_for_row(custom_row, lngamma_map),
+        )
+    else:
+        vt_dir = cosmo_sac.resolve_vt2005_dir()
+        water_vt = cosmo_sac.profile_for_smiles("O", vt_dir) if vt_dir is not None else None
+        ge_rt_val = _mixture_excess_gibbs_253k(custom_row, vt_dir, water_vt, cas_by_smiles=cas_by_smiles)
 
     glass_prob = round(mean_glass_val, 4)
     try:

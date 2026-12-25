@@ -70,7 +70,7 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         40.10,
         -118.0,
         1.38,
-        "CRC Handbook; George et al., J. Chem. Eng. Data 2003 (Tg uncited estimate)",
+        "CRC Handbook; George et al., J. Chem. Eng. Data 2003 (Tg: empirical Gordon-Taylor estimate)",
     ),
     "OCC(O)CO": (
         "liquid",
@@ -90,7 +90,7 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         84.50,
         -98.0,
         1.55,
-        "Boutron, Cryobiology 1993 (Tg uncited estimate)",
+        "Boutron, Cryobiology 1993 (Tg: empirical Gordon-Taylor estimate)",
     ),
     "C[C@@H](O)[C@@H](C)O": (
         "liquid",
@@ -100,7 +100,7 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         84.50,
         -98.0,
         1.55,
-        "Boutron, Cryobiology 1993 (Tg uncited estimate)",
+        "Boutron, Cryobiology 1993 (Tg: empirical Gordon-Taylor estimate)",
     ),
     "C[C@H](O)[C@H](C)O": (
         "liquid",
@@ -110,9 +110,9 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         84.50,
         -98.0,
         1.55,
-        "Boutron, Cryobiology 1993 (Tg uncited estimate)",
+        "Boutron, Cryobiology 1993 (Tg: empirical Gordon-Taylor estimate)",
     ),
-    "CCC(O)CO": ("liquid", 62.00, 4.05, 6.40, 62.00, -104.0, 1.48, "CRC Handbook (Tg uncited estimate)"),
+    "CCC(O)CO": ("liquid", 62.00, 4.05, 6.40, 62.00, -104.0, 1.48, "CRC Handbook (Tg: empirical Gordon-Taylor estimate)"),
     "COCC(O)CO": (
         "liquid",
         54.00,
@@ -121,11 +121,11 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         54.00,
         -109.0,
         1.50,
-        "Wowk & Fahy, Cryobiology 2002 (3-methoxy-1,2-propanediol; Tg uncited estimate)",
+        "Wowk & Fahy, Cryobiology 2002 (3-methoxy-1,2-propanediol; Tg: empirical Gordon-Taylor estimate)",
     ),
-    "OCCOCCO": ("liquid", 30.20, 3.10, 4.55, 30.20, -116.0, 1.36, "CRC Handbook (Tg uncited estimate)"),
-    "OCCOCCOCCO": ("liquid", 39.10, 3.50, 5.30, 39.10, -111.0, 1.44, "CRC Handbook (Tg uncited estimate)"),
-    "COCCO": ("liquid", 1.54, 2.05, 2.35, 1.54, -135.0, 1.18, "CRC Handbook (Tg uncited estimate)"),
+    "OCCOCCO": ("liquid", 30.20, 3.10, 4.55, 30.20, -116.0, 1.36, "CRC Handbook (Tg: empirical Gordon-Taylor estimate)"),
+    "OCCOCCOCCO": ("liquid", 39.10, 3.50, 5.30, 39.10, -111.0, 1.44, "CRC Handbook (Tg: empirical Gordon-Taylor estimate)"),
+    "COCCO": ("liquid", 1.54, 2.05, 2.35, 1.54, -135.0, 1.18, "CRC Handbook (Tg: empirical Gordon-Taylor model parameter)"),
     "NC=O": (
         "liquid",
         3.30,
@@ -134,10 +134,10 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         3.30,
         -113.0,
         1.05,
-        "CRC Handbook; Fahy et al., Cryobiology 1987 (amide viscosity reducer; Tg uncited estimate)",
+        "CRC Handbook; Fahy et al., Cryobiology 1987 (amide viscosity reducer; Tg: empirical Gordon-Taylor model parameter)",
     ),
-    "CNC=O": ("liquid", 1.65, 1.52, 1.68, 1.65, -135.0, 1.12, "Riddick, Bunger & Sakano, Organic Solvents 1986 (Tg uncited estimate)"),
-    "CN(C)C=O": ("liquid", 0.80, 1.85, 2.15, 0.80, -144.0, 1.20, "CRC Handbook (Tg uncited estimate)"),
+    "CNC=O": ("liquid", 1.65, 1.52, 1.68, 1.65, -135.0, 1.12, "Riddick, Bunger & Sakano, Organic Solvents 1986 (Tg: empirical Gordon-Taylor model parameter)"),
+    "CN(C)C=O": ("liquid", 0.80, 1.85, 2.15, 0.80, -144.0, 1.20, "CRC Handbook (Tg: empirical Gordon-Taylor model parameter)"),
     "CC(N)=O": (
         "crystalline_solid",
         None,
@@ -146,9 +146,9 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         14.50,
         -73.0,
         1.32,
-        "CRC Handbook (mp 80 C); Fahy et al., Cryobiology 1987 (Tg uncited estimate)",
+        "CRC Handbook (mp 80 C); Fahy et al., Cryobiology 1987 (Tg: empirical Gordon-Taylor model parameter)",
     ),
-    "CC(=O)N(C)C": ("liquid", 0.92, 2.10, 2.55, 0.92, -138.0, 1.24, "CRC Handbook (Tg uncited estimate)"),
+    "CC(=O)N(C)C": ("liquid", 0.92, 2.10, 2.55, 0.92, -138.0, 1.24, "CRC Handbook (Tg: empirical Gordon-Taylor model parameter)"),
     "NC(N)=O": (
         "crystalline_solid",
         None,
@@ -157,13 +157,13 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         6.50,
         -68.0,
         1.15,
-        "Kawahara & Tanford, J. Biol. Chem. 1966 (aqueous urea viscometry; Tg uncited estimate)",
+        "Kawahara & Tanford, J. Biol. Chem. 1966 (aqueous urea viscometry; Tg: empirical Gordon-Taylor model parameter)",
     ),
-    "O=C1CCCN1": ("liquid", 13.30, 2.40, 3.25, 13.30, -101.0, 1.38, "CRC Handbook (Tg uncited estimate)"),
-    "CN1CCCC1=O": ("liquid", 1.67, 2.35, 3.05, 1.67, -124.0, 1.30, "CRC Handbook (Tg uncited estimate)"),
-    "O=S1(=O)CCCC1": ("crystalline_solid", None, 2.15, 2.85, 10.30, -96.0, 1.28, "CRC Handbook (solid at 25 C, mp 27.5 C; Tg uncited estimate)"),
-    "CO": ("liquid", 0.54, 1.48, 1.42, 0.54, -170.0, 0.92, "CRC Handbook (Tg uncited estimate)"),
-    "CCO": ("liquid", 1.07, 2.35, 2.38, 1.07, -176.0, 0.98, "CRC Handbook (Tg uncited estimate)"),
+    "O=C1CCCN1": ("liquid", 13.30, 2.40, 3.25, 13.30, -101.0, 1.38, "CRC Handbook (Tg: empirical Gordon-Taylor model parameter)"),
+    "CN1CCCC1=O": ("liquid", 1.67, 2.35, 3.05, 1.67, -124.0, 1.30, "CRC Handbook (Tg: empirical Gordon-Taylor model parameter)"),
+    "O=S1(=O)CCCC1": ("crystalline_solid", None, 2.15, 2.85, 10.30, -96.0, 1.28, "CRC Handbook (solid at 25 C, mp 27.5 C; Tg: empirical Gordon-Taylor model parameter)"),
+    "CO": ("liquid", 0.54, 1.48, 1.42, 0.54, -170.0, 0.92, "CRC Handbook; Sugisaki, Suga & Seki, Bull. Chem. Soc. Jpn. 1968, 41:2586-2591 (Tg 103 K)"),
+    "CCO": ("liquid", 1.07, 2.35, 2.38, 1.07, -176.0, 0.98, "CRC Handbook; Haida, Suga & Seki, J. Chem. Thermodyn. 1977, 9:1133-1148 (Tg 97 K)"),
     "OC[C@@H](O)[C@@H](O)[C@H](O)[C@@H](O)CO": (
         "crystalline_solid",
         None,
@@ -216,10 +216,14 @@ for _raw_k, _raw_v in _RAW_SOLUTE_RHEOLOGY_REF.items():
 
 def _solute_rheology_params(smiles: str) -> tuple[str, float | None, float, float, float, float, float, str]:
     """Return calibrated rheology and Gordon-Taylor parameters, or a deterministic RDKit structure estimate."""
+    from vcw.stage1_curation import normalize_dipolar_sulfoxides
+
     clean = str(smiles or "").strip()
     if not clean:
         return _SOLUTE_RHEOLOGY_REF["O"]
     mol = Chem.MolFromSmiles(clean)
+    if mol is not None:
+        mol = normalize_dipolar_sulfoxides(mol)
     can = Chem.MolToSmiles(mol, canonical=True) if mol is not None else clean
     if can in _SOLUTE_RHEOLOGY_REF:
         return _SOLUTE_RHEOLOGY_REF[can]
@@ -1375,11 +1379,14 @@ def prepare_3d_solvation_stage(
         if any(ch.isspace() for ch in raw_smi):
             raise ValueError(f"SMILES for {cat_id} contains internal whitespace or multiple tokens.")
 
+        from vcw.stage1_curation import normalize_dipolar_sulfoxides
+
         mol_2d = Chem.MolFromSmiles(raw_smi)
         if mol_2d is None:
             raise ValueError(f"Cannot build 3D conformer for invalid SMILES '{raw_smi}' ({cat_id}).")
         if int(mol_2d.GetNumHeavyAtoms()) > 100:
             raise ValueError(f"Molecule {cat_id} has {mol_2d.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
+        mol_2d = normalize_dipolar_sulfoxides(mol_2d)
 
         canonical_smiles = Chem.MolToSmiles(mol_2d, canonical=True)
         mol_3d = Chem.AddHs(mol_2d)
@@ -1709,7 +1716,7 @@ def simulate_cocktail_md_box(
         "urea": "NC(N)=O",
         "trehalose": "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
         "d-(+)-trehalose": "OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
-        "sucrose": "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O",
+        "sucrose": "OC[C@H]1O[C@@](CO)(O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@@H](O)[C@@H]1O",
         "d-sorbitol": "OC[C@@H](O)[C@@H](O)[C@H](O)[C@@H](O)CO",
         "sorbitol": "OC[C@@H](O)[C@@H](O)[C@H](O)[C@@H](O)CO",
         "d-raffinose": "OC[C@H]1O[C@H](OC[C@H]2O[C@H](O[C@]3(CO)O[C@H](CO)[C@@H](O)[C@@H]3O)[C@H](O)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@H]1O",
@@ -1765,11 +1772,14 @@ def simulate_cocktail_md_box(
             raise ValueError(f"SMILES length exceeds 500 characters for {slot_role}.")
         if any(ch.isspace() for ch in smi_clean):
             raise ValueError(f"SMILES for {slot_role} contains internal whitespace or multiple tokens.")
+        from vcw.stage1_curation import normalize_dipolar_sulfoxides
+
         mol_chk = Chem.MolFromSmiles(smi_clean)
         if mol_chk is None or mol_chk.GetNumAtoms() == 0:
             raise ValueError(f"Invalid SMILES {smi_clean!r} for {slot_role}.")
         if int(mol_chk.GetNumHeavyAtoms()) > 100:
             raise ValueError(f"Molecule {raw_nm!r} has {mol_chk.GetNumHeavyAtoms()} heavy atoms (limit is 100).")
+        mol_chk = normalize_dipolar_sulfoxides(mol_chk)
         can_smi = Chem.MolToSmiles(mol_chk, canonical=True)
         if can_smi in seen_smiles:
             raise ValueError(f"Duplicate active solute {raw_nm!r} ({can_smi}); combine duplicate wt% into one slot.")

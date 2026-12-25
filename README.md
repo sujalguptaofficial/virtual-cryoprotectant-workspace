@@ -66,7 +66,7 @@ uv run vcw off
 
 ### Stage 1: catalog curation (`vcw/stage1_curation.py`)
 
-`curate_catalog_csv` normalizes vendor CSV catalogs in `RDKit` (with delimiter sniffing and header validation), deduplicates structures by canonical `SMILES` and stereochemical `InChIKey`, enforces a `{H,C,N,O,S,P,F,Cl,Br,I}` organic element allowlist and heavy-atom limit (`<= 100`), and quarantines malformed strings, salts or mixtures (`SALT_OR_MIXTURE`), charged or radical species, `PAINS` alerts, peroxides, epoxides, aziridines/thiiranes, acyl halides, free aldehydes (including formaldehyde), Michael acceptors, primary alkyl halides, anhydrides, and isocyanates. Unreactive amides (`Formamide`, `Acetamide`) pass cleanly. Retained molecules are split into `penetrating_solute` and `extracellular_protectant` (`D-(+)-Trehalose`, `Sucrose`, `D-Sorbitol`, `D-Raffinose`).
+`curate_catalog_csv` normalizes vendor CSV catalogs in `RDKit` (with delimiter sniffing and header validation), deduplicates structures by canonical `SMILES` and stereochemical `InChIKey`, enforces a `{H,C,N,O,S,P,F,Cl,Br,I}` organic element allowlist and heavy-atom limit (`<= 100`), and quarantines malformed strings, salts or mixtures (`SALT_OR_MIXTURE`), charged or radical species, `PAINS` alerts, peroxides, epoxides, aziridines, acyl halides, free aldehydes (including formaldehyde and terminal aldehyde enols), Michael acceptors, anhydrides, and isocyanates/isothiocyanates. Unreactive amides (`Formamide`, `Acetamide`) pass cleanly. Retained molecules are split into `penetrating_solute` and `extracellular_protectant` (`D-(+)-Trehalose`, `Sucrose`, `D-Sorbitol`, `D-Raffinose`).
 
 ### Stage 2: sigma-profile and ternary solvation (`vcw/stage2_solvation.py`)
 
@@ -95,7 +95,7 @@ All application code is licensed under `AGPL-3.0-only`, while third-party quantu
 | `vcw/` core, `COSMO-SAC`, `2P` solver, Web UI | Bundled in repository | `AGPL-3.0-only` (NIST math in `NOTICE`) | Stages 1 to 4 server, physics kernels, and UI |
 | `RDKit`, `LightGBM`, `FastAPI`, `SciPy` | Installed via `uv sync` | `BSD-3-Clause` / `MIT` | Cheminformatics, tree ensembles, and HTTP API |
 | `VT-2005` & `UD-2017` `.cosmo` / `.sigma` | External (`~/.vcw_local/COSMOSAC` or `VCW_VT2005_DIR`) | Upstream academic non-commercial (NIST) | Stage 2 & Stage 4 `COSMO-SAC` sigma profiles |
-| `opencosmorspy` + `ORCA` `.orcacosmo` | Optional (`--extra cosmors`, `VCW_ORCACOSMO_DIR`) | `LGPL-3.0` / `ORCA` EULA | Stage 2 `openCOSMORS24a` activity coefficients |
+| `opencosmorspy` + `ORCA` `.orcacosmo` | Optional (`--extra cosmors`, `VCW_ORCACOSMO_DIR`) | `LGPL-3.0` / `ORCA` EULA | Stage 2 & Stage 4 `openCOSMORS24a` activity coefficients |
 | `GROMACS` (`gmx`) | Optional host binary (`brew` / `apt` / `WSL2`) | `LGPL-2.1` | Stage 3 `TIP4P/Ice` solvation, PME EM, and `253 K` NPT |
 
 ```text

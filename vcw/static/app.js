@@ -5527,12 +5527,15 @@
       const sugTxt = w.extracellular_sugar_name && w.extracellular_sugar_name !== "None" && Number(w.extracellular_sugar_pct) > 0
         ? esc(w.extracellular_sugar_name) + " (" + fmtNum(w.extracellular_sugar_pct, 1) + "%)"
         : "-";
+      const lngEngineLabel = w.solute_ln_gamma_source === "opencosmors_orca"
+        ? "openCOSMO-RS (openCOSMORS24a, 253.15 K, supercooled-liquid reference)"
+        : "COSMO-SAC (253.15 K, supercooled-liquid reference)";
       const lngTip = isNum(w.ternary_ge_rt_253k)
-        ? ' title="' + esc("COSMO-SAC (253.15 K, supercooled-liquid reference) G^E/RT = " + Number(w.ternary_ge_rt_253k).toFixed(4)) + '"'
-        : ' title="COSMO-SAC (253.15 K, supercooled-liquid reference)"';
+        ? ' title="' + esc(lngEngineLabel + " G^E/RT = " + Number(w.ternary_ge_rt_253k).toFixed(4)) + '"'
+        : ' title="' + esc(lngEngineLabel) + '"';
       const lngCell = isNum(w.solute_ln_gamma_253k)
         ? "<span" + lngTip + ">" + esc(Number(w.solute_ln_gamma_253k).toFixed(3)) + "</span>"
-        : missingHtml("One or more solutes in this recipe await an ORCA or VT-2005 sigma profile, or mix solvation engines.");
+        : missingHtml("One or more solutes in this recipe await a QC-consistent ORCA or VT-2005/UD-2017 sigma profile.");
       const vTier = String(w.viscosity_tier || "");
       const vCls = vTier === "low" ? "accent-green" : vTier === "moderate" ? "accent-teal" : vTier === "high" ? "accent-amber" : "accent-crimson";
       const viscTip = isNum(w.est_viscosity_253k_mpas)
@@ -5544,7 +5547,7 @@
           esc(Number(w.est_viscosity_298k_mpas).toFixed(2) + " mPa.s | " + fmtNum(w.est_tg_c, 0) + " C") + "</span>"
         : missingHtml("Viscosity not computed.");
       const osmTip = isNum(w.cell_vmin_protocol_ratio)
-        ? "Ideal solute osmolality (excludes 0.29 Osm/kg carrier). Kleinhans 2P (illustrative reference-cell parameters, uncited; permeability by slot): Vmin = " + fmtNum(w.cell_vmin_protocol_ratio, 2) +
+        ? "Ideal solute osmolality (excludes 0.29 Osm/kg carrier). Kleinhans (1998) 2P model (illustrative generic mammalian reference cell, not cell-line specific; permeability determined from molecular structure): Vmin = " + fmtNum(w.cell_vmin_protocol_ratio, 2) +
           " V0 (1-step: " + fmtNum(w.cell_vmin_1step_ratio, 2) +
           " V0), washout Vmax = " + fmtNum(w.cell_vmax_washout_ratio, 2) +
           " V0 (" + (w.osmotic_safety_verdict || "safe") + ")"
@@ -6195,15 +6198,16 @@
     const viabReason = state.stage4Result && state.stage4Result.viability_model_status === "no_viability_data"
       ? "No viability data in pre-lab calibration, so viability is left blank."
       : "Not predicted for this well.";
-    const lngReason = "One or more solutes in this recipe lack an ORCA or VT-2005 sigma profile.";
-    const gertReason = "Mixture COSMO-SAC G^E/RT requires VT-2005 sigma profiles for every active solute in this recipe.";
+    const lngReason = "One or more solutes in this recipe lack a QC-consistent ORCA or VT-2005/UD-2017 sigma profile.";
+    const gertReason = "Mixture G^E/RT requires homogeneous VT-2005/UD-2017 or QC-consistent ORCA .orcacosmo profiles for every active solute in this recipe.";
+    const gertEngineName = well.solute_ln_gamma_source === "opencosmors_orca" ? "openCOSMO-RS (openCOSMORS24a)" : "COSMO-SAC";
     $("pred-glass").innerHTML = isNum(well.pred_glass_prob)
       ? '<span title="Regression score on {glass=1, haze=0.45, ice=0}; not a calibrated probability.">' + esc(Number(well.pred_glass_prob).toFixed(3)) + "</span>"
       : missingHtml("Not predicted.");
     $("pred-uncert").innerHTML = numOrMissing(well.model_uncertainty, 3, "Not predicted.");
     $("pred-lngamma").innerHTML = numOrMissing(well.solute_ln_gamma_253k, 3, lngReason);
     $("pred-gert").innerHTML = isNum(well.ternary_ge_rt_253k)
-      ? '<span title="' + esc("Mixture COSMO-SAC G^E/RT (253.15 K) = " + Number(well.ternary_ge_rt_253k).toFixed(4)) + '">' +
+      ? '<span title="' + esc("Mixture " + gertEngineName + " G^E/RT (253.15 K) = " + Number(well.ternary_ge_rt_253k).toFixed(4)) + '">' +
         esc(Number(well.ternary_ge_rt_253k).toFixed(3)) +
         "</span>"
       : missingHtml(gertReason);
@@ -6213,7 +6217,7 @@
         "</span>"
       : missingHtml("Osmolality not available.");
     $("pred-cellvol").innerHTML = isNum(well.cell_vmin_protocol_ratio)
-      ? '<span title="Illustrative reference-cell parameters (uncited); permeability determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2). 1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
+      ? '<span title="Kleinhans (1998) 2P model using an illustrative generic mammalian reference cell (not cell-line specific); permeability determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2). 1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
         ' V0; protocol Vmin = ' + esc(fmtNum(well.cell_vmin_protocol_ratio, 2)) +
         ' V0; washout Vmax = ' + esc(fmtNum(well.cell_vmax_washout_ratio, 2)) + ' V0">' +
         esc(Number(well.cell_vmin_protocol_ratio).toFixed(2) + " / " + fmtNum(well.cell_vmax_washout_ratio, 2) + " V0 (" + (well.osmotic_safety_verdict || "safe") + ")") +

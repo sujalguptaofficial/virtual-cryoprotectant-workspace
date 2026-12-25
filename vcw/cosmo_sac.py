@@ -519,6 +519,7 @@ def ud_profile_for_inchikey(
         return None
 
 
+@lru_cache(maxsize=16)
 def _delta_w(constants: VT2005Constants) -> np.ndarray:
     """Misfit plus hydrogen-bond exchange energy matrix, shape (51, 51), kcal/mol."""
     sigma_m = SIGMA_GRID[None, :]
@@ -531,7 +532,39 @@ def _delta_w(constants: VT2005Constants) -> np.ndarray:
         * np.maximum(0.0, sigma_acc - constants.sigma_hb)
         * np.minimum(0.0, sigma_don + constants.sigma_hb)
     )
-    return misfit + hbond
+    out = misfit + hbond
+    out.setflags(write=False)
+    return out
+
+
+@lru_cache(maxsize=128)
+def _boltz_kernel(temperature_k: float, constants: VT2005Constants) -> np.ndarray:
+    """Cached Boltzmann exchange matrix exp(-DeltaW / RT), shape (51, 51)."""
+    out = np.exp(-_delta_w(constants) / (constants.r_gas * float(temperature_k)))
+    out.setflags(write=False)
+    return out
+
+
+@lru_cache(maxsize=512)
+def _pure_segment_ln_gamma_cached(
+    psigma_bytes: bytes,
+    temperature_k: float,
+    constants: VT2005Constants,
+    tol: float,
+    max_iter: int,
+) -> np.ndarray:
+    psigma = np.frombuffer(psigma_bytes, dtype=np.float64)
+    boltz = _boltz_kernel(temperature_k, constants) * psigma[None, :]
+    gamma = np.ones_like(psigma)
+    for _ in range(max_iter):
+        gamma_new = 1.0 / (boltz @ gamma)
+        rel_change = np.max(np.abs((gamma - gamma_new) / gamma))
+        gamma = 0.5 * (gamma + gamma_new)
+        if rel_change < tol:
+            out = np.log(gamma)
+            out.setflags(write=False)
+            return out
+    raise RuntimeError(f"Segment activity iteration did not converge at T={temperature_k} K.")
 
 
 def segment_ln_gamma(
@@ -542,8 +575,9 @@ def segment_ln_gamma(
     max_iter: int = 20000,
 ) -> np.ndarray:
     """Solve the damped self-consistent segment activity equation and return ln(Gamma)."""
-    boltz = np.exp(-_delta_w(constants) / (constants.r_gas * temperature_k)) * psigma[None, :]
-    gamma = np.ones_like(psigma)
+    psigma_arr = np.ascontiguousarray(psigma, dtype=np.float64)
+    boltz = _boltz_kernel(float(temperature_k), constants) * psigma_arr[None, :]
+    gamma = np.ones_like(psigma_arr)
     for _ in range(max_iter):
         gamma_new = 1.0 / (boltz @ gamma)
         rel_change = np.max(np.abs((gamma - gamma_new) / gamma))
@@ -572,13 +606,28 @@ def ln_gamma_parts(
     volumes = np.array([p.v_cosmo_a3 for p in profiles])
 
     # Residual part: segment activity in the mixture versus the pure liquid
+    t_k = float(temperature_k)
     psigma_mix = sum(x[i] * profiles[i].area_a2 for i in range(len(profiles))) / float(np.dot(x, areas))
-    ln_big_gamma_mix = segment_ln_gamma(psigma_mix, temperature_k, constants)
+    ln_big_gamma_mix = segment_ln_gamma(psigma_mix, t_k, constants)
     resid = np.array(
         [
             areas[i]
             / constants.aeff_a2
-            * float(np.sum(p.psigma * (ln_big_gamma_mix - segment_ln_gamma(p.psigma, temperature_k, constants))))
+            * float(
+                np.sum(
+                    p.psigma
+                    * (
+                        ln_big_gamma_mix
+                        - _pure_segment_ln_gamma_cached(
+                            np.ascontiguousarray(p.psigma, dtype=np.float64).tobytes(),
+                            t_k,
+                            constants,
+                            1e-12,
+                            20000,
+                        )
+                    )
+                )
+            )
             for i, p in enumerate(profiles)
         ]
     )

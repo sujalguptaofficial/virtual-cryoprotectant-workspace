@@ -416,6 +416,19 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
         return {k: [dict(e) for e in v] for k, v in cached_entry[1].items()}
 
     found: dict[str, list[dict[str, Any]]] = {}
+    flat_candidates: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+
+    def _insert_entry(target_smi: str, ent: dict[str, Any]) -> None:
+        bucket = found.setdefault(target_smi, [])
+        existing_idx = next(
+            (i for i, e in enumerate(bucket) if e["qc_level"] == ent["qc_level"] and e["charge_set"] == ent["charge_set"]),
+            None,
+        )
+        if existing_idx is None:
+            bucket.append(dict(ent))
+        elif _orca_entry_sort_key(ent) < _orca_entry_sort_key(bucket[existing_idx]):
+            bucket[existing_idx] = dict(ent)
+
     for (_is_cpp, depth, _), path, _ in selected:
         try:
             parsed = _parse_orcacosmo_text(path.read_text(encoding="utf-8", errors="replace"))
@@ -434,23 +447,47 @@ def _scan_orcacosmo_dir_entries(folder: Path, max_files: int = 2000) -> dict[str
             "depth": depth,
             "uploaded": False,
         }
-        keys_to_index = [smiles]
+        _insert_entry(smiles, entry)
         parsed_mol = Chem.MolFromSmiles(smiles)
-        if parsed_mol is not None:
-            _, allow_flat = _ud_stereo_lookup_flags(parsed_mol)
+        if parsed_mol is not None and not any(int(a.GetIsotope()) != 0 for a in parsed_mol.GetAtoms()):
+            enant_smi: str | None = None
+            try:
+                stereo_infos = list(Chem.FindPotentialStereo(parsed_mol))
+                tet_infos = [s for s in stereo_infos if s.type == Chem.StereoType.Atom_Tetrahedral]
+                other_infos = [s for s in stereo_infos if s.type != Chem.StereoType.Atom_Tetrahedral]
+                if (
+                    tet_infos
+                    and not other_infos
+                    and all(s.specified == Chem.StereoSpecified.Specified for s in tet_infos)
+                ):
+                    inv_mol = Chem.Mol(parsed_mol)
+                    for s_info in tet_infos:
+                        at = inv_mol.GetAtomWithIdx(int(s_info.centeredOn))
+                        tag = at.GetChiralTag()
+                        if tag == Chem.ChiralType.CHI_TETRAHEDRAL_CW:
+                            at.SetChiralTag(Chem.ChiralType.CHI_TETRAHEDRAL_CCW)
+                        elif tag == Chem.ChiralType.CHI_TETRAHEDRAL_CCW:
+                            at.SetChiralTag(Chem.ChiralType.CHI_TETRAHEDRAL_CW)
+                    Chem.SanitizeMol(inv_mol)
+                    cand_enant = Chem.MolToSmiles(inv_mol, canonical=True)
+                    if cand_enant and cand_enant != smiles:
+                        enant_smi = cand_enant
+                        _insert_entry(enant_smi, entry)
+            except Exception:
+                enant_smi = None
+
             flat_smi = Chem.MolToSmiles(parsed_mol, canonical=True, isomericSmiles=False)
-            if allow_flat and flat_smi != smiles:
-                keys_to_index.append(flat_smi)
-        for idx_smi in keys_to_index:
-            bucket = found.setdefault(idx_smi, [])
-            existing_idx = next(
-                (i for i, e in enumerate(bucket) if e["qc_level"] == qc_level and e["charge_set"] == entry["charge_set"]),
-                None,
-            )
-            if existing_idx is None:
-                bucket.append(dict(entry))
-            elif _orca_entry_sort_key(entry) < _orca_entry_sort_key(bucket[existing_idx]):
-                bucket[existing_idx] = dict(entry)
+            if flat_smi != smiles:
+                stereo_class = min(smiles, enant_smi) if enant_smi else smiles
+                flat_candidates.setdefault(flat_smi, []).append((stereo_class, entry))
+
+    # Index stereo-unspecified (flat) SMILES only when all profiles on disk share one diastereomeric class
+    for flat_smi, items in flat_candidates.items():
+        if flat_smi in found:
+            continue
+        if len({sc for sc, _ in items}) == 1:
+            for _, ent in items:
+                _insert_entry(flat_smi, ent)
 
     for smi in found:
         found[smi].sort(key=_orca_entry_sort_key)
@@ -639,6 +676,103 @@ def _evaluate_ternary_cocktails(
     truncated = len(eval_slice) < total_possible
 
     water_mw = 18.01528
+    # Batch openCOSMO-RS ternary + reference binary evaluations per QC level so each .orcacosmo file parses once
+    crs_ternary_results: dict[int, tuple[float, float, float, float, float, float]] = {}
+    if engine is not None:
+        import warnings
+
+        crs_groups: dict[str, list[tuple[int, Path, Path, Path, np.ndarray, np.ndarray]]] = {}
+        for pair_idx, (_prio, (_cn, cpa_smi, cpa_mw), (_an, am_smi, am_mw)) in enumerate(eval_slice, start=1):
+            m_cpa, m_am, m_wat = _select_matching_orca_ternary(
+                orca_profiles.get(cpa_smi, ()),
+                orca_profiles.get(am_smi, ()),
+                water_orca_entries,
+            )
+            if m_cpa is None or m_am is None or m_wat is None:
+                continue
+            n_vec = np.array([cpa_wt_pct / cpa_mw, amide_wt_pct / am_mw, water_wt_pct / water_mw], dtype=float)
+            x_vec = n_vec / float(n_vec.sum())
+            n_bin = np.array([cpa_wt_pct / cpa_mw, water_wt_pct / water_mw], dtype=float)
+            x_bin = n_bin / float(n_bin.sum())
+            qc_key = str(m_cpa.get("qc_level") or "UNKNOWN")
+            crs_groups.setdefault(qc_key, []).append(
+                (pair_idx, Path(m_cpa["path"]), Path(m_am["path"]), Path(m_wat["path"]), x_vec, x_bin)
+            )
+
+        cosmors_cls, param_fn = engine
+        for _qc_key, items in crs_groups.items():
+            unique_paths: list[Path] = []
+            path_to_idx: dict[str, int] = {}
+            for _, p_cpa, p_am, p_wat, _, _ in items:
+                for p in (p_cpa, p_am, p_wat):
+                    p_str = str(p)
+                    if p_str not in path_to_idx:
+                        path_to_idx[p_str] = len(unique_paths)
+                        unique_paths.append(p)
+            n_mol = len(unique_paths)
+            try:
+                crs = cosmors_cls(param_fn())
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    for p in unique_paths:
+                        crs.add_molecule([str(p)])
+                    tern_job_meta: list[tuple[int, int, int, int, np.ndarray, tuple[str, str, float]]] = []
+                    bin_job_idx: dict[tuple[str, str, float], int] = {}
+                    job_counter = 0
+                    for pair_idx, p_cpa, p_am, p_wat, x_vec, x_bin in items:
+                        i_cpa = path_to_idx[str(p_cpa)]
+                        i_am = path_to_idx[str(p_am)]
+                        i_wat = path_to_idx[str(p_wat)]
+                        x_t_pad = np.zeros(n_mol, dtype=float)
+                        x_t_pad[i_cpa] += float(x_vec[0])
+                        x_t_pad[i_am] += float(x_vec[1])
+                        x_t_pad[i_wat] += float(x_vec[2])
+                        crs.add_job(x_t_pad, float(temp_k), refst="pure_component")
+                        t_job_i = job_counter
+                        job_counter += 1
+
+                        b_key = (str(p_cpa), str(p_wat), round(float(x_bin[0]), 10))
+                        if b_key not in bin_job_idx:
+                            x_b_pad = np.zeros(n_mol, dtype=float)
+                            x_b_pad[i_cpa] += float(x_bin[0])
+                            x_b_pad[i_wat] += float(x_bin[1])
+                            crs.add_job(x_b_pad, float(temp_k), refst="pure_component")
+                            bin_job_idx[b_key] = job_counter
+                            job_counter += 1
+                        tern_job_meta.append((pair_idx, t_job_i, i_cpa, i_am, x_vec, b_key))
+                    out = crs.calculate()
+                lng_mat = np.asarray(out["tot"]["lng"], dtype=float)
+                for pair_idx, t_job_i, i_cpa, i_am, x_vec, b_key in tern_job_meta:
+                    i_wat = path_to_idx[b_key[1]]
+                    b_job_i = bin_job_idx[b_key]
+                    lt_cpa = float(lng_mat[t_job_i, i_cpa])
+                    lt_am = float(lng_mat[t_job_i, i_am])
+                    lt_w = float(lng_mat[t_job_i, i_wat])
+                    lb_cpa = float(lng_mat[b_job_i, i_cpa])
+                    crs_ternary_results[pair_idx] = (
+                        round(lt_cpa, 6),
+                        round(lt_am, 6),
+                        round(lt_w, 6),
+                        round(float(x_vec[2] * math.exp(lt_w)), 6),
+                        round(float(x_vec[0] * lt_cpa + x_vec[1] * lt_am + x_vec[2] * lt_w), 6),
+                        round(lt_cpa - lb_cpa, 6),
+                    )
+            except Exception:
+                for pair_idx, p_cpa, p_am, p_wat, x_vec, x_bin in items:
+                    try:
+                        lng_t_crs = _opencosmors_multicomponent_ln_gamma(engine, [p_cpa, p_am, p_wat], x_vec, temp_k)
+                        lng_b_crs = _opencosmors_multicomponent_ln_gamma(engine, [p_cpa, p_wat], x_bin, temp_k)
+                        crs_ternary_results[pair_idx] = (
+                            round(float(lng_t_crs[0]), 6),
+                            round(float(lng_t_crs[1]), 6),
+                            round(float(lng_t_crs[2]), 6),
+                            round(float(x_vec[2] * math.exp(float(lng_t_crs[2]))), 6),
+                            round(float(np.dot(x_vec, lng_t_crs)), 6),
+                            round(float(lng_t_crs[0] - lng_b_crs[0]), 6),
+                        )
+                    except Exception:
+                        continue
+
     results: list[dict[str, Any]] = []
 
     for pair_idx, (_prio, (cpa_name, cpa_smi, cpa_mw), (am_name, am_smi, am_mw)) in enumerate(
@@ -668,25 +802,8 @@ def _evaluate_ternary_cocktails(
             sac_engine_tag = "cosmo_sac_ud2017" if uses_ud else "cosmo_sac_vt2005"
 
         crs_lng_cpa = crs_lng_am = crs_lng_w = crs_aw = crs_ge = crs_delta = None
-        if engine is not None:
-            m_cpa, m_am, m_wat = _select_matching_orca_ternary(
-                orca_profiles.get(cpa_smi, ()),
-                orca_profiles.get(am_smi, ()),
-                water_orca_entries,
-            )
-            if m_cpa is not None and m_am is not None and m_wat is not None:
-                lng_t_crs = _opencosmors_multicomponent_ln_gamma(
-                    engine, [m_cpa["path"], m_am["path"], m_wat["path"]], x_vec, temp_k
-                )
-                lng_b_crs = _opencosmors_multicomponent_ln_gamma(
-                    engine, [m_cpa["path"], m_wat["path"]], x_bin, temp_k
-                )
-                crs_lng_cpa = round(float(lng_t_crs[0]), 6)
-                crs_lng_am = round(float(lng_t_crs[1]), 6)
-                crs_lng_w = round(float(lng_t_crs[2]), 6)
-                crs_aw = round(float(x_vec[2] * math.exp(float(lng_t_crs[2]))), 6)
-                crs_ge = round(float(np.dot(x_vec, lng_t_crs)), 6)
-                crs_delta = round(float(lng_t_crs[0] - lng_b_crs[0]), 6)
+        if pair_idx in crs_ternary_results:
+            crs_lng_cpa, crs_lng_am, crs_lng_w, crs_aw, crs_ge, crs_delta = crs_ternary_results[pair_idx]
 
         # Keep ternary rankings on one consistent engine (COSMO-SAC primary, openCOSMO-RS when COSMO-SAC absent)
         if sac_lng_cpa is not None and sac_engine_tag is not None:
@@ -1855,9 +1972,11 @@ def _main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"summary": out["summary"], "records": out["records"], "ternary_cocktails": out["ternary_cocktails"]}, indent=2))
     else:
         s = out["summary"]
+        sac_tot = s["cosmo_sac_vt2005_count"] + s["cosmo_sac_ud2017_count"]
         print(
             f"Stage 2 complete: {s['total_evaluated']} solutes "
-            f"(COSMO-SAC={s['cosmo_sac_vt2005_count']}, openCOSMO-RS={s['opencosmors_orca_count']}, "
+            f"(COSMO-SAC={sac_tot} [VT-2005={s['cosmo_sac_vt2005_count']}, UD-2017={s['cosmo_sac_ud2017_count']}], "
+            f"openCOSMO-RS={s['opencosmors_orca_count']}, "
             f"pending={s['pending_external_qc_count']}); "
             f"ternary cocktails verified={s['ternary_verified_count']}/{s['ternary_cocktails_evaluated']}."
         )

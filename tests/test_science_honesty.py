@@ -729,4 +729,238 @@ def test_final_adversarial_audit_regressions(
     assert float(rep_res["cv_metrics"]["oof_roc_auc"]) < 0.85
 
 
+def test_stage4_orca_mixture_fallback_ud2017_stereo_cwr_sucrose_and_metadata_audit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import csv
+    import io
+    from rdkit import Chem
+    from vcw.cosmo_sac import SIGMA_GRID
+    from vcw.pipeline_al import (
+        KNOWN_SOLUTE_SMILES,
+        _build_solute_lngamma_map,
+        _mixture_excess_gibbs_253k,
+        _mixture_solute_ln_gamma_253k,
+        _verified_vt_profile,
+        estimate_critical_warming_rate,
+        run_active_learning_plate,
+        score_custom_formulation,
+    )
+    from vcw.stage1_curation import curate_catalog_csv
+    from vcw.stage2_solvation import (
+        DEFAULT_USER_ORCA_GENERATED_CACHE_DIR,
+        _load_opencosmors_engine,
+        _scan_orcacosmo_dir_entries,
+        evaluate_solvation_stage,
+    )
+
+    # 1. Mixed COSMO-SAC + ORCA-only solute (e.g. DMSO + Formamide + Trehalose) uses homogeneous openCOSMO-RS
+    #    instead of dropping solute_ln_gamma_253k to None, while inconsistent QC levels (CPCM vs COSMO) still return None.
+    tre_smi = KNOWN_SOLUTE_SMILES["trehalose"]
+    dual_records = [
+        {
+            "canonical_smiles": "CS(C)=O",
+            "cosmo_sac_ln_gamma_253k": -1.42,
+            "opencosmors_ln_gamma_253k": -1.18,
+            "provenance": "cosmo_sac_vt2005",
+            "opencosmors": {"available": True, "qc_level": "CPCM"},
+        },
+        {
+            "canonical_smiles": "NC=O",
+            "cosmo_sac_ln_gamma_253k": -0.58,
+            "opencosmors_ln_gamma_253k": -0.44,
+            "provenance": "cosmo_sac_vt2005",
+            "opencosmors": {"available": True, "qc_level": "CPCM"},
+        },
+        {
+            "canonical_smiles": tre_smi,
+            "cosmo_sac_ln_gamma_253k": None,
+            "opencosmors_ln_gamma_253k": -2.35,
+            "provenance": "opencosmors_orca",
+            "opencosmors": {"available": True, "qc_level": "CPCM"},
+        },
+        {
+            "canonical_smiles": "CC(N)=O",
+            "cosmo_sac_ln_gamma_253k": None,
+            "opencosmors_ln_gamma_253k": -0.62,
+            "provenance": "opencosmors_orca",
+            "opencosmors": {"available": True, "qc_level": "COSMO"},
+        },
+    ]
+    lng_map = _build_solute_lngamma_map({"CS(C)=O", "NC=O", tre_smi, "CC(N)=O"}, dual_records)
+
+    # Pure COSMO-SAC mixture prefers COSMO-SAC
+    sac_val, sac_src = _mixture_solute_ln_gamma_253k(
+        {"penetrating_cpa_smiles": "CS(C)=O", "penetrating_cpa_pct": 30.0, "amide_modulator_smiles": "NC=O", "amide_modulator_pct": 15.0},
+        lng_map,
+    )
+    assert sac_val is not None and sac_src == "cosmo_sac_vt2005"
+
+    # Mixed VT-2005 + ORCA-only Trehalose falls back cleanly to homogeneous CPCM openCOSMO-RS
+    orca_val, orca_src = _mixture_solute_ln_gamma_253k(
+        {
+            "penetrating_cpa_smiles": "CS(C)=O",
+            "penetrating_cpa_pct": 24.0,
+            "amide_modulator_smiles": "NC=O",
+            "amide_modulator_pct": 14.0,
+            "extracellular_sugar_smiles": tre_smi,
+            "extracellular_sugar_pct": 6.0,
+        },
+        lng_map,
+    )
+    assert orca_val is not None and orca_src == "opencosmors_orca"
+    assert -1.5 < orca_val < -0.4
+
+    # Mismatched QC levels (CPCM DMSO + COSMO Acetamide) MUST return (None, None)
+    mis_val, mis_src = _mixture_solute_ln_gamma_253k(
+        {
+            "penetrating_cpa_smiles": "CS(C)=O",
+            "penetrating_cpa_pct": 25.0,
+            "amide_modulator_smiles": "CC(N)=O",
+            "amide_modulator_pct": 15.0,
+        },
+        lng_map,
+    )
+    assert mis_val is None and mis_src is None
+
+    # 2. UD-2017 disk-fallback provenance string ("ud_2017" -> "cosmo_sac_ud2017") and stereo-safe _verified_vt_profile
+    vt_dir = tmp_path / "profiles" / "VT2005"
+    vt_dir.mkdir(parents=True)
+    (vt_dir / "Sigma_Profile_Database_Index_v2.txt").write_text(
+        "Index No.\tChemical Formula\tCompound Name\tCAS #\tVcosmo, A3\tCOSMO Segments\n"
+        "1\tH2O\tWATER\t7732-18-5\t25.7\t51\n",
+        encoding="utf-8",
+    )
+    grid_body = "\n".join(
+        f"{s:.3f} {100.0 if abs(float(s)) < 1e-6 else 0.0:.4f}" for s in SIGMA_GRID
+    )
+    (vt_dir / "VT2005-0001-PROF.txt").write_text(grid_body + "\n", encoding="utf-8")
+    ud_dir = tmp_path / "profiles" / "UD" / "sigma"
+    ud_dir.mkdir(parents=True)
+    sample_sigma = f'# meta: {{"volume [A^3]": 90.0}}\n{grid_body}\n'
+    (ud_dir / "XSQUKJJJFZCRTK-UHFFFAOYSA-N.sigma").write_text(sample_sigma, encoding="utf-8")
+    (ud_dir / "FBPFZTCFMRRESA-JGWLITMVSA-N.sigma").write_text(sample_sigma, encoding="utf-8")
+    (ud_dir / "PUPZLCDOIYMWBV-BYPYZUCNSA-N.sigma").write_text(sample_sigma, encoding="utf-8")
+
+    monkeypatch.setenv("VCW_VT2005_DIR", str(vt_dir))
+    monkeypatch.setenv("VCW_ORCACOSMO_DIR", "")
+    # Urea resolved from disk UD-2017 MUST carry "cosmo_sac_ud2017" (not "cosmo_sac_vt2005")
+    disk_map = _build_solute_lngamma_map({"NC(N)=O"}, solvation_records=None)
+    assert "NC(N)=O" in disk_map
+    assert disk_map["NC(N)=O"]["cosmo_sac"][1] == "cosmo_sac_ud2017"
+    # Enantiomeric (S)-1,3-butanediol matches (R)-1,3-butanediol in UD-2017 via _verified_vt_profile
+    assert _verified_vt_profile("C[C@@H](O)CCO", vt_dir) is not None
+    # Diastereomeric D-Mannitol must NOT cross-match D-Sorbitol in UD-2017 via _verified_vt_profile
+    assert _verified_vt_profile("OC[C@@H](O)[C@@H](O)[C@H](O)[C@H](O)CO", vt_dir) is None
+
+    # 3. Canonical Sucrose SMILES matches Hopkins 2012 CWR fit, and all KNOWN_SOLUTE_SMILES are RDKit canonical
+    for k_nm, k_smi in KNOWN_SOLUTE_SMILES.items():
+        if not k_smi:
+            continue
+        assert Chem.MolToSmiles(Chem.MolFromSmiles(k_smi), canonical=True) == k_smi, (
+            f"KNOWN_SOLUTE_SMILES[{k_nm!r}] is not canonical RDKit SMILES"
+        )
+    s1_pub = curate_catalog_csv((REPO_ROOT / "data" / "pubchem_cryo_benchmark.csv").read_text(encoding="utf-8"))
+    suc_can = next(c["canonical_smiles"] for c in s1_pub["candidates"] if c["chemical_name"] == "Sucrose")
+    cwr_suc, risk_suc, _ = estimate_critical_warming_rate(
+        {"extracellular_sugar_smiles": suc_can, "extracellular_sugar_pct": 60.0, "water_pct": 40.0}
+    )
+    assert cwr_suc is not None and 200000.0 <= cwr_suc <= 400000.0 and risk_suc == "high"
+
+    # 4. Stage 4 plate_csv neutralizes spreadsheet formula prefixes on chemical names while preserving negative floats
+    evil_cands = [
+        {"catalog_id": "E1", "chemical_name": "=CMD|'/C calc'!A0", "canonical_smiles": "CS(C)=O", "cryo_role": "penetrating_solute"},
+        {"catalog_id": "E2", "chemical_name": "Formamide", "canonical_smiles": "NC=O", "cryo_role": "penetrating_solute"},
+    ]
+    evil_s4 = run_active_learning_plate(candidates=evil_cands)
+    csv_rows = list(csv.DictReader(io.StringIO(evil_s4["plate_csv"])))
+    assert any(r["penetrating_cpa_name"].startswith("'=CMD") for r in csv_rows)
+    assert all(float(r["est_tg_c"]) < 0.0 for r in csv_rows)
+
+    # 5. Live openCOSMO-RS Stage 4 G^E/RT + flat PC_004 lookup when self-owned ORCA 6 cache + opencosmorspy exist
+    if (
+        _load_opencosmors_engine() is not None
+        and DEFAULT_USER_ORCA_GENERATED_CACHE_DIR.is_dir()
+        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "h2o_solvent_orca6_cpcm.orcacosmo").is_file()
+        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_011_orca6_cpcm.orcacosmo").is_file()
+        and (DEFAULT_USER_ORCA_GENERATED_CACHE_DIR / "vcw_001_orca6_cpcm.orcacosmo").is_file()
+    ):
+        monkeypatch.setenv("VCW_ORCACOSMO_DIR", str(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR))
+        if VT2005_SIBLING_DIR.is_dir():
+            monkeypatch.setenv("VCW_VT2005_DIR", str(VT2005_SIBLING_DIR))
+        orca_entries = _scan_orcacosmo_dir_entries(DEFAULT_USER_ORCA_GENERATED_CACHE_DIR)
+        assert "CC(O)C(C)O" in orca_entries  # Flat PC_004 2,3-Butanediol resolves without re-running ORCA
+        assert "C[C@@H](O)[C@@H](C)O" not in orca_entries  # Specified diastereomer never cross-matches meso profile
+
+        s2_pub = evaluate_solvation_stage(s1_pub["candidates"])
+        assert s2_pub["summary"]["pending_external_qc_count"] == 0
+        custom_tre = score_custom_formulation(
+            penetrating_cpa_name="Dimethyl sulfoxide",
+            penetrating_cpa_smiles="CS(C)=O",
+            penetrating_cpa_pct=24.0,
+            amide_modulator_name="Formamide",
+            amide_modulator_smiles="NC=O",
+            amide_modulator_pct=14.0,
+            extracellular_sugar_name="D-(+)-Trehalose",
+            extracellular_sugar_smiles=tre_smi,
+            extracellular_sugar_pct=6.0,
+            water_pct=56.0,
+            candidates=s1_pub["candidates"],
+            solvation_records=s2_pub["records"],
+        )["well"]
+        assert custom_tre["solute_ln_gamma_253k"] is not None
+        assert custom_tre["solute_ln_gamma_source"] == "opencosmors_orca"
+        assert custom_tre["ternary_ge_rt_253k"] is not None
+        assert math.isfinite(float(custom_tre["ternary_ge_rt_253k"]))
+
+        # Verify direct _mixture_excess_gibbs_253k openCOSMO-RS path agrees with score_custom_formulation
+        direct_ge = _mixture_excess_gibbs_253k(
+            custom_tre,
+            None,
+            None,
+            orca_engine=_load_opencosmors_engine(),
+            orca_profiles=orca_entries,
+            water_orca_entries=orca_entries["O"],
+            preferred_orca_qc_level="CPCM",
+        )
+        assert direct_ge == custom_tre["ternary_ge_rt_253k"]
+
+        # Full 96-well plate with VT-2005 + ORCA leaves ZERO None ln(gamma) or G^E/RT across all 96 wells,
+        # and every well containing an ORCA-only solute (Trehalose, Sucrose, Raffinose, or 3-Methoxy-1,2-propanediol)
+        # resolves homogeneously via opencosmors_orca.
+        plate_s4 = run_active_learning_plate(
+            candidates=s1_pub["candidates"],
+            solvation_records=s2_pub["records"],
+        )
+        assert all(w["solute_ln_gamma_253k"] is not None for w in plate_s4["wells"])
+        assert all(w["ternary_ge_rt_253k"] is not None for w in plate_s4["wells"])
+        orca_only_names = {"D-(+)-Trehalose", "Sucrose", "D-Raffinose", "3-Methoxy-1,2-propanediol"}
+        orca_only_wells = [
+            w
+            for w in plate_s4["wells"]
+            if (w["extracellular_sugar_pct"] > 0.0 and w["extracellular_sugar_name"] in orca_only_names)
+            or (w["penetrating_cpa_pct"] > 0.0 and w["penetrating_cpa_name"] in orca_only_names)
+        ]
+        assert len(orca_only_wells) > 0
+        assert all(w["solute_ln_gamma_source"] == "opencosmors_orca" for w in orca_only_wells)
+
+    # 6. README Stage 1 accuracy, UI tooltip hygiene, and CITATION.cff ORCiD + affiliation checks
+    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "thiiranes" not in readme_text.lower()
+    assert "primary alkyl halides" not in readme_text.lower()
+
+    html_text = (REPO_ROOT / "vcw" / "static" / "index.html").read_text(encoding="utf-8")
+    js_text = (REPO_ROOT / "vcw" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "decided by slot" not in html_text.lower()
+    assert "permeability by slot" not in js_text.lower()
+    assert "uncited" not in html_text.lower()
+    assert "uncited" not in js_text.lower()
+
+    cff_text = (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8")
+    assert "https://orcid.org/0009-0000-6128-7488" in cff_text
+    assert "Department of Life Sciences, Deshbandhu College, University of Delhi" in cff_text
+
+
+
 
