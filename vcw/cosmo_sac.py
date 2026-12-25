@@ -60,10 +60,12 @@ SMILES_TO_CAS: dict[str, str] = {
     "OCCCO": "504-63-2",
     "OCC(O)CO": "56-81-5",
     # VT-2005 #569 (CAS 6982-25-8) DMol3 coordinates (569.car) are (2R,3S) meso-butane-2,3-diol
-    # (OWBTYPJTUOEWEK-ZXZARUISSA-N). Map meso and stereo-unspecified PC_004 (flat CC(O)C(C)O, CAS 513-85-9)
-    # here while blocking chiral (2R,3R) and (2S,3S) diastereomers from matching meso #569.
-    "CC(O)C(C)O": "6982-25-8",
+    # (OWBTYPJTUOEWEK-ZXZARUISSA-N). Map meso first (so CAS_TO_SMILES['6982-25-8'] and ['5341-95-7']
+    # resolve to meso) plus stereo-unspecified PC_004 (flat CC(O)C(C)O, CAS 513-85-9) while blocking
+    # chiral (2R,3R) and (2S,3S) diastereomers from matching meso #569.
     "C[C@H](O)[C@@H](C)O": "6982-25-8",
+    "C[C@@H](O)[C@H](C)O": "6982-25-8",
+    "CC(O)C(C)O": "6982-25-8",
     "CCC(O)CO": "584-03-2",
     "CC(O)CCO": "107-88-0",
     "OCCCCO": "110-63-4",
@@ -110,11 +112,14 @@ CAS_SYNONYM_TO_VT2005: dict[str, str] = {
     "5341-95-7": "6982-25-8",
 }
 CAS_TO_SMILES: dict[str, str] = {}
+CAS_TO_ALLOWED_SMILES: dict[str, set[str]] = {}
 for _smi_key, _cas_val in SMILES_TO_CAS.items():
     CAS_TO_SMILES.setdefault(_cas_val, _smi_key)
+    CAS_TO_ALLOWED_SMILES.setdefault(_cas_val, set()).add(_smi_key)
 for _syn_cas, _vt_cas in CAS_SYNONYM_TO_VT2005.items():
     if _vt_cas in CAS_TO_SMILES:
         CAS_TO_SMILES.setdefault(_syn_cas, CAS_TO_SMILES[_vt_cas])
+CAS_TO_SMILES["513-85-9"] = "CC(O)C(C)O"
 WATER_CAS = "7732-18-5"
 
 _INDEX_FILENAMES = (
@@ -364,7 +369,11 @@ def profile_for_smiles(
     if not cas and cas_hint:
         cleaned_cas = str(cas_hint).strip()
         if is_valid_cas_number(cleaned_cas):
-            cas = CAS_SYNONYM_TO_VT2005.get(cleaned_cas, cleaned_cas)
+            resolved_cas = CAS_SYNONYM_TO_VT2005.get(cleaned_cas, cleaned_cas)
+            allowed_smis = CAS_TO_ALLOWED_SMILES.get(resolved_cas)
+            if allowed_smis and canonical_smiles and canonical_smiles not in allowed_smis:
+                return None
+            cas = resolved_cas
     if not cas:
         return None
     base = resolve_vt2005_dir(vt2005_dir)
