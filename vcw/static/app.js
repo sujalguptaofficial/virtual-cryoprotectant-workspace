@@ -4487,10 +4487,38 @@
     return { cpa: cpa, am: am, sug: sug, extra: extra, wat: wat };
   }
 
+  function pruneConflictingS3ExtraSolutes(cpaPct, amPct, sugPct) {
+    if (!Array.isArray(state.s3CocktailExtraSolutes) || state.s3CocktailExtraSolutes.length === 0) return;
+    const activeNames = new Set();
+    const activeSmiles = new Set();
+    [
+      ["s3-ck-cpa-select", cpaPct],
+      ["s3-ck-amide-select", amPct],
+      ["s3-ck-sugar-select", sugPct]
+    ].forEach(function (pair) {
+      const sel = $(pair[0]);
+      const pct = Number(pair[1] || 0);
+      if (!sel || !sel.value || sel.value === "None" || pct <= 0) return;
+      activeNames.add(String(sel.value).trim().toLowerCase());
+      const smi = selectedOptionSmiles(pair[0], sel.value);
+      if (smi) activeSmiles.add(String(smi).trim());
+    });
+    if (activeNames.size === 0 && activeSmiles.size === 0) return;
+    state.s3CocktailExtraSolutes = state.s3CocktailExtraSolutes.filter(function (it) {
+      if (!it || Number(it.pct) <= 0 || !it.name || it.name === "None") return false;
+      const nm = String(it.name).trim().toLowerCase();
+      const smi = String(it.smiles || "").trim();
+      if (activeNames.has(nm)) return false;
+      if (smi && activeSmiles.has(smi)) return false;
+      return true;
+    });
+  }
+
   function handleCocktailBuilderInput(changedId, evType) {
     let cpa = Math.max(0, parseFloat(($("s3-ck-cpa-pct") && $("s3-ck-cpa-pct").value) || "0") || 0);
     let am = Math.max(0, parseFloat(($("s3-ck-amide-pct") && $("s3-ck-amide-pct").value) || "0") || 0);
     let sug = Math.max(0, parseFloat(($("s3-ck-sugar-pct") && $("s3-ck-sugar-pct").value) || "0") || 0);
+    pruneConflictingS3ExtraSolutes(cpa, am, sug);
     const extra = getActiveS3ExtraSolutes().reduce(function (acc, it) { return acc + (Number(it.pct) || 0); }, 0);
 
     if (changedId === "s3-ck-cpa-pct") {
@@ -4575,6 +4603,8 @@
         $("s3-ck-sugar-pct").value = sug.toFixed(1);
       }
     }
+
+    pruneConflictingS3ExtraSolutes(cpa, am, sug);
 
     if ($("s3-cocktail-preset") && $("s3-cocktail-preset").value !== "stage4_active") {
       $("s3-cocktail-preset").value = "stage4_active";

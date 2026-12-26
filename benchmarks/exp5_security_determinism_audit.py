@@ -39,8 +39,17 @@ def _populate_orca_dir(dest_dir: Path) -> None:
                     (dest_dir / Path(nm).name).write_bytes(zf.read(nm))
         return
     if ORCA_LOCAL_CACHE_DIR.is_dir():
+        copied = 0
         for src in sorted(ORCA_LOCAL_CACHE_DIR.glob("*.orcacosmo")):
             (dest_dir / src.name).write_bytes(src.read_bytes())
+            copied += 1
+        if copied > 0:
+            return
+    raise FileNotFoundError(
+        f"ORCA 6.1.1 CPCM profile archive not found at {ORCA_CPCM_ZIP_PATH} or {ORCA_LOCAL_CACHE_DIR}. "
+        "Download vcw_orca611_cpcm_26profiles_zenodo.zip from https://doi.org/10.5281/zenodo.25648234 "
+        "and place it beside the repository folder or set VCW_ORCA_CPCM_ZIP."
+    )
 
 
 def run_experiment_5() -> dict[str, Any]:

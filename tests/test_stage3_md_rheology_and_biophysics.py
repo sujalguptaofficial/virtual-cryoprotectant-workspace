@@ -1377,7 +1377,17 @@ def test_v194_molar2p_radau_multisolute_extra_solutes_and_calibrated_cwr(
             console.error("Bad Stage 3 water label with Co-CPA:", elements["s3-ck-water-lbl"].textContent);
             process.exit(72);
           }
-          // Switching to trehalose_glass must clear s3CocktailExtraSolutes (Water 56.0%, no '+')
+          // Changing primary Stage 3 CPA dropdown to the imported Co-CPA must prune the duplicate extra solute
+          const importedCoCpa = elements["pour-cpa2-select"].value;
+          elements["s3-ck-cpa-select"].value = importedCoCpa;
+          elements["s3-ck-cpa-select"].dispatch("change");
+          if (elements["s3-ck-water-lbl"].textContent !== "Water 77.0%") {
+            console.error("Duplicate extra solute was not pruned when primary Stage 3 CPA changed:", elements["s3-ck-water-lbl"].textContent);
+            process.exit(74);
+          }
+          // Re-import stage4_active, then verify switching to trehalose_glass clears s3CocktailExtraSolutes (Water 56.0%, no '+')
+          elements["s3-cocktail-preset"].value = "stage4_active";
+          elements["s3-cocktail-preset"].dispatch("change");
           elements["s3-cocktail-preset"].value = "trehalose_glass";
           elements["s3-cocktail-preset"].dispatch("change");
           if (elements["s3-ck-water-lbl"].textContent !== "Water 56.0%") {

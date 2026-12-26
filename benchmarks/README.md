@@ -58,7 +58,7 @@ uv run --extra cosmors python benchmarks/run_all.py --figures-only
 uv run python benchmarks/verify_suite.py
 ```
 
-`common.py` resolves the repository root automatically and honors `VCW_REPO_ROOT`, `VCW_CATALOG_1000`, `VCW_ORCA_CPCM_ZIP`, `VCW_VT2005_DIR`, and `VCW_TUHH_ORCACOSMO_DIR`.
+`common.py` resolves the repository root automatically, auto-discovers `vcw_orca611_cpcm_26profiles_zenodo.zip` (from Zenodo DOI `10.5281/zenodo.25648234`) when placed beside or inside the repository folder (or in `~/.vcw_local/`), and honors `VCW_REPO_ROOT`, `VCW_CATALOG_1000`, `VCW_ORCA_CPCM_ZIP`, `VCW_VT2005_DIR`, and `VCW_TUHH_ORCACOSMO_DIR`.
 
 ## Summary of verified `v1.9.4` results
 

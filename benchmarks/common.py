@@ -56,6 +56,8 @@ ORCA_CPCM_ZIP_PATH = _resolve_first_existing(
     "VCW_ORCA_CPCM_ZIP",
     [
         EXPERIMENTS_DIR / "data" / "vcw_orca611_cpcm_26profiles_zenodo.zip",
+        REPO_CANDIDATE / "vcw_orca611_cpcm_26profiles_zenodo.zip",
+        WORKSPACE_PARENT / "vcw_orca611_cpcm_26profiles_zenodo.zip",
         WORKSPACE_PARENT.parent / "vcw_orca611_cpcm_26profiles_zenodo.zip",
         Path.home() / ".vcw_local" / "vcw_orca611_cpcm_26profiles_zenodo.zip",
     ],

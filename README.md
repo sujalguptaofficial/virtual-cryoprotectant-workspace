@@ -12,7 +12,7 @@ Virtual Cryoprotectant Workspace (`VCW`) is a local-first computational cryobiol
 
 ## Quick start
 
-Copy and paste the commands below into Terminal (macOS, Linux, or WSL2) or Command Prompt / PowerShell (Windows). Requires [Git](https://git-scm.com/) and [uv](https://docs.astral.sh/uv/) (if you downloaded the repository as a GitHub ZIP archive instead of `git clone`, `cd` into `virtual-cryoprotectant-workspace-main`).
+Copy and paste the commands below into Terminal (macOS, Linux, or WSL2) or Command Prompt / PowerShell (Windows). Requires [Git](https://git-scm.com/) and [uv](https://docs.astral.sh/uv/) (if you downloaded a GitHub ZIP archive instead of `git clone`, `cd` into `virtual-cryoprotectant-workspace-1.9.4` for the release tag ZIP or `virtual-cryoprotectant-workspace-main` for the branch ZIP).
 
 ### Step 1: install and switch on
 
