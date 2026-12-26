@@ -1,0 +1,5 @@
+cocktail_id,run_protocol,npt_steps,npt_duration_ps,em_converged,em_potential_kj_mol,npt_temperature_k,npt_density_kg_m3,npt_density_drift_kg_m3,npt_pressure_bar,wall_time_s
+CK_DMSO_FORM_TRE,independent_short_npt_from_minimized_box,250,0.5,True,-18943.6,255.41,1036.9,-11.17,1428.0,1.822
+CK_DMSO_FORM_TRE,independent_short_npt_from_minimized_box,500,1.0,True,-19588.4,257.7,1034.6,12.96,-281.9,2.597
+CK_DMSO_FORM_TRE,independent_short_npt_from_minimized_box,1000,2.0,True,-19490.0,256.23,1038.1,-5.3,-512.0,3.328
+CK_DMSO_FORM_TRE,independent_short_npt_from_minimized_box,2500,5.0,True,-18985.7,257.88,1049.8,-3.19,-12.2,5.583

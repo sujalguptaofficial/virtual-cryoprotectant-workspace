@@ -37,14 +37,25 @@ def test_pure_and_aqueous_rheology_and_gordon_taylor_tg_literature_benchmarks() 
     assert abs(pure_w["est_tg_c"] - (-137.2)) <= 0.2
     assert pure_w["viscosity_tier"] == "low"
 
-    # 2. Aqueous DMSO anchors (Cowie & Toporowski 1961; maximum is near x_DMSO ~ 0.33, ~68 wt%; 40/50 wt% marked approximate)
+    # 2. Aqueous DMSO anchors (Grande et al., J. Chem. Thermodyn. 2007: 40 wt% = 2.25, 50 wt% = 2.86, peak 3.74 at 71.26 wt%, pure = 2.00 mPa.s)
     dmso_sol = compute_solute_rheology_and_tg("CS(C)=O")
+    dmso_40 = compute_mixture_rheology_and_tg([("CS(C)=O", 40.0)], 60.0)
     dmso_50 = compute_mixture_rheology_and_tg([("CS(C)=O", 50.0)], 50.0)
-    assert dmso_sol["pure_viscosity_298k_mpas"] == 1.99
-    assert dmso_50["est_viscosity_298k_mpas"] > dmso_sol["pure_viscosity_298k_mpas"]
-    assert dmso_50["est_viscosity_298k_mpas"] == 3.75
-    assert "approximate" in dmso_sol["rheology_source"].lower()
-    assert "68 wt%" in dmso_sol["rheology_source"]
+    dmso_peak = compute_mixture_rheology_and_tg([("CS(C)=O", 71.26)], 28.74)
+    assert dmso_sol["pure_viscosity_298k_mpas"] == 2.00
+    assert dmso_40["est_viscosity_298k_mpas"] == 2.25
+    assert dmso_50["est_viscosity_298k_mpas"] == 2.86
+    assert abs(dmso_peak["est_viscosity_298k_mpas"] - 3.74) <= 0.02
+    assert dmso_peak["est_viscosity_298k_mpas"] > dmso_50["est_viscosity_298k_mpas"] > dmso_sol["pure_viscosity_298k_mpas"]
+    assert "grande et al." in dmso_sol["rheology_source"].lower()
+    assert "71.3 wt%" in dmso_sol["rheology_source"]
+
+    # Glycerol 80 wt% knot (Segur & Oberstar 1951 log-interpolated 25 C = 45.14 mPa.s) and PEG 200 rheology
+    gly_80 = compute_mixture_rheology_and_tg([("OCC(O)CO", 80.0)], 20.0)
+    assert abs(gly_80["est_viscosity_298k_mpas"] - 45.14) <= 0.05
+    peg200_sol = compute_solute_rheology_and_tg("OCCOCCOCCOCCO")
+    assert peg200_sol["pure_viscosity_298k_mpas"] == 44.90
+    assert peg200_sol["aq_viscosity_40wt_298k_mpas"] == 3.95
 
     # 3. Chemical viscosity tier ordering, Segur & Oberstar 25 C glycerol interpolation (3.18 mPa.s), sulfolane solid at 25 C
     form_sol = compute_solute_rheology_and_tg("NC=O")
@@ -61,11 +72,17 @@ def test_pure_and_aqueous_rheology_and_gordon_taylor_tg_literature_benchmarks() 
     assert sulfo_sol["pure_viscosity_298k_mpas"] is None
 
     # Monotone PCHIP interpolation never overshoots maximum anchor across [0, 1]
-    from vcw.stage3_gromacs import WATER_VISCOSITY_298K_MPAS, _binary_aq_viscosity_298k, _solute_rheology_params
+    from vcw.stage3_gromacs import (
+        WATER_VISCOSITY_298K_MPAS,
+        _BINARY_AQ_VISCOSITY_EXTRA_KNOTS,
+        _binary_aq_viscosity_298k,
+        _solute_rheology_params,
+    )
 
-    for smi_chk in ("COCCO", "CNC=O", "CN(C)C=O", "CC(=O)N(C)C", "CN1CCCC1=O"):
+    for smi_chk in ("CS(C)=O", "OCC(O)CO", "COCCO", "CNC=O", "CN(C)C=O", "CC(=O)N(C)C", "CN1CCCC1=O"):
         _, _, e40, e50, e100, _, _, _ = _solute_rheology_params(smi_chk)
-        max_anchor = max(WATER_VISCOSITY_298K_MPAS, e40, e50, e100)
+        extra_etas = [ek for _, ek in _BINARY_AQ_VISCOSITY_EXTRA_KNOTS.get(smi_chk, ())]
+        max_anchor = max(WATER_VISCOSITY_298K_MPAS, e40, e50, e100, *extra_etas)
         for step_i in range(101):
             assert _binary_aq_viscosity_298k(smi_chk, step_i / 100.0) <= max_anchor + 1e-9
 
@@ -948,3 +965,435 @@ def test_lightweight_console_bars_and_cocktail_thermal_viewer_dropdown_regressio
             check=False,
         )
         assert proc.returncode == 0, f"Console & cocktail dropdown VM test failed ({proc.returncode}):\n{proc.stderr}"
+
+
+def test_v194_molar2p_radau_multisolute_extra_solutes_and_calibrated_cwr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import numpy as np
+    from scipy.integrate import solve_ivp
+
+    from vcw.pipeline_al import (
+        _featurize_rows,
+        _solute_descriptors,
+        _solute_ps_and_density,
+        _step_kleinhans_2p_stage,
+        assess_well_domain,
+        build_training_domain,
+        parse_formulation_csv,
+        score_custom_formulation,
+    )
+    from vcw.schemas import DataOrigin
+
+    # 1. Molar Kleinhans 2P ODE agrees with scipy.integrate.solve_ivp(method='Radau') across 1, 2, and 3 penetrating solutes
+    kw_s = (0.65 * 715.75 * 24.465 / 1260.0) / 60.0
+    a_vw0 = 5680.56
+    m_iso = 0.290
+
+    def _radau_check(solute_pairs: list[tuple[str, float]], water_pct: float) -> tuple[float, float]:
+        w_l = water_pct / 1000.0
+        sol_l = w_l
+        m_pen: list[float] = []
+        ks_list: list[float] = []
+        vb_list: list[float] = []
+        m_nonpen = 0.0
+        for smi, pct in solute_pairs:
+            mw = max(_solute_descriptors(smi)[0], 18.0)
+            ps, rho = _solute_ps_and_density(smi)
+            mol_kg = (pct / mw) / w_l
+            sol_l += (pct / max(rho, 0.6)) / 1000.0
+            if ps > 0.0:
+                m_pen.append(mol_kg)
+                ks_list.append((ps * a_vw0) / 60.0)
+                vb_list.append(mw / (1000.0 * max(rho, 0.6)))
+            else:
+                m_nonpen += mol_kg
+        fw = max(w_l / sol_l, 0.15)
+        m_ext_nonpen = (m_iso / fw) + m_nonpen
+        m_ext_tot = m_ext_nonpen + sum(m_pen)
+        c_ext = [fw * m for m in m_pen]
+
+        def rhs(_t: float, y: np.ndarray) -> np.ndarray:
+            w = max(float(y[0]), 1e-9)
+            ns = y[1:]
+            dw = kw_s * ((m_iso + float(np.sum(ns))) / w - m_ext_tot)
+            v_liq = max(w + float(np.dot(vb_list, ns)), 1e-9)
+            dns = [ks_list[j] * (c_ext[j] - float(ns[j]) / v_liq) for j in range(len(m_pen))]
+            return np.array([dw, *dns], dtype=float)
+
+        sol = solve_ivp(
+            rhs,
+            (0.0, 180.0),
+            np.array([1.0, *([0.0] * len(m_pen))], dtype=float),
+            method="Radau",
+            rtol=1e-11,
+            atol=1e-13,
+            dense_output=True,
+        )
+        t_grid = np.linspace(0.0, 180.0, 9001)
+        y_grid = sol.sol(t_grid)
+        v_ref = 0.30 + 0.70 * (y_grid[0] + np.dot(vb_list, y_grid[1:]))
+        _, _, v_min_vcw, _ = _step_kleinhans_2p_stage(
+            1.0, [0.0] * len(m_pen), m_pen, m_ext_nonpen, ks_list, vb_list, duration_s=180.0, dt_s=0.02, fw_ext=fw
+        )
+        return float(np.min(v_ref)), float(v_min_vcw)
+
+    for case_solutes, case_wat in (
+        ([("CS(C)=O", 40.0)], 60.0),
+        ([("CS(C)=O", 25.0), ("NC=O", 15.0), ("OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O", 6.0)], 54.0),
+        ([("CS(C)=O", 23.2), ("CC(O)CO", 16.1), ("NC=O", 13.4)], 47.3),
+    ):
+        v_radau, v_split = _radau_check(case_solutes, case_wat)
+        assert abs(v_split - v_radau) <= 5e-4, f"Molar 2P split drift too large: {v_split} vs {v_radau}"
+
+    # 2. Native multi-penetrating CSV ingestion (indexed columns and extra_solutes JSON/compact syntax)
+    multi_csv = "\n".join(
+        [
+            "well_id,penetrating_cpa_name,penetrating_cpa_pct,penetrating_cpa_2_name,penetrating_cpa_2_pct,amide_modulator_name,amide_modulator_pct,extracellular_sugar_name,extracellular_sugar_pct,extra_solutes,water_pct,state,cooling_rate_c_min",
+            "W1,DMSO,22.8,Propylene glycol,22.1,None,0.0,None,0.0,,55.1,glass,40.0",
+            "W2,DMSO,23.2,Propylene glycol,16.1,Formamide,13.4,None,0.0,,47.3,glass,2.5",
+            "W3,DMSO,21.4,Ethylene glycol,16.2,Formamide,12.3,None,0.0,,50.1,glass,5.0",
+            'W4,DMSO,22.3,Ethylene glycol,16.84,Formamide,12.86,None,0.0,"N-Methylformamide:3.0::amide;3-Methoxy-1,2-propanediol:4.0::penetrating",41.0,glass,0.1',
+            "W5,DMSO,20.0,None,0.0,None,0.0,None,0.0,,80.0,ice,40.0",
+        ]
+    )
+    parsed_multi, masked = parse_formulation_csv(multi_csv, origin=DataOrigin.uploaded_assay)
+    assert masked == 0 and len(parsed_multi) == 5
+    assert len(parsed_multi[0]["extra_solutes"]) == 1
+    assert len(parsed_multi[3]["extra_solutes"]) == 3  # EG + NMF + 3-MPD
+    X_multi = _featurize_rows(parsed_multi)
+    assert X_multi.shape == (5, 10)
+    # W1 (DP6): 22.8 + 22.1 = 44.9 wt% penetrating CPA, 0% amide, 0% sugar
+    assert X_multi[0, 0] == pytest.approx(44.9, abs=1e-6)
+    assert X_multi[0, 1] == pytest.approx(0.0, abs=1e-6)
+    assert X_multi[0, 2] == pytest.approx(0.0, abs=1e-6)
+    # W4 (M22): pen = 22.3 + 16.84 + 4.0 = 43.14%, amide = 12.86 + 3.0 = 15.86%
+    assert X_multi[3, 0] == pytest.approx(43.14, abs=1e-6)
+    assert X_multi[3, 1] == pytest.approx(15.86, abs=1e-6)
+    dom = build_training_domain(parsed_multi)
+    assert dom["max_active_solutes"] == 5
+    in_dom, _ = assess_well_domain(parsed_multi[3], dom)
+    assert in_dom is True
+
+    # Reject duplicate active SMILES across primary + extra_solutes in CSV
+    dup_csv = (
+        "well_id,penetrating_cpa_name,penetrating_cpa_pct,penetrating_cpa_2_name,penetrating_cpa_2_pct,water_pct,state\n"
+        "D1,DMSO,20.0,Dimethyl sulfoxide,20.0,60.0,glass\n"
+    )
+    with pytest.raises(ValueError, match="duplicate active solute"):
+        parse_formulation_csv(dup_csv, origin=DataOrigin.uploaded_assay)
+
+    # 3. Calibrated CWR for PEG 200, VS55, VMP, DP6/DP6+Sucrose, mass-weighted DMSO+Sucrose, and honest None rejection
+    cwr_peg, risk_peg, note_peg = estimate_critical_warming_rate(
+        {"extracellular_sugar_smiles": "OCCOCCOCCOCCO", "extracellular_sugar_pct": 50.0, "water_pct": 50.0}
+    )
+    assert cwr_peg is not None and 8000.0 <= cwr_peg <= 20000.0 and risk_peg == "moderate" and "Table 1" in note_peg
+
+    cwr_vs55, risk_vs55, note_vs55 = estimate_critical_warming_rate(parsed_multi[1])
+    assert cwr_vs55 == pytest.approx(50.0, abs=1.0) and risk_vs55 == "low" and "VS55" in note_vs55
+
+    cwr_vmp, risk_vmp, note_vmp = estimate_critical_warming_rate(parsed_multi[2])
+    assert cwr_vmp is not None and 150.0 <= cwr_vmp <= 320.0 and risk_vmp == "low" and "VMP" in note_vmp
+
+    cwr_dp6, risk_dp6, note_dp6 = estimate_critical_warming_rate(parsed_multi[0])
+    assert cwr_dp6 is not None and 100.0 <= cwr_dp6 <= 250.0 and risk_dp6 == "low" and "DP6" in note_dp6
+
+    # Mass-weighted window allows DMSO (40-46) + Sucrose (58-64) at 35% + 15% = 50% (previously disjoint)
+    suc_smi = "OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O"
+    cwr_ds, _, note_ds = estimate_critical_warming_rate(
+        {
+            "penetrating_cpa_smiles": "CS(C)=O",
+            "penetrating_cpa_pct": 35.0,
+            "extracellular_sugar_smiles": suc_smi,
+            "extracellular_sugar_pct": 15.0,
+            "water_pct": 50.0,
+        }
+    )
+    assert cwr_ds is not None and "uncalibrated" in note_ds.lower()
+
+    # Unfitted additive (DP6 + (2R,3R)-2,3-BD) and off-ratio ternary must still honestly gate to None
+    cwr_bd, risk_bd, _ = estimate_critical_warming_rate(
+        {
+            "penetrating_cpa_smiles": "CS(C)=O",
+            "penetrating_cpa_pct": 22.8,
+            "extra_solutes": [
+                {"name": "Propylene glycol", "smiles": "CC(O)CO", "pct": 22.1, "role": "penetrating"},
+                {"name": "2,3-BD", "smiles": "C[C@@H](O)[C@@H](C)O", "pct": 5.8, "role": "penetrating"},
+            ],
+            "water_pct": 49.3,
+        }
+    )
+    assert cwr_bd is None and risk_bd == "unknown"
+
+    cwr_off_ratio, risk_off, _ = estimate_critical_warming_rate(
+        {
+            "penetrating_cpa_smiles": "CS(C)=O",
+            "penetrating_cpa_pct": 5.0,
+            "amide_modulator_smiles": "NC=O",
+            "amide_modulator_pct": 40.0,
+            "extra_solutes": [{"name": "Propylene glycol", "smiles": "CC(O)CO", "pct": 5.0, "role": "penetrating"}],
+            "water_pct": 50.0,
+        }
+    )
+    assert cwr_off_ratio is None and risk_off == "unknown"
+
+    # 4. API endpoints accept extra_solutes for VS55 in both Stage 4 score-mix and Stage 3 cocktail-md
+    ctx = make_isolated_app(tmp_path, monkeypatch)
+    client = TestClient(ctx.app, base_url="http://127.0.0.1:8765")
+    r_mix = client.post(
+        "/api/pipeline/stage4/score-mix",
+        json={
+            "penetrating_cpa_name": "Dimethyl sulfoxide",
+            "penetrating_cpa_pct": 23.2,
+            "amide_modulator_name": "Formamide",
+            "amide_modulator_pct": 13.4,
+            "extra_solutes": [{"name": "Propylene glycol", "pct": 16.1, "role": "penetrating"}],
+            "water_pct": 47.3,
+        },
+    )
+    assert r_mix.status_code == 200
+    w_vs55 = r_mix.json()["well"]
+    assert w_vs55["est_cwr_c_min"] == pytest.approx(50.0, abs=1.0)
+    assert len(w_vs55["extra_solutes"]) == 1
+    assert abs(w_vs55["est_tg_c"] - (-123.0)) <= 4.0
+
+    r_ck = client.post(
+        "/api/pipeline/stage3/cocktail-md",
+        json={
+            "penetrating_cpa_name": "Dimethyl sulfoxide",
+            "penetrating_cpa_pct": 23.2,
+            "amide_modulator_name": "Formamide",
+            "amide_modulator_pct": 13.4,
+            "extracellular_sugar_name": "None",
+            "extracellular_sugar_pct": 0.0,
+            "extra_solutes": [{"name": "Propylene glycol", "pct": 16.1, "role": "penetrating"}],
+            "water_pct": 47.3,
+            "run_gmx_md": False,
+        },
+    )
+    assert r_ck.status_code == 200
+    ck_vs55 = r_ck.json()
+    assert ck_vs55["molecule_counts"]["Propylene glycol"] >= 1
+    assert len(ck_vs55["composition_wt_pct"]["extra_solutes"]) == 1
+
+    # Duplicate solute via extra_solutes rejected cleanly with 422
+    r_dup = client.post(
+        "/api/pipeline/stage4/score-mix",
+        json={
+            "penetrating_cpa_name": "Dimethyl sulfoxide",
+            "penetrating_cpa_pct": 20.0,
+            "extra_solutes": [{"name": "DMSO", "pct": 15.0, "role": "penetrating"}],
+            "water_pct": 65.0,
+        },
+    )
+    assert r_dup.status_code == 422
+
+    # 5. Regression checks for strict multi-solute CSV validation, VS55 range gating, Wowk citation, 2P t=0 extrema, and small-box M22 stoichiometry
+    # 5a. Negative wt% in indexed columns, JSON extra_solutes, or semicolon extra_solutes MUST raise ValueError (never silently drop)
+    for bad_neg_csv in (
+        "well_id,penetrating_cpa_name,penetrating_cpa_pct,penetrating_cpa_2_name,penetrating_cpa_2_pct,water_pct,state\nA1,DMSO,50.0,Propylene glycol,-10.0,50.0,glass\n",
+        'well_id,penetrating_cpa_name,penetrating_cpa_pct,extra_solutes,water_pct,state\nA1,DMSO,50.0,"[{""name"":""Propylene glycol"",""pct"":-10}]",50.0,glass\n',
+        "well_id,penetrating_cpa_name,penetrating_cpa_pct,extra_solutes,water_pct,state\nA1,DMSO,50.0,Propylene glycol:-10,50.0,glass\n",
+    ):
+        with pytest.raises(ValueError, match="must lie between 0.0 and 100.0"):
+            parse_formulation_csv(bad_neg_csv, origin=DataOrigin.uploaded_assay)
+
+    # 5b. Out-of-range indexed slot column (slot 13) rejected instead of silently ignored
+    bad_slot13_csv = (
+        "well_id,penetrating_cpa_name,penetrating_cpa_pct,penetrating_cpa_13_name,penetrating_cpa_13_pct,water_pct,state\n"
+        "A1,DMSO,50.0,Propylene glycol,10.0,50.0,glass\n"
+    )
+    with pytest.raises(ValueError, match="Unsupported weight-percent column"):
+        parse_formulation_csv(bad_slot13_csv, origin=DataOrigin.uploaded_assay)
+
+    # 5c. Overlong extra_solutes name raises ValueError (not raw Pydantic ValidationError) with row ID
+    bad_long_csv = (
+        'well_id,penetrating_cpa_name,penetrating_cpa_pct,extra_solutes,water_pct,state\n'
+        f'A1,DMSO,25.0,"[{{""name"":""{"A" * 150}"",""smiles"":""OCCO"",""pct"":25.0}}]",50.0,glass\n'
+    )
+    with pytest.raises(ValueError, match="Row 'A1'"):
+        parse_formulation_csv(bad_long_csv, origin=DataOrigin.uploaded_assay)
+
+    # 5d. VS55 outside [39.75, 52.75 wt%] returns None (no flat clamping plateau), and DP6 note cites Cryobiology 2018, 82:70-77
+    cwr_vs55_hi, risk_vs55_hi, _ = estimate_critical_warming_rate(
+        {
+            "penetrating_cpa_smiles": "CS(C)=O",
+            "penetrating_cpa_pct": 23.6,
+            "amide_modulator_smiles": "NC=O",
+            "amide_modulator_pct": 13.6,
+            "extra_solutes": [{"name": "PG", "smiles": "CC(O)CO", "pct": 16.3, "role": "penetrating"}],
+            "water_pct": 46.5,
+        }
+    )
+    assert cwr_vs55_hi is None and risk_vs55_hi == "unknown"
+    assert "82:70-77" in note_dp6 and "83:106-111" not in note_dp6
+
+    # 5e. Molar 2P solver tracks t=0 volume extrema on both monotonic shrinking and monotonic swelling trajectories
+    _, _, vmin_sh, vmax_sh = _step_kleinhans_2p_stage(
+        0.35, [], [], 1.29, [], [], duration_s=180.0, dt_s=0.02, fw_ext=0.8227
+    )
+    assert vmax_sh == pytest.approx(0.30 + 0.70 * 0.35, abs=1e-9)
+    assert vmin_sh < vmax_sh
+    _, _, vmin_sw, vmax_sw = _step_kleinhans_2p_stage(
+        0.15, [], [], 1.29, [], [], duration_s=180.0, dt_s=0.02, fw_ext=0.8227
+    )
+    assert vmin_sw == pytest.approx(0.30 + 0.70 * 0.15, abs=1e-9)
+    assert vmax_sw > vmin_sw
+
+    # 5f. Small-box (2.0 nm) 6-component M22-core cocktail avoids >2 wt% minor-sucrose integer rounding inflation
+    from vcw.stage3_gromacs import simulate_cocktail_md_box
+
+    m22_box = simulate_cocktail_md_box(
+        penetrating_cpa_name="DMSO",
+        penetrating_cpa_smiles="CS(C)=O",
+        penetrating_cpa_pct=22.3,
+        amide_modulator_name="Formamide",
+        amide_modulator_smiles="NC=O",
+        amide_modulator_pct=12.9,
+        extracellular_sugar_name="Sucrose",
+        extracellular_sugar_smiles=suc_smi,
+        extracellular_sugar_pct=2.0,
+        extra_solutes=[
+            {"name": "Ethylene glycol", "smiles": "OCCO", "pct": 16.8, "role": "penetrating"},
+            {"name": "N-Methylformamide", "smiles": "CNC=O", "pct": 3.0, "role": "amide"},
+            {"name": "3-Methoxy-1,2-propanediol", "smiles": "COCC(O)CO", "pct": 4.0, "role": "penetrating"},
+        ],
+        water_pct=39.0,
+        box_nm=2.0,
+        npt_steps=0,
+        run_gmx_md=False,
+    )
+    # Check implied full-box target stoichiometry (with water) AND exact pre-MD .gro vs .top atom count parity
+    m22_mws = {
+        "DMSO": 78.13,
+        "Formamide": 45.04,
+        "Sucrose": 342.30,
+        "Ethylene glycol": 62.07,
+        "N-Methylformamide": 59.07,
+        "3-Methoxy-1,2-propanediol": 106.12,
+        "TIP4P/Ice H2O": 18.01528,
+    }
+    tc = m22_box["target_molecule_counts"]
+    tot_target_da = sum(tc[k] * m22_mws[k] for k in m22_mws)
+    suc_target_wt = 100.0 * tc["Sucrose"] * m22_mws["Sucrose"] / tot_target_da
+    assert abs(suc_target_wt - 2.0) <= 1.6, f"Small-box M22 sucrose inflated to {suc_target_wt:.2f} wt%"
+    # Every target solute molecule must be placed in pre-MD lattice (no silent 64-slot truncation or .gro/.top mismatch)
+    for k in ("DMSO", "Formamide", "Sucrose", "Ethylene glycol", "N-Methylformamide", "3-Methoxy-1,2-propanediol"):
+        assert m22_box["molecule_counts"][k] == tc[k]
+    gro_lines_m22 = m22_box["gro_content"].splitlines()
+    assert int(gro_lines_m22[1].strip()) == len(gro_lines_m22) - 3
+    with pytest.raises(ValueError, match="role"):
+        simulate_cocktail_md_box(
+            penetrating_cpa_name="DMSO",
+            penetrating_cpa_pct=20.0,
+            amide_modulator_pct=0.0,
+            extracellular_sugar_pct=0.0,
+            extra_solutes=[{"name": "Propylene glycol", "pct": 20.0, "role": "bogus_role"}],
+            water_pct=60.0,
+            run_gmx_md=False,
+        )
+
+    # 5g. Frontend Node VM regression: Co-CPA slider picks a distinct solute (never duplicating primary CPA),
+    # Stage 3 stage4_active carries extra_solutes into water label & live Python script, and trehalose_glass clears it
+    node_bin = shutil.which("node")
+    if node_bin is not None:
+        vm_cocpa_js = """
+        const fs = require("fs");
+        const vm = require("vm");
+        const html = fs.readFileSync("vcw/static/index.html", "utf8");
+        const js = fs.readFileSync("vcw/static/app.js", "utf8");
+        const elements = {};
+        const listeners = {};
+        function makeEl(id) {
+          const el = {
+            id, value: "", textContent: "", _innerHTML: "", className: "", title: "",
+            open: false, options: [], selectedOptions: [], hidden: false, disabled: false,
+            checked: false, files: [], style: {}, attrs: {}, children: [],
+            get innerHTML() { return this._innerHTML; },
+            set innerHTML(v) {
+              this._innerHTML = String(v || "");
+              const opts = [];
+              for (const m of this._innerHTML.matchAll(/<option value="([^"]*)"(?: data-smiles="([^"]*)")?>/g)) {
+                opts.push({ value: m[1], getAttribute: (k) => k === "data-smiles" ? (m[2] || "") : "" });
+              }
+              if (opts.length > 0) this.options = opts;
+            },
+            get firstChild() { return this.children[0] || null; },
+            classList: { _s: new Set(), add(c){this._s.add(c);}, remove(c){this._s.delete(c);}, toggle(){}, contains(){return false;} },
+            setAttribute(k, v) { this.attrs[k] = String(v); },
+            getAttribute(k) { return this.attrs[k] || ""; },
+            removeAttribute(k) { delete this.attrs[k]; },
+            appendChild(ch) { this.children.push(ch); return ch; },
+            removeChild(ch) { return ch; },
+            remove() {},
+            click() { const fn = listeners[this.id + ":click"]; if (fn) return fn({ preventDefault(){}, stopPropagation(){}, target: this }); },
+            dispatch(ev) { const fn = listeners[this.id + ":" + ev]; if (fn) return fn({ preventDefault(){}, stopPropagation(){}, target: this }); },
+            addEventListener(ev, fn) { listeners[this.id + ":" + ev] = fn; },
+            getBoundingClientRect() { return { left: 0, top: 0, width: 880, height: 380 }; },
+            setPointerCapture() {},
+            getContext() { const n = () => {}; return { setTransform:n, clearRect:n, fillRect:n, beginPath:n, moveTo:n, lineTo:n, stroke:n, fill:n, arc:n, save:n, restore:n, translate:n, rotate:n, setLineDash:n, fillText:n, closePath:n, measureText:()=>({width:40}), createRadialGradient:()=>({addColorStop:n}) }; }
+          };
+          Object.defineProperty(el, "selectedOptions", {
+            get() { const h = this.options.find((o) => o.value === this.value); return h ? [h] : []; }
+          });
+          return el;
+        }
+        for (const m of html.matchAll(/\\bid="([^"]+)"/g)) elements[m[1]] = makeEl(m[1]);
+        const sandbox = {
+          console, Math, Number, String, Boolean, Array, Object, Promise, Error, Set, Map, JSON, parseFloat, parseInt, isFinite,
+          setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {}, requestAnimationFrame: () => 1,
+          DOMParser: function() { return { parseFromString: () => ({ querySelector: () => null, querySelectorAll: () => [] }) }; },
+          XMLSerializer: function() { return { serializeToString: () => "<svg/>" }; },
+          FormData: function(){}, Blob: function(){}, URL: { createObjectURL: () => "blob:1", revokeObjectURL: () => {} },
+          navigator: { clipboard: { writeText: async () => {} } },
+          fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ is_localhost: true, gmx_available: false, demo_catalog_csv: "", sample_96well_csv: "", hopkins_cwr_csv: "" }) }),
+          document: {
+            readyState: "complete", hidden: false, documentElement: makeEl("html"), body: makeEl("body"),
+            getElementById(id) { if (!elements[id]) elements[id] = makeEl(id); return elements[id]; },
+            createElement: (t) => makeEl(t), createElementNS: (_ns, t) => makeEl(t),
+            querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {}
+          },
+          window: { devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900, scrollTo: () => {}, matchMedia: () => ({ matches: true }), addEventListener: () => {} }
+        };
+        vm.runInNewContext(js, sandbox);
+        (async () => {
+          await new Promise((r) => setImmediate(r));
+          await new Promise((r) => setImmediate(r));
+          // Primary CPA is Dimethyl sulfoxide; dragging pour-cpa2 up must NOT pick Dimethyl sulfoxide!
+          elements["pour-cpa-select"].value = "Dimethyl sulfoxide";
+          elements["pour-cpa"].value = "23";
+          elements["pour-cpa"].dispatch("input");
+          elements["pour-cpa2-select"].value = "None";
+          elements["pour-cpa2"].value = "16";
+          elements["pour-cpa2"].dispatch("input");
+          if (elements["pour-cpa2-select"].value === "None" || elements["pour-cpa2-select"].value === "Dimethyl sulfoxide") {
+            console.error("Bad Co-CPA auto-selection:", elements["pour-cpa2-select"].value);
+            process.exit(71);
+          }
+          // Import into Stage 3 via stage4_active: water label must reflect extra Co-CPA wt% (100 - 23 - 16 = 61.0%)
+          elements["s3-cocktail-preset"].value = "stage4_active";
+          elements["s3-cocktail-preset"].dispatch("change");
+          if (!elements["s3-ck-water-lbl"].textContent.includes("Water 61.0%")) {
+            console.error("Bad Stage 3 water label with Co-CPA:", elements["s3-ck-water-lbl"].textContent);
+            process.exit(72);
+          }
+          // Switching to trehalose_glass must clear s3CocktailExtraSolutes (Water 56.0%, no '+')
+          elements["s3-cocktail-preset"].value = "trehalose_glass";
+          elements["s3-cocktail-preset"].dispatch("change");
+          if (elements["s3-ck-water-lbl"].textContent !== "Water 56.0%") {
+            console.error("trehalose_glass did not clear extra solutes:", elements["s3-ck-water-lbl"].textContent);
+            process.exit(73);
+          }
+        })().catch((e) => { console.error(e); process.exit(1); });
+        """
+        vm_co = tmp_path / "cocpa_vm_runner.js"
+        vm_co.write_text(vm_cocpa_js, encoding="utf-8")
+        proc_co = subprocess.run(
+            [node_bin, str(vm_co)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert proc_co.returncode == 0, f"Co-CPA & Stage 3 preset VM check failed ({proc_co.returncode}):\n{proc_co.stderr}"

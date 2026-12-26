@@ -1,0 +1,9 @@
+catalog_id,chemical_name,canonical_smiles,cryo_role,force_field,atom_count,box_nm,water_molecules_in_box,gmx_solvated,gmx_em_converged,gmx_em_steps,gmx_em_potential_kj_mol,gmx_em_fmax_kj_mol_nm,gmx_solute_water_sr_kj_mol,gmx_solute_water_coul_kj_mol,gmx_solute_water_lj_kj_mol,gmx_box_density_g_l,hbond_contacts_2p9a,first_shell_waters_3p6a,wall_time_s
+S3_01,Dimethyl sulfoxide,CS(C)=O,penetrating_solute,MMFF94,10,3.0,905,True,True,130,-48905.7,834.99,-47.38,-30.41,-16.97,1007.52,4,11,0.414
+S3_02,Ethylene glycol,OCCO,penetrating_solute,MMFF94,10,3.0,905,True,True,90,-47860.88,755.14,-60.34,-52.0,-8.34,1006.53,6,11,0.34
+S3_03,Propylene glycol,CC(O)CO,penetrating_solute,MMFF94,13,3.0,904,True,True,95,-47861.53,749.16,-66.69,-50.36,-16.33,1006.29,6,10,0.344
+S3_04,Glycerol,OCC(O)CO,penetrating_solute,MMFF94,14,3.0,904,True,True,54,-46277.83,920.75,-29.13,-23.89,-5.24,1007.27,10,11,0.25
+S3_05,Formamide,NC=O,penetrating_solute,MMFF94,6,3.0,905,True,True,219,-49328.61,704.72,-31.34,-11.08,-20.26,1005.55,3,7,0.603
+S3_06,Acetamide,CC(N)=O,penetrating_solute,MMFF94,9,3.0,905,True,True,181,-48840.4,940.89,-61.8,-36.2,-25.6,1006.41,5,10,0.528
+S3_07,D-(+)-Trehalose,OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O,extracellular_protectant,MMFF94,45,3.0,896,True,True,62,-45278.43,615.13,-205.25,-193.86,-11.39,1013.8,32,31,0.306
+S3_08,Sucrose,OC[C@H]1O[C@@](CO)(O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@@H](O)[C@@H]1O,extracellular_protectant,MMFF94,45,3.0,893,True,True,51,-44353.46,884.05,-168.05,-132.4,-35.65,1010.47,23,20,0.307

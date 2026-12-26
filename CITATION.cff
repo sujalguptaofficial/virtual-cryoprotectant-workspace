@@ -9,8 +9,9 @@ authors:
     affiliation: "Independent Researcher, New Delhi, India"
     orcid: "https://orcid.org/0009-0000-6128-7488"
     website: "https://sujalgupta.vercel.app"
-version: "1.9.2"
-date-released: "2026-12-25"
+version: "1.9.4"
+date-released: "2026-12-26"
+doi: "10.5281/zenodo.25648234"
 license: "AGPL-3.0-only"
 url: "https://sujalgupta.vercel.app"
 repository-code: "https://github.com/sujalguptaofficial/virtual-cryoprotectant-workspace"
@@ -18,7 +19,7 @@ abstract: >-
   Local-first computational cryobiology workbench combining RDKit structure curation,
   COSMO-SAC and openCOSMO-RS sub-zero continuum solvation, pure and aqueous mixture
   rheology with multi-component Gordon-Taylor Tg, live 4-site TIP4P/Ice GROMACS energy
-  minimization and 253.15 K multi-solute cocktail simulations, Kleinhans Two-Parameter
+  minimization and 253.15 K multi-solute cocktail simulations, molar Kleinhans Two-Parameter
   cell-volume osmotic transport ODEs, and LightGBM 96-well formulation design.
 keywords:
   - cryobiology

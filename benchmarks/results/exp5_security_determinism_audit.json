@@ -1,0 +1,295 @@
+{
+  "experiment": "exp5_security_determinism_audit",
+  "total_probes": 32,
+  "passed_probes": 32,
+  "failed_probes": 0,
+  "pass_rate": 1.0,
+  "stage_determinism": [
+    {
+      "stage": "Stage 1 (RDKit curation)",
+      "replicates": 3,
+      "unique_hashes": 1,
+      "deterministic": true,
+      "sha256": "c588a56ad81c34ffbdef9b9e96d7ee869aee7e6d193da4eb85e2d31fe773ebd1"
+    },
+    {
+      "stage": "Stage 2 (COSMO-SAC + openCOSMO-RS)",
+      "replicates": 3,
+      "unique_hashes": 1,
+      "deterministic": true,
+      "sha256": "2be3a97e71acac2efe5f08c35d86c554f6d65c882b923a104d51e917f7b62cef"
+    },
+    {
+      "stage": "Stage 3 pre-MD (conformer/topology/rheology, gmx off)",
+      "replicates": 3,
+      "unique_hashes": 1,
+      "deterministic": true,
+      "sha256": "a4fe74634eadd0642dde234e7592c25241feb7173fde23c147c1c0d64a4dc396"
+    },
+    {
+      "stage": "Stage 4 (LightGBM 96-well plate + 2P + CWR)",
+      "replicates": 3,
+      "unique_hashes": 1,
+      "deterministic": true,
+      "sha256": "a6803f208a9138e04485fd5019c29861ef167cdc1d9cbbab34933f9ceecda6b9"
+    }
+  ],
+  "probes": [
+    {
+      "category": "http_security",
+      "probe_id": "SEC_01_HEADERS",
+      "description": "Localhost GET /api/system/status emits strict browser security headers",
+      "expected": "200 + nosniff + DENY + CSP",
+      "observed": "200 | {'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'content-security-policy': True}",
+      "passed": true
+    },
+    {
+      "category": "http_security",
+      "probe_id": "SEC_02_HOST_REBIND",
+      "description": "Reject spoofed non-localhost Host header (DNS rebinding protection)",
+      "expected": "HTTP 400 or 403",
+      "observed": "HTTP 400",
+      "passed": true
+    },
+    {
+      "category": "http_security",
+      "probe_id": "SEC_03_CROSS_ORIGIN",
+      "description": "Block cross-origin POST to /api/pipeline/stage1",
+      "expected": "HTTP 403",
+      "observed": "HTTP 403",
+      "passed": true
+    },
+    {
+      "category": "http_security",
+      "probe_id": "SEC_04_CROSS_PORT",
+      "description": "Block cross-port localhost Origin POST to /api/pipeline/stage1",
+      "expected": "HTTP 403",
+      "observed": "HTTP 403",
+      "passed": true
+    },
+    {
+      "category": "http_security",
+      "probe_id": "SEC_05_FORM_CSRF",
+      "description": "Reject HTML form POST without JSON Content-Type",
+      "expected": "HTTP 403 or 415",
+      "observed": "HTTP 403",
+      "passed": true
+    },
+    {
+      "category": "tunnel_isolation",
+      "probe_id": "SEC_06_TUNNEL_TERMINAL",
+      "description": "Block proxied remote visitor on /api/code/open-terminal",
+      "expected": "HTTP 403",
+      "observed": "HTTP 403",
+      "passed": true
+    },
+    {
+      "category": "tunnel_isolation",
+      "probe_id": "SEC_07_TUNNEL_SHUTDOWN",
+      "description": "Block proxied remote visitor on /api/system/shutdown",
+      "expected": "HTTP 403",
+      "observed": "HTTP 403",
+      "passed": true
+    },
+    {
+      "category": "tunnel_isolation",
+      "probe_id": "SEC_08_TUNNEL_ORCA_SINGLE",
+      "description": "Block proxied remote visitor on /api/pipeline/stage2/run-orca-one",
+      "expected": "HTTP 403",
+      "observed": "HTTP 403",
+      "passed": true
+    },
+    {
+      "category": "tunnel_isolation",
+      "probe_id": "SEC_09_TUNNEL_ORCA_STAGE2",
+      "description": "Block proxied remote visitor on /api/pipeline/stage2",
+      "expected": "HTTP 403",
+      "observed": "HTTP 403",
+      "passed": true
+    },
+    {
+      "category": "tunnel_isolation",
+      "probe_id": "SEC_09B_TUNNEL_ORCA_JOB_START",
+      "description": "Block proxied remote visitor on /api/orca-job/start",
+      "expected": "HTTP 403",
+      "observed": "HTTP 403",
+      "passed": true
+    },
+    {
+      "category": "tunnel_isolation",
+      "probe_id": "SEC_09C_TUNNEL_ORCA_JOB_STATUS",
+      "description": "Proxied GET /api/orca-job/status returns inert idle stub without host job state",
+      "expected": "HTTP 200 idle stub (job_id=0)",
+      "observed": "HTTP 200, status=idle, job_id=0",
+      "passed": true
+    },
+    {
+      "category": "tunnel_isolation",
+      "probe_id": "SEC_10_TUNNEL_GMX_STAGE3",
+      "description": "Force gmx_solvated=False and gmx_em_executed=False for proxied visitor on /api/pipeline/stage3",
+      "expected": "HTTP 200 with gmx disabled and no gmx_binary",
+      "observed": "HTTP 200, gmx_solvated=False, gmx_em=False",
+      "passed": true
+    },
+    {
+      "category": "tunnel_isolation",
+      "probe_id": "SEC_11_TUNNEL_GMX_COCKTAIL",
+      "description": "Block proxied remote visitor on /api/pipeline/stage3/cocktail-md",
+      "expected": "HTTP 403",
+      "observed": "HTTP 403",
+      "passed": true
+    },
+    {
+      "category": "tunnel_isolation",
+      "probe_id": "SEC_12_TUNNEL_STATUS_SCRUB",
+      "description": "Remote tunnel GET /api/system/status scrubs all workstation filesystem paths",
+      "expected": "HTTP 200 and zero host paths",
+      "observed": "HTTP 200, path_leaked=False",
+      "passed": true
+    },
+    {
+      "category": "input_validation",
+      "probe_id": "JSON_01_STAGE1_NAN",
+      "description": "Reject non-finite JSON token on /api/pipeline/stage1",
+      "expected": "HTTP 400 or 422",
+      "observed": "HTTP 422",
+      "passed": true
+    },
+    {
+      "category": "input_validation",
+      "probe_id": "JSON_02_STAGE2_INF",
+      "description": "Reject non-finite JSON token on /api/pipeline/stage2",
+      "expected": "HTTP 400 or 422",
+      "observed": "HTTP 422",
+      "passed": true
+    },
+    {
+      "category": "input_validation",
+      "probe_id": "JSON_03_STAGE3_NEG_INF",
+      "description": "Reject non-finite JSON token on /api/pipeline/stage3",
+      "expected": "HTTP 400 or 422",
+      "observed": "HTTP 422",
+      "passed": true
+    },
+    {
+      "category": "input_validation",
+      "probe_id": "JSON_04_STAGE4_NAN",
+      "description": "Reject non-finite JSON token on /api/pipeline/stage4",
+      "expected": "HTTP 400 or 422",
+      "observed": "HTTP 422",
+      "passed": true
+    },
+    {
+      "category": "csv_sanitization",
+      "probe_id": "CSV_01_CELL_PREFIXES",
+      "description": "Neutralize =, +, -, @, \\t, \\r, \\n and whitespace-prefixed CSV formula payloads",
+      "expected": "9/9 prefixed with single quote",
+      "observed": "failed=[]",
+      "passed": true
+    },
+    {
+      "category": "csv_sanitization",
+      "probe_id": "CSV_02_STAGE1_EXPORTS",
+      "description": "Stage 1 clean_csv and quarantined_csv neutralize formula injection end-to-end",
+      "expected": "Both exports quote-escaped",
+      "observed": "clean_ok=True, quar_ok=True",
+      "passed": true
+    },
+    {
+      "category": "csv_sanitization",
+      "probe_id": "CSV_03_STAGE4_PLATE_CSV",
+      "description": "Stage 4 plate_csv neutralizes = and tab/+-prefixed formula payloads in candidate names",
+      "expected": "All injected name cells start with single quote",
+      "observed": "cmd_cells=96 (all_quoted=True), hyp_cells=43 (all_quoted=True)",
+      "passed": true
+    },
+    {
+      "category": "path_scrubbing",
+      "probe_id": "PATH_01_POSIX_WIN_SCRUB",
+      "description": "Stage 3 GROMACS sanitizer strips paths, binary, and hostname; Stage 2 strips POSIX/macOS/Windows paths",
+      "expected": "Zero sensitive path leaks (plus hostname/binary in Stage 3)",
+      "observed": "gmx_clean=True, s2_clean=True",
+      "passed": true
+    },
+    {
+      "category": "physics_gates",
+      "probe_id": "GATE_01_STEREO_GUARD",
+      "description": "Block tetrahedral (R,R vs meso) and E/Z diastereomer cache cross-matching",
+      "expected": "Both cross-matches rejected",
+      "observed": "tet_block=True, ez_block=True",
+      "passed": true
+    },
+    {
+      "category": "physics_gates",
+      "probe_id": "GATE_02_NO_SYNTHETIC_LNGAMMA",
+      "description": "Uncached non-volatile disaccharide stays pending_external_qc with null ln(gamma) and valid ORCA deck",
+      "expected": "status=pending_external_qc, ln_gamma=None",
+      "observed": "status=pending_external_qc, ln253=None",
+      "passed": true
+    },
+    {
+      "category": "physics_gates",
+      "probe_id": "GATE_03_QC_PAIRING_GUARD",
+      "description": "Refuse openCOSMO-RS calculation when CPCM solute is paired with COSMO water",
+      "expected": "opencosmors.available=False",
+      "observed": "available=False",
+      "passed": true
+    },
+    {
+      "category": "physics_gates",
+      "probe_id": "GATE_04_NO_FABRICATED_VIABILITY",
+      "description": "Stage 4 literature seed emits null pred_viability_pct across all 96 wells when viability is unmeasured",
+      "expected": "96/96 null viability + no_viability_data",
+      "observed": "null_count=96/96, status=no_viability_data",
+      "passed": true
+    },
+    {
+      "category": "physics_gates",
+      "probe_id": "GATE_05_CWR_RANGE_GATE",
+      "description": "Out-of-range DMSO 25 wt% returns null CWR instead of exponential extrapolation",
+      "expected": "cwr=None, risk=unknown",
+      "observed": "cwr=None, risk=unknown",
+      "passed": true
+    },
+    {
+      "category": "physics_gates",
+      "probe_id": "GATE_06_MASS_BALANCE",
+      "description": "Reject formulation summing to 110.0 wt% outside 100.0 \u00b1 0.1 wt%",
+      "expected": "ValueError raised",
+      "observed": "raised=True",
+      "passed": true
+    },
+    {
+      "category": "determinism",
+      "probe_id": "DET_STAGE_1",
+      "description": "3 repeated runs of Stage 1 (RDKit curation) yield identical canonical SHA-256",
+      "expected": "unique_hashes=1",
+      "observed": "unique_hashes=1, sha256=c588a56ad81c",
+      "passed": true
+    },
+    {
+      "category": "determinism",
+      "probe_id": "DET_STAGE_2",
+      "description": "3 repeated runs of Stage 2 (COSMO-SAC + openCOSMO-RS) yield identical canonical SHA-256",
+      "expected": "unique_hashes=1",
+      "observed": "unique_hashes=1, sha256=2be3a97e71ac",
+      "passed": true
+    },
+    {
+      "category": "determinism",
+      "probe_id": "DET_STAGE_3",
+      "description": "3 repeated runs of Stage 3 pre-MD (conformer/topology/rheology, gmx off) yield identical canonical SHA-256",
+      "expected": "unique_hashes=1",
+      "observed": "unique_hashes=1, sha256=a4fe74634ead",
+      "passed": true
+    },
+    {
+      "category": "determinism",
+      "probe_id": "DET_STAGE_4",
+      "description": "3 repeated runs of Stage 4 (LightGBM 96-well plate + 2P + CWR) yield identical canonical SHA-256",
+      "expected": "unique_hashes=1",
+      "observed": "unique_hashes=1, sha256=a6803f208a91",
+      "passed": true
+    }
+  ]
+}

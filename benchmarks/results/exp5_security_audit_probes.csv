@@ -1,0 +1,33 @@
+category,probe_id,description,expected,observed,passed
+http_security,SEC_01_HEADERS,Localhost GET /api/system/status emits strict browser security headers,200 + nosniff + DENY + CSP,"200 | {'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'content-security-policy': True}",True
+http_security,SEC_02_HOST_REBIND,Reject spoofed non-localhost Host header (DNS rebinding protection),HTTP 400 or 403,HTTP 400,True
+http_security,SEC_03_CROSS_ORIGIN,Block cross-origin POST to /api/pipeline/stage1,HTTP 403,HTTP 403,True
+http_security,SEC_04_CROSS_PORT,Block cross-port localhost Origin POST to /api/pipeline/stage1,HTTP 403,HTTP 403,True
+http_security,SEC_05_FORM_CSRF,Reject HTML form POST without JSON Content-Type,HTTP 403 or 415,HTTP 403,True
+tunnel_isolation,SEC_06_TUNNEL_TERMINAL,Block proxied remote visitor on /api/code/open-terminal,HTTP 403,HTTP 403,True
+tunnel_isolation,SEC_07_TUNNEL_SHUTDOWN,Block proxied remote visitor on /api/system/shutdown,HTTP 403,HTTP 403,True
+tunnel_isolation,SEC_08_TUNNEL_ORCA_SINGLE,Block proxied remote visitor on /api/pipeline/stage2/run-orca-one,HTTP 403,HTTP 403,True
+tunnel_isolation,SEC_09_TUNNEL_ORCA_STAGE2,Block proxied remote visitor on /api/pipeline/stage2,HTTP 403,HTTP 403,True
+tunnel_isolation,SEC_09B_TUNNEL_ORCA_JOB_START,Block proxied remote visitor on /api/orca-job/start,HTTP 403,HTTP 403,True
+tunnel_isolation,SEC_09C_TUNNEL_ORCA_JOB_STATUS,Proxied GET /api/orca-job/status returns inert idle stub without host job state,HTTP 200 idle stub (job_id=0),"HTTP 200, status=idle, job_id=0",True
+tunnel_isolation,SEC_10_TUNNEL_GMX_STAGE3,Force gmx_solvated=False and gmx_em_executed=False for proxied visitor on /api/pipeline/stage3,HTTP 200 with gmx disabled and no gmx_binary,"HTTP 200, gmx_solvated=False, gmx_em=False",True
+tunnel_isolation,SEC_11_TUNNEL_GMX_COCKTAIL,Block proxied remote visitor on /api/pipeline/stage3/cocktail-md,HTTP 403,HTTP 403,True
+tunnel_isolation,SEC_12_TUNNEL_STATUS_SCRUB,Remote tunnel GET /api/system/status scrubs all workstation filesystem paths,HTTP 200 and zero host paths,"HTTP 200, path_leaked=False",True
+input_validation,JSON_01_STAGE1_NAN,Reject non-finite JSON token on /api/pipeline/stage1,HTTP 400 or 422,HTTP 422,True
+input_validation,JSON_02_STAGE2_INF,Reject non-finite JSON token on /api/pipeline/stage2,HTTP 400 or 422,HTTP 422,True
+input_validation,JSON_03_STAGE3_NEG_INF,Reject non-finite JSON token on /api/pipeline/stage3,HTTP 400 or 422,HTTP 422,True
+input_validation,JSON_04_STAGE4_NAN,Reject non-finite JSON token on /api/pipeline/stage4,HTTP 400 or 422,HTTP 422,True
+csv_sanitization,CSV_01_CELL_PREFIXES,"Neutralize =, +, -, @, \t, \r, \n and whitespace-prefixed CSV formula payloads",9/9 prefixed with single quote,failed=[],True
+csv_sanitization,CSV_02_STAGE1_EXPORTS,Stage 1 clean_csv and quarantined_csv neutralize formula injection end-to-end,Both exports quote-escaped,"clean_ok=True, quar_ok=True",True
+csv_sanitization,CSV_03_STAGE4_PLATE_CSV,Stage 4 plate_csv neutralizes = and tab/+-prefixed formula payloads in candidate names,All injected name cells start with single quote,"cmd_cells=96 (all_quoted=True), hyp_cells=43 (all_quoted=True)",True
+path_scrubbing,PATH_01_POSIX_WIN_SCRUB,"Stage 3 GROMACS sanitizer strips paths, binary, and hostname; Stage 2 strips POSIX/macOS/Windows paths",Zero sensitive path leaks (plus hostname/binary in Stage 3),"gmx_clean=True, s2_clean=True",True
+physics_gates,GATE_01_STEREO_GUARD,"Block tetrahedral (R,R vs meso) and E/Z diastereomer cache cross-matching",Both cross-matches rejected,"tet_block=True, ez_block=True",True
+physics_gates,GATE_02_NO_SYNTHETIC_LNGAMMA,Uncached non-volatile disaccharide stays pending_external_qc with null ln(gamma) and valid ORCA deck,"status=pending_external_qc, ln_gamma=None","status=pending_external_qc, ln253=None",True
+physics_gates,GATE_03_QC_PAIRING_GUARD,Refuse openCOSMO-RS calculation when CPCM solute is paired with COSMO water,opencosmors.available=False,available=False,True
+physics_gates,GATE_04_NO_FABRICATED_VIABILITY,Stage 4 literature seed emits null pred_viability_pct across all 96 wells when viability is unmeasured,96/96 null viability + no_viability_data,"null_count=96/96, status=no_viability_data",True
+physics_gates,GATE_05_CWR_RANGE_GATE,Out-of-range DMSO 25 wt% returns null CWR instead of exponential extrapolation,"cwr=None, risk=unknown","cwr=None, risk=unknown",True
+physics_gates,GATE_06_MASS_BALANCE,Reject formulation summing to 110.0 wt% outside 100.0 ± 0.1 wt%,ValueError raised,raised=True,True
+determinism,DET_STAGE_1,3 repeated runs of Stage 1 (RDKit curation) yield identical canonical SHA-256,unique_hashes=1,"unique_hashes=1, sha256=c588a56ad81c",True
+determinism,DET_STAGE_2,3 repeated runs of Stage 2 (COSMO-SAC + openCOSMO-RS) yield identical canonical SHA-256,unique_hashes=1,"unique_hashes=1, sha256=2be3a97e71ac",True
+determinism,DET_STAGE_3,"3 repeated runs of Stage 3 pre-MD (conformer/topology/rheology, gmx off) yield identical canonical SHA-256",unique_hashes=1,"unique_hashes=1, sha256=a4fe74634ead",True
+determinism,DET_STAGE_4,3 repeated runs of Stage 4 (LightGBM 96-well plate + 2P + CWR) yield identical canonical SHA-256,unique_hashes=1,"unique_hashes=1, sha256=a6803f208a91",True

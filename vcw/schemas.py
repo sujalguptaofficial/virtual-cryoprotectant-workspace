@@ -400,6 +400,17 @@ class Stage3PrepRequest(BaseModel):
         return _validate_candidate_smiles_lengths(value)
 
 
+class ExtraSoluteSlot(BaseModel):
+    """Additional solute component beyond the three primary slots (enables 2+ penetrating solutes such as DP6, VS55, VMP, M22)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(..., min_length=1, max_length=120)
+    smiles: str = Field(default="", max_length=500)
+    pct: float = Field(..., ge=0.0, le=100.0)
+    role: Literal["penetrating", "amide", "sugar"] = "penetrating"
+
+
 class Stage3CocktailMDRequest(BaseModel):
     """Parameters for Stage 3 multi-solute concentrated 100.0 wt% cocktail GROMACS simulation."""
 
@@ -414,6 +425,7 @@ class Stage3CocktailMDRequest(BaseModel):
     extracellular_sugar_name: str = Field(default="D-(+)-Trehalose", max_length=120)
     extracellular_sugar_smiles: str = Field(default="", max_length=500)
     extracellular_sugar_pct: float = Field(default=6.0, ge=0.0, le=100.0)
+    extra_solutes: list[ExtraSoluteSlot] = Field(default_factory=list, max_length=12)
     water_pct: float | None = Field(default=None, ge=0.0, le=100.0)
     box_nm: float = Field(default=2.4, ge=2.0, le=4.5)
     temp_k: float = Field(default=253.15, ge=180.0, le=340.0)
@@ -499,6 +511,7 @@ class FormulationRecord(BaseModel):
     extracellular_sugar_name: str = "None"
     extracellular_sugar_smiles: str = ""
     extracellular_sugar_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    extra_solutes: list[ExtraSoluteSlot] = Field(default_factory=list, max_length=12)
     water_pct: float = Field(ge=0.0, le=100.0)
     state: VitrificationState
     tg_celsius: float | None = None
@@ -510,11 +523,13 @@ class FormulationRecord(BaseModel):
 
     @model_validator(mode="after")
     def _enforce_mass_and_viability(self) -> FormulationRecord:
+        extra_total = sum(float(item.pct) for item in self.extra_solutes)
         if self.state == VitrificationState.empty:
             total = (
                 self.penetrating_cpa_pct
                 + self.amide_modulator_pct
                 + self.extracellular_sugar_pct
+                + extra_total
                 + self.water_pct
             )
             if total > 1e-6 and abs(total - MASS_BALANCE_TARGET_WT_PCT) > MASS_BALANCE_TOLERANCE_WT_PCT:
@@ -525,14 +540,15 @@ class FormulationRecord(BaseModel):
                 raise ValueError(f"Viability percentage must lie in 0..100, got {self.viability_pct}.")
             return self
 
-        validate_mass_balance_wt_pct(
-            {
-                "penetrating_cpa_pct": self.penetrating_cpa_pct,
-                "amide_modulator_pct": self.amide_modulator_pct,
-                "extracellular_sugar_pct": self.extracellular_sugar_pct,
-                "water_pct": self.water_pct,
-            }
-        )
+        balance_components: dict[str, float] = {
+            "penetrating_cpa_pct": self.penetrating_cpa_pct,
+            "amide_modulator_pct": self.amide_modulator_pct,
+            "extracellular_sugar_pct": self.extracellular_sugar_pct,
+        }
+        for idx_ex, ex in enumerate(self.extra_solutes, start=1):
+            balance_components[f"extra_solute_{idx_ex}_pct"] = ex.pct
+        balance_components["water_pct"] = self.water_pct
+        validate_mass_balance_wt_pct(balance_components)
         # Viability is optional: most published vitrification data report no cell assay
         if self.viability_pct is None:
             return self
@@ -575,6 +591,7 @@ class Stage4CustomMixRequest(BaseModel):
     extracellular_sugar_name: str = Field(default="None", max_length=120)
     extracellular_sugar_smiles: str = Field(default="", max_length=500)
     extracellular_sugar_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    extra_solutes: list[ExtraSoluteSlot] = Field(default_factory=list, max_length=12)
     water_pct: float | None = Field(default=None, ge=0.0, le=100.0)
     candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
     solvation_records: list[dict[str, Any]] | None = None
@@ -609,6 +626,7 @@ class PlateWellRecommendation(BaseModel):
     extracellular_sugar_name: str
     extracellular_sugar_smiles: str
     extracellular_sugar_pct: float = Field(ge=0.0, le=100.0)
+    extra_solutes: list[ExtraSoluteSlot] = Field(default_factory=list, max_length=12)
     water_pct: float = Field(ge=0.0, le=100.0)
     total_cpa_pct: float = Field(ge=0.0, le=100.0)
     total_solute_pct: float = Field(ge=0.0, le=100.0)
@@ -641,12 +659,13 @@ class PlateWellRecommendation(BaseModel):
 
     @model_validator(mode="after")
     def _check_well_balance(self) -> PlateWellRecommendation:
-        validate_mass_balance_wt_pct(
-            {
-                "penetrating_cpa_pct": self.penetrating_cpa_pct,
-                "amide_modulator_pct": self.amide_modulator_pct,
-                "extracellular_sugar_pct": self.extracellular_sugar_pct,
-                "water_pct": self.water_pct,
-            }
-        )
+        balance_components: dict[str, float] = {
+            "penetrating_cpa_pct": self.penetrating_cpa_pct,
+            "amide_modulator_pct": self.amide_modulator_pct,
+            "extracellular_sugar_pct": self.extracellular_sugar_pct,
+        }
+        for idx_ex, ex in enumerate(self.extra_solutes, start=1):
+            balance_components[f"extra_solute_{idx_ex}_pct"] = ex.pct
+        balance_components["water_pct"] = self.water_pct
+        validate_mass_balance_wt_pct(balance_components)
         return self

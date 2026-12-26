@@ -111,6 +111,7 @@
     stage2Result: null,
     stage3Result: null,
     stage3CocktailResult: null,
+    s3CocktailExtraSolutes: [],
     stage3ViewMode: "single",
     lastStage3SingleIdx: 0,
     stage3InspectorTab: "log",
@@ -520,9 +521,11 @@
     "s4-beta",
     "s4-viability-floor",
     "pour-cpa",
+    "pour-cpa2",
     "pour-amide",
     "pour-sugar",
     "pour-cpa-select",
+    "pour-cpa2-select",
     "pour-amide-select",
     "pour-sugar-select"
   ];
@@ -1223,6 +1226,7 @@
       s3CkAmidePct: $("s3-ck-amide-pct") ? $("s3-ck-amide-pct").value : "14.0",
       s3CkSugarSelect: $("s3-ck-sugar-select") ? $("s3-ck-sugar-select").value : "D-(+)-Trehalose",
       s3CkSugarPct: $("s3-ck-sugar-pct") ? $("s3-ck-sugar-pct").value : "6.0",
+      s3CocktailExtraSolutes: Array.isArray(state.s3CocktailExtraSolutes) ? state.s3CocktailExtraSolutes.slice() : [],
       stage4Mode: state.stage4Mode || "literature",
       s4PlateCsvInput: $("s4-plate-csv-input") ? $("s4-plate-csv-input").value : "",
       s4Beta: $("s4-beta") ? $("s4-beta").value : "1.2",
@@ -1234,6 +1238,8 @@
       s4CustomConsoleLog: String(state.s4CustomConsoleLog || ""),
       pourCpaSelect: $("pour-cpa-select") ? $("pour-cpa-select").value : "",
       pourCpa: $("pour-cpa") ? $("pour-cpa").value : "0",
+      pourCpa2Select: $("pour-cpa2-select") ? $("pour-cpa2-select").value : "None",
+      pourCpa2: $("pour-cpa2") ? $("pour-cpa2").value : "0",
       pourAmideSelect: $("pour-amide-select") ? $("pour-amide-select").value : "",
       pourAmide: $("pour-amide") ? $("pour-amide").value : "0",
       pourSugarSelect: $("pour-sugar-select") ? $("pour-sugar-select").value : "",
@@ -1473,6 +1479,7 @@
     if (snap.s3CkCpaPct !== undefined && $("s3-ck-cpa-pct")) $("s3-ck-cpa-pct").value = String(snap.s3CkCpaPct);
     if (snap.s3CkAmidePct !== undefined && $("s3-ck-amide-pct")) $("s3-ck-amide-pct").value = String(snap.s3CkAmidePct);
     if (snap.s3CkSugarPct !== undefined && $("s3-ck-sugar-pct")) $("s3-ck-sugar-pct").value = String(snap.s3CkSugarPct);
+    state.s3CocktailExtraSolutes = Array.isArray(snap.s3CocktailExtraSolutes) ? snap.s3CocktailExtraSolutes.slice() : [];
     syncCocktailWaterLabel();
 
     if (snap.stage3Result && typeof snap.stage3Result === "object") {
@@ -1522,6 +1529,7 @@
     state.s4CustomConsoleLog = typeof snap.s4CustomConsoleLog === "string" ? snap.s4CustomConsoleLog : "";
 
     const pCpa = parseFloat(String(snap.pourCpa || "0")) || 0;
+    const pCpa2 = parseFloat(String(snap.pourCpa2 || "0")) || 0;
     const pAm = parseFloat(String(snap.pourAmide || "0")) || 0;
     const pSug = parseFloat(String(snap.pourSugar || "0")) || 0;
 
@@ -1535,9 +1543,11 @@
         pourWellIntoVessel(snap.activeVesselWell, false);
       } else if (snap.customPourDirty) {
         if (snap.pourCpaSelect) populateSoluteSelect("pour-cpa-select", buildCustomPourPalettes().cpa, String(snap.pourCpaSelect));
+        if (snap.pourCpa2Select) populateSoluteSelect("pour-cpa2-select", buildCoCpaOptions(), String(snap.pourCpa2Select));
         if (snap.pourAmideSelect) populateSoluteSelect("pour-amide-select", buildCustomPourPalettes().amide, String(snap.pourAmideSelect));
         if (snap.pourSugarSelect) populateSoluteSelect("pour-sugar-select", buildCustomPourPalettes().sugar, String(snap.pourSugarSelect));
         if ($("pour-cpa")) $("pour-cpa").value = String(pCpa);
+        if ($("pour-cpa2")) $("pour-cpa2").value = String(pCpa2);
         if ($("pour-amide")) $("pour-amide").value = String(pAm);
         if ($("pour-sugar")) $("pour-sugar").value = String(pSug);
         handleCustomPourSliders("", { fromRestore: true });
@@ -1545,12 +1555,14 @@
     } else {
       syncCustomPourSoluteOptions();
       if (snap.pourCpaSelect) populateSoluteSelect("pour-cpa-select", buildCustomPourPalettes().cpa, String(snap.pourCpaSelect));
+      if (snap.pourCpa2Select) populateSoluteSelect("pour-cpa2-select", buildCoCpaOptions(), String(snap.pourCpa2Select));
       if (snap.pourAmideSelect) populateSoluteSelect("pour-amide-select", buildCustomPourPalettes().amide, String(snap.pourAmideSelect));
       if (snap.pourSugarSelect) populateSoluteSelect("pour-sugar-select", buildCustomPourPalettes().sugar, String(snap.pourSugarSelect));
       if (snap.activeVesselWell && snap.activeVesselWell.well_id === "CUSTOM") {
         pourWellIntoVessel(snap.activeVesselWell, false);
-      } else if (snap.customPourDirty || pCpa > 0 || pAm > 0 || pSug > 0) {
+      } else if (snap.customPourDirty || pCpa > 0 || pCpa2 > 0 || pAm > 0 || pSug > 0) {
         if ($("pour-cpa")) $("pour-cpa").value = String(pCpa);
+        if ($("pour-cpa2")) $("pour-cpa2").value = String(pCpa2);
         if ($("pour-amide")) $("pour-amide").value = String(pAm);
         if ($("pour-sugar")) $("pour-sugar").value = String(pSug);
         handleCustomPourSliders("", { fromRestore: true });
@@ -2700,6 +2712,7 @@
   function clearStage3ResultsDisplay(resetControls) {
     state.stage3Result = null;
     state.stage3CocktailResult = null;
+    if (resetControls) state.s3CocktailExtraSolutes = [];
     state.stage3ForRunId = -1;
     state.stage3CocktailForRunId = -1;
     state.stage3Signature = "";
@@ -4447,23 +4460,38 @@
     drawViewer3dFrame();
   }
 
+  function getActiveS3ExtraSolutes() {
+    if (!Array.isArray(state.s3CocktailExtraSolutes)) return [];
+    return state.s3CocktailExtraSolutes.filter(function (it) {
+      return it && Number(it.pct) > 0 && it.name && it.name !== "None";
+    });
+  }
+
   function syncCocktailWaterLabel() {
     const cpa = Math.max(0, parseFloat(($("s3-ck-cpa-pct") && $("s3-ck-cpa-pct").value) || "0") || 0);
     const am = Math.max(0, parseFloat(($("s3-ck-amide-pct") && $("s3-ck-amide-pct").value) || "0") || 0);
     const sug = Math.max(0, parseFloat(($("s3-ck-sugar-pct") && $("s3-ck-sugar-pct").value) || "0") || 0);
-    const wat = Number((100.0 - cpa - am - sug).toFixed(1));
+    const extras = getActiveS3ExtraSolutes();
+    const extra = Number(extras.reduce(function (acc, it) { return acc + (Number(it.pct) || 0); }, 0).toFixed(1));
+    const wat = Number((100.0 - cpa - am - sug - extra).toFixed(1));
     const lbl = $("s3-ck-water-lbl");
     if (lbl) {
-      lbl.textContent = "Water " + wat.toFixed(1) + "%";
+      if (extra > 0) {
+        const extraNames = extras.map(function (it) { return it.name + " " + Number(it.pct).toFixed(1) + "%"; }).join(" + ");
+        lbl.textContent = "+ " + extraNames + ", Water " + wat.toFixed(1) + "%";
+      } else {
+        lbl.textContent = "Water " + wat.toFixed(1) + "%";
+      }
       lbl.className = "mono " + (wat < 5.0 ? "accent-crimson" : "");
     }
-    return { cpa: cpa, am: am, sug: sug, wat: wat };
+    return { cpa: cpa, am: am, sug: sug, extra: extra, wat: wat };
   }
 
   function handleCocktailBuilderInput(changedId, evType) {
     let cpa = Math.max(0, parseFloat(($("s3-ck-cpa-pct") && $("s3-ck-cpa-pct").value) || "0") || 0);
     let am = Math.max(0, parseFloat(($("s3-ck-amide-pct") && $("s3-ck-amide-pct").value) || "0") || 0);
     let sug = Math.max(0, parseFloat(($("s3-ck-sugar-pct") && $("s3-ck-sugar-pct").value) || "0") || 0);
+    const extra = getActiveS3ExtraSolutes().reduce(function (acc, it) { return acc + (Number(it.pct) || 0); }, 0);
 
     if (changedId === "s3-ck-cpa-pct") {
       if (cpa > 0) ensureNonEmptySoluteSelected("s3-ck-cpa-select");
@@ -4492,7 +4520,7 @@
         cpa = 0;
         $("s3-ck-cpa-pct").value = "0.0";
       } else if (cpa <= 0) {
-        const room = Math.max(0, 95.0 - am - sug);
+        const room = Math.max(0, 95.0 - extra - am - sug);
         if (room >= 0.5) {
           cpa = Math.min(20.0, room);
         } else if (am >= sug && am >= 5.0) {
@@ -4512,7 +4540,7 @@
         am = 0;
         $("s3-ck-amide-pct").value = "0.0";
       } else if (am <= 0) {
-        const room = Math.max(0, 95.0 - cpa - sug);
+        const room = Math.max(0, 95.0 - extra - cpa - sug);
         if (room >= 0.5) {
           am = Math.min(10.0, room);
         } else if (cpa >= sug && cpa >= 5.0) {
@@ -4532,7 +4560,7 @@
         sug = 0;
         $("s3-ck-sugar-pct").value = "0.0";
       } else if (sug <= 0) {
-        const room = Math.max(0, 95.0 - cpa - am);
+        const room = Math.max(0, 95.0 - extra - cpa - am);
         if (room >= 0.5) {
           sug = Math.min(6.0, room);
         } else if (cpa >= am && cpa >= 5.0) {
@@ -4579,6 +4607,7 @@
       $("s3-ck-cpa-pct").value = "24.0";
       $("s3-ck-amide-pct").value = "14.0";
       $("s3-ck-sugar-pct").value = "6.0";
+      state.s3CocktailExtraSolutes = [];
     } else if (presetKey === "amide_low_visc") {
       populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, "Ethylene glycol");
       populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, "Formamide");
@@ -4586,6 +4615,7 @@
       $("s3-ck-cpa-pct").value = "30.0";
       $("s3-ck-amide-pct").value = "18.0";
       $("s3-ck-sugar-pct").value = "0.0";
+      state.s3CocktailExtraSolutes = [];
     } else if (presetKey === "high_visc_syrup") {
       populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, "Glycerol");
       populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, "None");
@@ -4593,20 +4623,26 @@
       $("s3-ck-cpa-pct").value = "42.0";
       $("s3-ck-amide-pct").value = "0.0";
       $("s3-ck-sugar-pct").value = "10.0";
+      state.s3CocktailExtraSolutes = [];
     } else if (presetKey === "stage4_active") {
       const cpaPct = parseFloat(($("pour-cpa") && $("pour-cpa").value) || "0") || 0;
+      const cpa2Pct = parseFloat(($("pour-cpa2") && $("pour-cpa2").value) || "0") || 0;
+      const cpa2Name = ($("pour-cpa2-select") && $("pour-cpa2-select").value) || "None";
       const amPct = parseFloat(($("pour-amide") && $("pour-amide").value) || "0") || 0;
       const sugPct = parseFloat(($("pour-sugar") && $("pour-sugar").value) || "0") || 0;
       const activeWell = getWellById(state.selectedWellId);
-      if (cpaPct + amPct + sugPct > 0.5) {
+      state.s3CocktailExtraSolutes = [];
+      if (cpaPct + cpa2Pct + amPct + sugPct > 0.5) {
         let s3Cpa = cpaPct;
+        let s3Cpa2 = (cpa2Pct > 0 && cpa2Name !== "None") ? cpa2Pct : 0;
         let s3Am = amPct;
         let s3Sug = sugPct;
-        if (s3Cpa + s3Am + s3Sug > 95.0) {
-          const scale = 95.0 / (s3Cpa + s3Am + s3Sug);
+        if (s3Cpa + s3Cpa2 + s3Am + s3Sug > 95.0) {
+          const scale = 95.0 / (s3Cpa + s3Cpa2 + s3Am + s3Sug);
           s3Cpa = Number((s3Cpa * scale).toFixed(1));
+          s3Cpa2 = Number((s3Cpa2 * scale).toFixed(1));
           s3Am = Number((s3Am * scale).toFixed(1));
-          s3Sug = Math.max(0, Number((95.0 - s3Cpa - s3Am).toFixed(1)));
+          s3Sug = Math.max(0, Number((95.0 - s3Cpa - s3Cpa2 - s3Am).toFixed(1)));
         }
         populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, ($("pour-cpa-select") && $("pour-cpa-select").value) || "None");
         populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, ($("pour-amide-select") && $("pour-amide-select").value) || "None");
@@ -4614,6 +4650,14 @@
         $("s3-ck-cpa-pct").value = s3Cpa.toFixed(1);
         $("s3-ck-amide-pct").value = s3Am.toFixed(1);
         $("s3-ck-sugar-pct").value = s3Sug.toFixed(1);
+        if (s3Cpa2 > 0 && cpa2Name !== "None") {
+          state.s3CocktailExtraSolutes = [{
+            name: cpa2Name,
+            smiles: selectedOptionSmiles("pour-cpa2-select", cpa2Name),
+            pct: s3Cpa2,
+            role: "penetrating"
+          }];
+        }
       } else if (activeWell) {
         populateSoluteSelect("s3-ck-cpa-select", buildCustomPourPalettes().cpa, activeWell.penetrating_cpa_name || "None");
         populateSoluteSelect("s3-ck-amide-select", buildCustomPourPalettes().amide, activeWell.amide_modulator_name || "None");
@@ -4621,7 +4665,21 @@
         $("s3-ck-cpa-pct").value = Number(activeWell.penetrating_cpa_pct || 0).toFixed(1);
         $("s3-ck-amide-pct").value = Number(activeWell.amide_modulator_pct || 0).toFixed(1);
         $("s3-ck-sugar-pct").value = Number(activeWell.extracellular_sugar_pct || 0).toFixed(1);
+        if (Array.isArray(activeWell.extra_solutes) && activeWell.extra_solutes.length > 0) {
+          state.s3CocktailExtraSolutes = activeWell.extra_solutes
+            .filter(function (ex) { return ex && Number(ex.pct) > 0 && ex.name && ex.name !== "None"; })
+            .map(function (ex) {
+              return {
+                name: String(ex.name),
+                smiles: String(ex.smiles || ""),
+                pct: Number(Number(ex.pct).toFixed(1)),
+                role: String(ex.role || "penetrating")
+              };
+            });
+        }
       }
+    } else {
+      state.s3CocktailExtraSolutes = [];
     }
     syncCocktailWaterLabel();
   }
@@ -4656,6 +4714,13 @@
     }
     if (Number(compTarget.extracellular_sugar_pct) > 0 && compTarget.extracellular_sugar_name) {
       targetByName[compTarget.extracellular_sugar_name] = Number(compTarget.extracellular_sugar_pct);
+    }
+    if (Array.isArray(compTarget.extra_solutes)) {
+      compTarget.extra_solutes.forEach(function (ex) {
+        if (ex && Number(ex.pct) > 0 && ex.name) {
+          targetByName[ex.name] = Number(ex.pct);
+        }
+      });
     }
     if (isNum(compTarget.water_pct)) {
       targetByName["TIP4P/Ice H2O"] = Number(compTarget.water_pct);
@@ -4698,7 +4763,7 @@
     if (blockIfWorkspaceBusy("Stage 3")) return false;
     if (!requireStagePrerequisites(3)) return false;
     const pcts = syncCocktailWaterLabel();
-    if (pcts.cpa + pcts.am + pcts.sug <= 0.1) {
+    if (pcts.cpa + pcts.am + pcts.sug + pcts.extra <= 0.1) {
       showBanner("Add at least one non-water solute (> 0 wt%) to simulate a concentrated recipe.", "error");
       return false;
     }
@@ -4748,24 +4813,29 @@
     showBanner("", "");
     try {
       const canRunMd = Boolean(state.systemStatus.isLocalhost && state.systemStatus.gmxAvailable);
+      const activeExtras = getActiveS3ExtraSolutes();
+      const ckBody = {
+        penetrating_cpa_name: cpaName,
+        penetrating_cpa_smiles: cpaName !== "None" ? selectedOptionSmiles("s3-ck-cpa-select", cpaName) : "",
+        penetrating_cpa_pct: pcts.cpa,
+        amide_modulator_name: amName,
+        amide_modulator_smiles: amName !== "None" ? selectedOptionSmiles("s3-ck-amide-select", amName) : "",
+        amide_modulator_pct: pcts.am,
+        extracellular_sugar_name: sugName,
+        extracellular_sugar_smiles: sugName !== "None" ? selectedOptionSmiles("s3-ck-sugar-select", sugName) : "",
+        extracellular_sugar_pct: pcts.sug,
+        water_pct: pcts.wat,
+        box_nm: 2.6,
+        npt_steps: 250,
+        run_gmx_md: canRunMd,
+        candidates: stage1Candidates()
+      };
+      if (activeExtras.length > 0) {
+        ckBody.extra_solutes = activeExtras;
+      }
       const res = await apiFetch("/api/pipeline/stage3/cocktail-md", {
         method: "POST",
-        body: {
-          penetrating_cpa_name: cpaName,
-          penetrating_cpa_smiles: cpaName !== "None" ? selectedOptionSmiles("s3-ck-cpa-select", cpaName) : "",
-          penetrating_cpa_pct: pcts.cpa,
-          amide_modulator_name: amName,
-          amide_modulator_smiles: amName !== "None" ? selectedOptionSmiles("s3-ck-amide-select", amName) : "",
-          amide_modulator_pct: pcts.am,
-          extracellular_sugar_name: sugName,
-          extracellular_sugar_smiles: sugName !== "None" ? selectedOptionSmiles("s3-ck-sugar-select", sugName) : "",
-          extracellular_sugar_pct: pcts.sug,
-          water_pct: pcts.wat,
-          box_nm: 2.6,
-          npt_steps: 250,
-          run_gmx_md: canRunMd,
-          candidates: stage1Candidates()
-        }
+        body: ckBody
       });
       state.stage3CocktailResult = res;
       state.stage3CocktailForRunId = state.stage1RunId;
@@ -6056,17 +6126,20 @@
     }
   }
 
-  function updateVesselLayersSvg(cpaPct, amidePct, sugarPct, waterPct, animateStream) {
+  function updateVesselLayersSvg(cpaPct, amidePct, sugarPct, waterPct, animateStream, cpa2Pct) {
+    const c2 = Number(cpa2Pct || 0);
     const bottomY = 318;
     const fullHeight = 270;
     const hWater = (Math.max(0, waterPct) / 100.0) * fullHeight;
     const hSugar = (Math.max(0, sugarPct) / 100.0) * fullHeight;
     const hAmide = (Math.max(0, amidePct) / 100.0) * fullHeight;
+    const hCpa2 = (Math.max(0, c2) / 100.0) * fullHeight;
     const hCpa = (Math.max(0, cpaPct) / 100.0) * fullHeight;
     const yWater = bottomY - hWater;
     const ySugar = yWater - hSugar;
     const yAmide = ySugar - hAmide;
-    const yCpa = yAmide - hCpa;
+    const yCpa2 = yAmide - hCpa2;
+    const yCpa = yCpa2 - hCpa;
 
     const stream = $("vial-pour-stream");
     if (animateStream && stream && !reducedMotion) {
@@ -6076,19 +6149,22 @@
       }, 280);
     }
 
-    [["layer-water", yWater, hWater], ["layer-sugar", ySugar, hSugar], ["layer-amide", yAmide, hAmide], ["layer-cpa", yCpa, hCpa]]
+    [["layer-water", yWater, hWater], ["layer-sugar", ySugar, hSugar], ["layer-amide", yAmide, hAmide], ["layer-cpa2", yCpa2, hCpa2], ["layer-cpa", yCpa, hCpa]]
       .forEach(function (spec) {
         const el = $(spec[0]);
+        if (!el) return;
         el.setAttribute("y", spec[1].toFixed(2));
         el.setAttribute("height", spec[2].toFixed(2));
       });
     $("vial-meniscus").setAttribute("cy", Math.max(44, yCpa).toFixed(2));
 
     $("val-cpa-pct").textContent = cpaPct.toFixed(1) + "%";
+    if ($("val-cpa2-pct")) $("val-cpa2-pct").textContent = c2.toFixed(1) + "%";
+    if ($("fraction-row-cpa2")) $("fraction-row-cpa2").hidden = c2 <= 0;
     $("val-amide-pct").textContent = amidePct.toFixed(1) + "%";
     $("val-sugar-pct").textContent = sugarPct.toFixed(1) + "%";
     $("val-water-pct").textContent = waterPct.toFixed(1) + "%";
-    $("val-total-pct").textContent = (cpaPct + amidePct + sugarPct + waterPct).toFixed(1) + " wt%";
+    $("val-total-pct").textContent = (cpaPct + c2 + amidePct + sugarPct + waterPct).toFixed(1) + " wt%";
   }
 
   function componentName(name, fallback) {
@@ -6167,9 +6243,20 @@
     }
   }
 
+  function buildCoCpaOptions() {
+    const palettes = buildCustomPourPalettes();
+    const list = [{ name: "None", smiles: "" }];
+    palettes.cpa.forEach(function (it) {
+      if (it.name !== "None") list.push(it);
+    });
+    return list;
+  }
+
   function syncCustomPourSoluteOptions(well) {
     const palettes = buildCustomPourPalettes();
+    const firstExtra = (well && Array.isArray(well.extra_solutes) && well.extra_solutes.length > 0) ? well.extra_solutes[0] : null;
     populateSoluteSelect("pour-cpa-select", palettes.cpa, well ? (well.penetrating_cpa_name || "None") : null);
+    populateSoluteSelect("pour-cpa2-select", buildCoCpaOptions(), firstExtra ? (firstExtra.name || "None") : "None");
     populateSoluteSelect("pour-amide-select", palettes.amide, well ? (well.amide_modulator_name || "None") : null);
     populateSoluteSelect("pour-sugar-select", palettes.sugar, well ? (well.extracellular_sugar_name || "None") : null);
   }
@@ -6194,18 +6281,26 @@
     state.activeVesselWell = well;
     state.customPourDirty = false;
     const cpa = Number(well.penetrating_cpa_pct || 0);
+    const firstExtra = (Array.isArray(well.extra_solutes) && well.extra_solutes.length > 0) ? well.extra_solutes[0] : null;
+    const cpa2 = firstExtra ? Number(firstExtra.pct || 0) : 0;
     const amide = Number(well.amide_modulator_pct || 0);
     const sugar = Number(well.extracellular_sugar_pct || 0);
-    const water = isNum(well.water_pct) ? Number(well.water_pct) : Math.max(0, 100 - cpa - amide - sugar);
+    const water = isNum(well.water_pct) ? Number(well.water_pct) : Math.max(0, 100 - cpa - cpa2 - amide - sugar);
 
     syncCustomPourSoluteOptions(well);
     $("vessel-well-id").textContent = well.well_id === "CUSTOM" ? "Custom mix" : ("Well " + well.well_id);
     $("lbl-cpa-name").textContent = componentName(well.penetrating_cpa_name, "Penetrating CPA");
+    if ($("lbl-cpa2-name")) $("lbl-cpa2-name").textContent = firstExtra ? componentName(firstExtra.name, "Co-penetrating CPA") : "Co-penetrating CPA";
     $("lbl-amide-name").textContent = componentName(well.amide_modulator_name, "Amide modulator");
     $("lbl-sugar-name").textContent = componentName(well.extracellular_sugar_name, "Extracellular sugar");
 
     const parts = [];
     if (cpa > 0 && componentName(well.penetrating_cpa_name, "")) parts.push(well.penetrating_cpa_name);
+    if (Array.isArray(well.extra_solutes)) {
+      well.extra_solutes.forEach(function (ex) {
+        if (ex && Number(ex.pct) > 0 && componentName(ex.name, "")) parts.push(ex.name);
+      });
+    }
     if (amide > 0 && componentName(well.amide_modulator_name, "")) parts.push(well.amide_modulator_name);
     if (sugar > 0 && componentName(well.extracellular_sugar_name, "")) parts.push(well.extracellular_sugar_name);
     parts.push("water");
@@ -6245,7 +6340,7 @@
         "</span>"
       : missingHtml("Osmolality not available.");
     $("pred-cellvol").innerHTML = isNum(well.cell_vmin_protocol_ratio)
-      ? '<span title="Kleinhans (1998) 2P model using unreferenced empirical/illustrative generic mammalian reference-cell defaults (not cell-line specific); permeability determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2). 1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
+      ? '<span title="Molar Kleinhans (1998) 2P model using unreferenced empirical/illustrative generic mammalian reference-cell defaults (not cell-line specific); permeability determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2). 1-step Vmin = ' + esc(fmtNum(well.cell_vmin_1step_ratio, 2)) +
         ' V0; protocol Vmin = ' + esc(fmtNum(well.cell_vmin_protocol_ratio, 2)) +
         ' V0; washout Vmax = ' + esc(fmtNum(well.cell_vmax_washout_ratio, 2)) + ' V0">' +
         esc(Number(well.cell_vmin_protocol_ratio).toFixed(2) + " / " + fmtNum(well.cell_vmax_washout_ratio, 2) + " V0 (" + (well.osmotic_safety_verdict || "safe") + ")") +
@@ -6276,35 +6371,49 @@
     }
 
     $("pour-cpa").value = String(cpa);
+    if ($("pour-cpa2")) $("pour-cpa2").value = String(cpa2);
     $("pour-amide").value = String(amide);
     $("pour-sugar").value = String(sugar);
     $("pour-cpa-lbl").textContent = cpa.toFixed(1) + "%";
+    if ($("pour-cpa2-lbl")) $("pour-cpa2-lbl").textContent = cpa2.toFixed(1) + "%";
     $("pour-amide-lbl").textContent = amide.toFixed(1) + "%";
     $("pour-sugar-lbl").textContent = sugar.toFixed(1) + "%";
 
-    updateVesselLayersSvg(cpa, amide, sugar, water, animateStream);
+    updateVesselLayersSvg(cpa, amide, sugar, water, animateStream, cpa2);
   }
 
-    function ensureNonEmptySoluteSelected(selectId) {
+  function ensureNonEmptySoluteSelected(selectId, excludeValue) {
     const sel = $(selectId);
     if (!sel || sel.value !== "None" || !sel.options) return;
+    let fallbackVal = "";
     for (let i = 0; i < sel.options.length; i++) {
-      if (sel.options[i].value && sel.options[i].value !== "None") {
-        sel.value = sel.options[i].value;
+      const optVal = sel.options[i].value;
+      if (!optVal || optVal === "None") continue;
+      if (!fallbackVal) fallbackVal = optVal;
+      if (!excludeValue || optVal !== excludeValue) {
+        sel.value = optVal;
         return;
       }
     }
+    if (fallbackVal) sel.value = fallbackVal;
   }
 
   function handleCustomPourSliders(changedId, opts) {
     const options = opts || {};
     if (stopPlateAnimation(true)) renderPlateSvg();
     let cpa = parseFloat($("pour-cpa").value) || 0;
+    let cpa2 = parseFloat(($("pour-cpa2") && $("pour-cpa2").value) || "0") || 0;
     let amide = parseFloat($("pour-amide").value) || 0;
     let sugar = parseFloat($("pour-sugar").value) || 0;
     if (changedId === "pour-cpa" && cpa > 0) {
-      ensureNonEmptySoluteSelected("pour-cpa-select");
+      const curCpa2 = ($("pour-cpa2-select") && $("pour-cpa2-select").value) || "";
+      ensureNonEmptySoluteSelected("pour-cpa-select", curCpa2 !== "None" ? curCpa2 : "");
       if ($("pour-cpa-select") && $("pour-cpa-select").value === "None") { cpa = 0; $("pour-cpa").value = "0"; }
+    }
+    if (changedId === "pour-cpa2" && cpa2 > 0) {
+      const curCpa = ($("pour-cpa-select") && $("pour-cpa-select").value) || "";
+      ensureNonEmptySoluteSelected("pour-cpa2-select", curCpa !== "None" ? curCpa : "");
+      if ($("pour-cpa2-select") && $("pour-cpa2-select").value === "None") { cpa2 = 0; if ($("pour-cpa2")) $("pour-cpa2").value = "0"; }
     }
     if (changedId === "pour-amide" && amide > 0) {
       ensureNonEmptySoluteSelected("pour-amide-select");
@@ -6320,11 +6429,22 @@
         cpa = 0;
         $("pour-cpa").value = "0";
       } else if (cpa <= 0) {
-        const room = Math.max(0, 95.0 - amide - sugar);
+        const room = Math.max(0, 95.0 - cpa2 - amide - sugar);
         if (room >= 0.5) cpa = Math.min(20.0, room);
         else if (amide >= sugar && amide >= 5.0) { amide -= 5.0; $("pour-amide").value = String(amide); cpa = 5.0; }
         else if (sugar >= 5.0) { sugar -= 5.0; $("pour-sugar").value = String(sugar); cpa = 5.0; }
         $("pour-cpa").value = String(cpa);
+      }
+    }
+    if (changedId === "pour-cpa2-select" && $("pour-cpa2-select")) {
+      if ($("pour-cpa2-select").value === "None") {
+        cpa2 = 0;
+        if ($("pour-cpa2")) $("pour-cpa2").value = "0";
+      } else if (cpa2 <= 0) {
+        const room = Math.max(0, 95.0 - cpa - amide - sugar);
+        if (room >= 0.5) cpa2 = Math.min(15.0, room);
+        else if (cpa >= 5.0) { cpa -= 5.0; $("pour-cpa").value = String(cpa); cpa2 = 5.0; }
+        if ($("pour-cpa2")) $("pour-cpa2").value = String(cpa2);
       }
     }
     if (changedId === "pour-amide-select" && $("pour-amide-select")) {
@@ -6332,7 +6452,7 @@
         amide = 0;
         $("pour-amide").value = "0";
       } else if (amide <= 0) {
-        const room = Math.max(0, 95.0 - cpa - sugar);
+        const room = Math.max(0, 95.0 - cpa - cpa2 - sugar);
         if (room >= 0.5) amide = Math.min(10.0, room);
         else if (cpa >= sugar && cpa >= 5.0) { cpa -= 5.0; $("pour-cpa").value = String(cpa); amide = 5.0; }
         else if (sugar >= 5.0) { sugar -= 5.0; $("pour-sugar").value = String(sugar); amide = 5.0; }
@@ -6344,34 +6464,40 @@
         sugar = 0;
         $("pour-sugar").value = "0";
       } else if (sugar <= 0) {
-        const room = Math.max(0, 95.0 - cpa - amide);
+        const room = Math.max(0, 95.0 - cpa - cpa2 - amide);
         if (room >= 0.5) sugar = Math.min(5.0, room);
         else if (cpa >= amide && cpa >= 5.0) { cpa -= 5.0; $("pour-cpa").value = String(cpa); sugar = 5.0; }
         else if (amide >= 5.0) { amide -= 5.0; $("pour-amide").value = String(amide); sugar = 5.0; }
         $("pour-sugar").value = String(sugar);
       }
     }
-    if (cpa + amide + sugar > 95.0) {
+    if (cpa + cpa2 + amide + sugar > 95.0) {
       if (changedId === "pour-cpa" || changedId === "pour-cpa-select") {
-        cpa = Math.max(0, 95.0 - amide - sugar);
+        cpa = Math.max(0, 95.0 - cpa2 - amide - sugar);
         $("pour-cpa").value = String(cpa);
+      } else if (changedId === "pour-cpa2" || changedId === "pour-cpa2-select") {
+        cpa2 = Math.max(0, 95.0 - cpa - amide - sugar);
+        if ($("pour-cpa2")) $("pour-cpa2").value = String(cpa2);
       } else if (changedId === "pour-amide" || changedId === "pour-amide-select") {
-        amide = Math.max(0, 95.0 - cpa - sugar);
+        amide = Math.max(0, 95.0 - cpa - cpa2 - sugar);
         $("pour-amide").value = String(amide);
       } else {
-        sugar = Math.max(0, 95.0 - cpa - amide);
+        sugar = Math.max(0, 95.0 - cpa - cpa2 - amide);
         $("pour-sugar").value = String(sugar);
       }
     }
     const cpaName = ($("pour-cpa-select") && $("pour-cpa-select").value) || "Penetrating CPA";
+    const cpa2Name = ($("pour-cpa2-select") && $("pour-cpa2-select").value) || "None";
     const amideName = ($("pour-amide-select") && $("pour-amide-select").value) || "Amide modulator";
     const sugarName = ($("pour-sugar-select") && $("pour-sugar-select").value) || "Extracellular sugar";
     $("lbl-cpa-name").textContent = cpa > 0 && cpaName !== "None" ? cpaName : "Penetrating CPA";
+    if ($("lbl-cpa2-name")) $("lbl-cpa2-name").textContent = cpa2 > 0 && cpa2Name !== "None" ? cpa2Name : "Co-penetrating CPA";
     $("lbl-amide-name").textContent = amide > 0 && amideName !== "None" ? amideName : "Amide modulator";
     $("lbl-sugar-name").textContent = sugar > 0 && sugarName !== "None" ? sugarName : "Extracellular sugar";
 
-    const water = Math.max(0, 100.0 - cpa - amide - sugar);
+    const water = Math.max(0, 100.0 - cpa - cpa2 - amide - sugar);
     $("pour-cpa-lbl").textContent = cpa.toFixed(1) + "%";
+    if ($("pour-cpa2-lbl")) $("pour-cpa2-lbl").textContent = cpa2.toFixed(1) + "%";
     $("pour-amide-lbl").textContent = amide.toFixed(1) + "%";
     $("pour-sugar-lbl").textContent = sugar.toFixed(1) + "%";
     $("vessel-well-id").textContent = "Custom mix";
@@ -6385,7 +6511,7 @@
     $("pred-domain-note").hidden = true;
     state.activeVesselWell = null;
     state.customPourDirty = true;
-    updateVesselLayersSvg(cpa, amide, sugar, water, false);
+    updateVesselLayersSvg(cpa, amide, sugar, water, false, cpa2);
     if (!options.fromRestore) {
       scheduleWorkspaceSave();
     }
@@ -6397,19 +6523,29 @@
     if (stopPlateAnimation(true)) renderPlateSvg();
     const btn = $("btn-score-custom-pour");
     const cpaPct = parseFloat($("pour-cpa").value) || 0;
+    const cpa2Pct = parseFloat(($("pour-cpa2") && $("pour-cpa2").value) || "0") || 0;
     const amidePct = parseFloat($("pour-amide").value) || 0;
     const sugarPct = parseFloat($("pour-sugar").value) || 0;
-    const waterPct = Math.max(0, Number((100.0 - cpaPct - amidePct - sugarPct).toFixed(1)));
+    const waterPct = Math.max(0, Number((100.0 - cpaPct - cpa2Pct - amidePct - sugarPct).toFixed(1)));
 
     if (waterPct < 5.0) {
       showBanner("Keep at least 5.0 wt% water so total solute + water balances cleanly.", "error");
       return;
     }
     let cpaName = ($("pour-cpa-select") && $("pour-cpa-select").value) || "None";
+    let cpa2Name = ($("pour-cpa2-select") && $("pour-cpa2-select").value) || "None";
     let amideName = ($("pour-amide-select") && $("pour-amide-select").value) || "None";
     let sugarName = ($("pour-sugar-select") && $("pour-sugar-select").value) || "None";
     if (cpaPct > 0 && cpaName === "None") {
       showBanner("Choose a penetrating CPA in the dropdown or set Penetrating CPA to 0.0%.", "error");
+      return;
+    }
+    if (cpa2Pct > 0 && cpa2Name === "None") {
+      showBanner("Choose a co-penetrating CPA in the dropdown or set Co-CPA to 0.0%.", "error");
+      return;
+    }
+    if (cpaPct > 0 && cpa2Pct > 0 && cpaName !== "None" && cpaName === cpa2Name) {
+      showBanner("Penetrating CPA and Co-CPA cannot be the same solute; choose a different Co-CPA or set Co-CPA to 0.0%.", "error");
       return;
     }
     if (amidePct > 0 && amideName === "None") {
@@ -6421,6 +6557,7 @@
       return;
     }
     if (cpaPct <= 0) cpaName = "None";
+    if (cpa2Pct <= 0) cpa2Name = "None";
     if (amidePct <= 0) amideName = "None";
     if (sugarPct <= 0) sugarName = "None";
     let uploadedCsv = null;
@@ -6471,6 +6608,14 @@
     }
     showBanner("", "");
     try {
+      const extraSolutesPayload = (cpa2Pct > 0 && cpa2Name !== "None")
+        ? [{
+          name: cpa2Name,
+          smiles: selectedOptionSmiles("pour-cpa2-select", cpa2Name),
+          pct: cpa2Pct,
+          role: "penetrating"
+        }]
+        : [];
       const mixBody = {
         penetrating_cpa_name: cpaName,
         penetrating_cpa_smiles: cpaName !== "None" ? selectedOptionSmiles("pour-cpa-select", cpaName) : "",
@@ -6481,6 +6626,7 @@
         extracellular_sugar_name: sugarName,
         extracellular_sugar_smiles: sugarName !== "None" ? selectedOptionSmiles("pour-sugar-select", sugarName) : "",
         extracellular_sugar_pct: sugarPct,
+        extra_solutes: extraSolutesPayload,
         water_pct: waterPct,
         candidates: stage1Candidates(),
         solvation_records: stage2Recs && stage2Recs.length > 0 ? stage2Recs : null,
@@ -6533,6 +6679,7 @@
     });
     $("vessel-well-id").textContent = "Well A1";
     $("lbl-cpa-name").textContent = "Penetrating CPA";
+    if ($("lbl-cpa2-name")) $("lbl-cpa2-name").textContent = "Co-penetrating CPA";
     $("lbl-amide-name").textContent = "Amide modulator";
     $("lbl-sugar-name").textContent = "Extracellular sugar";
     $("vessel-components-title").textContent = "Click any well on the plate or adjust sliders to test custom pours.";
@@ -6545,12 +6692,14 @@
     $("pred-extrap-badge").hidden = true;
     $("pred-domain-note").hidden = true;
     $("pour-cpa").value = "0";
+    if ($("pour-cpa2")) $("pour-cpa2").value = "0";
     $("pour-amide").value = "0";
     $("pour-sugar").value = "0";
     $("pour-cpa-lbl").textContent = "0.0%";
+    if ($("pour-cpa2-lbl")) $("pour-cpa2-lbl").textContent = "0.0%";
     $("pour-amide-lbl").textContent = "0.0%";
     $("pour-sugar-lbl").textContent = "0.0%";
-    updateVesselLayersSvg(0, 0, 0, 100, !options.noAnimate);
+    updateVesselLayersSvg(0, 0, 0, 100, !options.noAnimate, 0);
   }
 
   /* Stage-focused Python script drawer (dynamic live script + read-only backend module) */
@@ -6672,7 +6821,9 @@
       const effCkCpaPct = ckCpaName === "None" ? 0.0 : ckPcts.cpa;
       const effCkAmPct = ckAmName === "None" ? 0.0 : ckPcts.am;
       const effCkSugPct = ckSugName === "None" ? 0.0 : ckPcts.sug;
-      const effCkWatPct = Math.max(0, Number((100.0 - effCkCpaPct - effCkAmPct - effCkSugPct).toFixed(1)));
+      const ckExtras = getActiveS3ExtraSolutes();
+      const effCkExtraPct = ckExtras.reduce(function (acc, it) { return acc + (Number(it.pct) || 0); }, 0);
+      const effCkWatPct = Math.max(0, Number((100.0 - effCkCpaPct - effCkAmPct - effCkSugPct - effCkExtraPct).toFixed(1)));
       const ckCpaSmiles = ckCpaName !== "None" ? selectedOptionSmiles("s3-ck-cpa-select", ckCpaName) : "";
       const ckAmSmiles = ckAmName !== "None" ? selectedOptionSmiles("s3-ck-amide-select", ckAmName) : "";
       const ckSugSmiles = ckSugName !== "None" ? selectedOptionSmiles("s3-ck-sugar-select", ckSugName) : "";
@@ -6693,6 +6844,7 @@
         "COCKTAIL_SUGAR_NAME = " + pyJsonLiteral(ckSugName),
         "COCKTAIL_SUGAR_SMILES = " + pyJsonLiteral(ckSugSmiles),
         "COCKTAIL_SUGAR_WT_PCT = " + Number(effCkSugPct).toFixed(1),
+        "COCKTAIL_EXTRA_SOLUTES = " + pyJsonLiteral(ckExtras),
         "COCKTAIL_WATER_WT_PCT = " + Number(effCkWatPct).toFixed(1),
         "",
         "stage1_out = curate_catalog_csv(",
@@ -6707,7 +6859,7 @@
         "    run_gmx_solvate=RUN_GMX_LOCAL,",
         ")",
         'print(f"Stage 3 prepared {len(stage3_out[\'records\'])} conformer and rheology packages.")',
-        "if COCKTAIL_CPA_WT_PCT + COCKTAIL_AMIDE_WT_PCT + COCKTAIL_SUGAR_WT_PCT > 0.1 and COCKTAIL_WATER_WT_PCT >= 5.0:",
+        "if COCKTAIL_CPA_WT_PCT + COCKTAIL_AMIDE_WT_PCT + COCKTAIL_SUGAR_WT_PCT + sum(x['pct'] for x in COCKTAIL_EXTRA_SOLUTES) > 0.1 and COCKTAIL_WATER_WT_PCT >= 5.0:",
         "    cocktail_out = simulate_cocktail_md_box(",
         "        penetrating_cpa_name=COCKTAIL_CPA_NAME,",
         "        penetrating_cpa_smiles=COCKTAIL_CPA_SMILES,",
@@ -6718,6 +6870,7 @@
         "        extracellular_sugar_name=COCKTAIL_SUGAR_NAME,",
         "        extracellular_sugar_smiles=COCKTAIL_SUGAR_SMILES,",
         "        extracellular_sugar_pct=COCKTAIL_SUGAR_WT_PCT,",
+        "        extra_solutes=COCKTAIL_EXTRA_SOLUTES,",
         "        water_pct=COCKTAIL_WATER_WT_PCT,",
         "        box_nm=2.6,",
         "        npt_steps=250,",
@@ -6751,18 +6904,25 @@
     }
 
     let pourCpaPct = parseFloat(($("pour-cpa") && $("pour-cpa").value) || "0") || 0;
+    let pourCpa2Pct = parseFloat(($("pour-cpa2") && $("pour-cpa2").value) || "0") || 0;
     let pourAmPct = parseFloat(($("pour-amide") && $("pour-amide").value) || "0") || 0;
     let pourSugPct = parseFloat(($("pour-sugar") && $("pour-sugar").value) || "0") || 0;
     let pourCpaName = ($("pour-cpa-select") && $("pour-cpa-select").value) || "None";
+    let pourCpa2Name = ($("pour-cpa2-select") && $("pour-cpa2-select").value) || "None";
     let pourAmName = ($("pour-amide-select") && $("pour-amide-select").value) || "None";
     let pourSugName = ($("pour-sugar-select") && $("pour-sugar-select").value) || "None";
     if (pourCpaPct <= 0 || pourCpaName === "None") { pourCpaName = "None"; pourCpaPct = 0; }
+    if (pourCpa2Pct <= 0 || pourCpa2Name === "None") { pourCpa2Name = "None"; pourCpa2Pct = 0; }
     if (pourAmPct <= 0 || pourAmName === "None") { pourAmName = "None"; pourAmPct = 0; }
     if (pourSugPct <= 0 || pourSugName === "None") { pourSugName = "None"; pourSugPct = 0; }
-    const pourWaterPct = Math.max(0, Number((100.0 - pourCpaPct - pourAmPct - pourSugPct).toFixed(1)));
+    const pourWaterPct = Math.max(0, Number((100.0 - pourCpaPct - pourCpa2Pct - pourAmPct - pourSugPct).toFixed(1)));
     const pourCpaSmi = pourCpaName !== "None" ? selectedOptionSmiles("pour-cpa-select", pourCpaName) : "";
+    const pourCpa2Smi = pourCpa2Name !== "None" ? selectedOptionSmiles("pour-cpa2-select", pourCpa2Name) : "";
     const pourAmSmi = pourAmName !== "None" ? selectedOptionSmiles("pour-amide-select", pourAmName) : "";
     const pourSugSmi = pourSugName !== "None" ? selectedOptionSmiles("pour-sugar-select", pourSugName) : "";
+    const pourExtraList = pourCpa2Pct > 0
+      ? [{ name: pourCpa2Name, smiles: pourCpa2Smi, pct: pourCpa2Pct, role: "penetrating" }]
+      : [];
     const s4Uploads = buildUploadedProfiles();
     const s4HasUploads = Object.keys(s4Uploads.profiles).length > 0;
     const s4RunOrca = Boolean(state.systemStatus.orcaAvailable && state.stage2UsedOrca);
@@ -6813,10 +6973,11 @@
       '    f"glass_score={top_well[\'pred_glass_prob\']:.3f}, CWR={top_cwr})."',
       ")",
       "CUSTOM_CPA_WT_PCT = " + Number(pourCpaPct).toFixed(1),
+      "CUSTOM_EXTRA_SOLUTES = " + pyJsonLiteral(pourExtraList),
       "CUSTOM_AMIDE_WT_PCT = " + Number(pourAmPct).toFixed(1),
       "CUSTOM_SUGAR_WT_PCT = " + Number(pourSugPct).toFixed(1),
       "CUSTOM_WATER_WT_PCT = " + Number(pourWaterPct).toFixed(1),
-      "if CUSTOM_CPA_WT_PCT + CUSTOM_AMIDE_WT_PCT + CUSTOM_SUGAR_WT_PCT > 0.0 and CUSTOM_WATER_WT_PCT >= 5.0:",
+      "if CUSTOM_CPA_WT_PCT + sum(x['pct'] for x in CUSTOM_EXTRA_SOLUTES) + CUSTOM_AMIDE_WT_PCT + CUSTOM_SUGAR_WT_PCT > 0.0 and CUSTOM_WATER_WT_PCT >= 5.0:",
       "    custom_out = score_custom_formulation(",
       "        penetrating_cpa_name=" + pyJsonLiteral(pourCpaName) + ",",
       "        penetrating_cpa_smiles=" + pyJsonLiteral(pourCpaSmi) + ",",
@@ -6827,6 +6988,7 @@
       "        extracellular_sugar_name=" + pyJsonLiteral(pourSugName) + ",",
       "        extracellular_sugar_smiles=" + pyJsonLiteral(pourSugSmi) + ",",
       "        extracellular_sugar_pct=CUSTOM_SUGAR_WT_PCT,",
+      "        extra_solutes=CUSTOM_EXTRA_SOLUTES,",
       "        water_pct=CUSTOM_WATER_WT_PCT,",
       '        candidates=stage1_out["candidates"],',
       "        solvation_records=solvation_records,",
@@ -7607,7 +7769,7 @@
         $("s4-plate-csv-input").value = state.demoData.hopkinsCwrCsv;
         updateStageTabProgress();
         saveWorkspaceSnapshotNow();
-        showBanner("Loaded the 38-row Hopkins et al. (Cryobiology 2012, PMC3500404) CWR benchmark plate.", "ok");
+        showBanner("Loaded the 51-row Hopkins et al. (Cryobiology 2012, PMC3500404) CWR benchmark plate.", "ok");
       }
     });
     $("btn-load-sample-plate").addEventListener("click", async function () {
@@ -7661,14 +7823,16 @@
       pourWellIntoVessel(rec, true);
       saveWorkspaceSnapshotNow();
     });
-    ["pour-cpa", "pour-amide", "pour-sugar"].forEach(function (sliderId) {
+    ["pour-cpa", "pour-cpa2", "pour-amide", "pour-sugar"].forEach(function (sliderId) {
+      if (!$(sliderId)) return;
       $(sliderId).addEventListener("input", function () {
         if (guardFieldMutationWhileBusy(sliderId, "Stage 4")) return;
         handleCustomPourSliders(sliderId);
         refreshOpenCodeDrawerLiveScript();
       });
     });
-    ["pour-cpa-select", "pour-amide-select", "pour-sugar-select"].forEach(function (selectId) {
+    ["pour-cpa-select", "pour-cpa2-select", "pour-amide-select", "pour-sugar-select"].forEach(function (selectId) {
+      if (!$(selectId)) return;
       $(selectId).addEventListener("change", function () {
         if (guardFieldMutationWhileBusy(selectId, "Stage 4")) return;
         handleCustomPourSliders(selectId);

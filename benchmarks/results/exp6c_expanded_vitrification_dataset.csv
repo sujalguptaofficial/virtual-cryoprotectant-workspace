@@ -1,0 +1,133 @@
+record_id,label,n_solutes,is_multisolute,composition_group,components_str,water_pct,total_solute_wt_pct,state,cooling_rate_c_min,cwr_c_min,source,doi
+HOP_01,Glycerol 54% (Hopkins 2012),1,False,Glycerol:54.0,Glycerol 54.0%,46.0,54.0,glass,2328.0,4026.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_02,Glycerol 52% (Hopkins 2012),1,False,Glycerol:52.0,Glycerol 52.0%,48.0,52.0,glass,3966.0,22740.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_03,Glycerol 50% (Hopkins 2012),1,False,Glycerol:50.0,Glycerol 50.0%,50.0,50.0,glass,10080.0,51960.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_04,Glycerol 48% (Hopkins 2012),1,False,Glycerol:48.0,Glycerol 48.0%,52.0,48.0,glass,5706.0,69000.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_05,Glycerol 46% (Hopkins 2012),1,False,Glycerol:46.0,Glycerol 46.0%,54.0,46.0,glass,30000.0,155400.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_06,Glycerol 44% (Hopkins 2012),1,False,Glycerol:44.0,Glycerol 44.0%,56.0,44.0,glass,45180.0,451200.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_07,Glycerol 42% (Hopkins 2012),1,False,Glycerol:42.0,Glycerol 42.0%,58.0,42.0,glass,51360.0,798000.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_08,Glycerol 40% (Hopkins 2012),1,False,Glycerol:40.0,Glycerol 40.0%,60.0,40.0,glass,63000.0,1122000.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_09,DMSO 46% (Hopkins 2012),1,False,DMSO:46.0,DMSO 46.0%,54.0,46.0,glass,540.0,1326.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_10,DMSO 44% (Hopkins 2012),1,False,DMSO:44.0,DMSO 44.0%,56.0,44.0,glass,1914.0,14880.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_11,DMSO 42% (Hopkins 2012),1,False,DMSO:42.0,DMSO 42.0%,58.0,42.0,glass,18540.0,129600.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_12,DMSO 40% (Hopkins 2012),1,False,DMSO:40.0,DMSO 40.0%,60.0,40.0,glass,44280.0,684000.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_13,Ethylene glycol 50% (Hopkins 2012),1,False,Ethylene glycol:50.0,Ethylene glycol 50.0%,50.0,50.0,glass,480.0,858.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_14,Ethylene glycol 48% (Hopkins 2012),1,False,Ethylene glycol:48.0,Ethylene glycol 48.0%,52.0,48.0,glass,2556.0,9360.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_15,Ethylene glycol 46% (Hopkins 2012),1,False,Ethylene glycol:46.0,Ethylene glycol 46.0%,54.0,46.0,glass,8460.0,17940.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_16,Ethylene glycol 44% (Hopkins 2012),1,False,Ethylene glycol:44.0,Ethylene glycol 44.0%,56.0,44.0,glass,10680.0,69600.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_17,Ethylene glycol 42% (Hopkins 2012),1,False,Ethylene glycol:42.0,Ethylene glycol 42.0%,58.0,42.0,glass,17700.0,193800.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_18,Ethylene glycol 40% (Hopkins 2012),1,False,Ethylene glycol:40.0,Ethylene glycol 40.0%,60.0,40.0,glass,34020.0,461400.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_19,Sucrose 64% (Hopkins 2012),1,False,Sucrose:64.0,Sucrose 64.0%,36.0,64.0,glass,2226.0,10680.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_20,Sucrose 62% (Hopkins 2012),1,False,Sucrose:62.0,Sucrose 62.0%,38.0,62.0,glass,6420.0,84000.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_21,Sucrose 60% (Hopkins 2012),1,False,Sucrose:60.0,Sucrose 60.0%,40.0,60.0,glass,33840.0,333600.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_22,Sucrose 58% (Hopkins 2012),1,False,Sucrose:58.0,Sucrose 58.0%,42.0,58.0,glass,48720.0,1164000.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_23,DMSO 39% (Hopkins 2012),1,False,DMSO:39.0,DMSO 39.0%,61.0,39.0,glass,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_24,Ethylene glycol 42% (Hopkins 2012),1,False,Ethylene glycol:42.0,Ethylene glycol 42.0%,58.0,42.0,glass,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_25,DMSO 27% (Hopkins 2012),1,False,DMSO:27.0,DMSO 27.0%,73.0,27.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_26,DMSO 29% (Hopkins 2012),1,False,DMSO:29.0,DMSO 29.0%,71.0,29.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_27,DMSO 32% (Hopkins 2012),1,False,DMSO:32.0,DMSO 32.0%,68.0,32.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_28,DMSO 33% (Hopkins 2012),1,False,DMSO:33.0,DMSO 33.0%,67.0,33.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_29,DMSO 35% (Hopkins 2012),1,False,DMSO:35.0,DMSO 35.0%,65.0,35.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_30,Ethylene glycol 25% (Hopkins 2012),1,False,Ethylene glycol:25.0,Ethylene glycol 25.0%,75.0,25.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_31,Ethylene glycol 29% (Hopkins 2012),1,False,Ethylene glycol:29.0,Ethylene glycol 29.0%,71.0,29.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_32,Ethylene glycol 31% (Hopkins 2012),1,False,Ethylene glycol:31.0,Ethylene glycol 31.0%,69.0,31.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_33,Ethylene glycol 35% (Hopkins 2012),1,False,Ethylene glycol:35.0,Ethylene glycol 35.0%,65.0,35.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_34,Glycerol 40% (Hopkins 2012),1,False,Glycerol:40.0,Glycerol 40.0%,60.0,40.0,ice,138.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_35,Glycerol 42% (Hopkins 2012),1,False,Glycerol:42.0,Glycerol 42.0%,58.0,42.0,ice,138.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_36,Glycerol 44% (Hopkins 2012),1,False,Glycerol:44.0,Glycerol 44.0%,56.0,44.0,ice,138.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_37,PEG 200 52% (Hopkins 2012),1,False,PEG 200:52.0,PEG 200 52.0%,48.0,52.0,glass,4164.0,11100.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_38,PEG 200 50% (Hopkins 2012),1,False,PEG 200:50.0,PEG 200 50.0%,50.0,50.0,glass,3654.0,13620.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_39,PEG 200 48% (Hopkins 2012),1,False,PEG 200:48.0,PEG 200 48.0%,52.0,48.0,glass,4302.0,21180.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_40,PEG 200 46% (Hopkins 2012),1,False,PEG 200:46.0,PEG 200 46.0%,54.0,46.0,glass,11340.0,62400.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_41,PEG 200 44% (Hopkins 2012),1,False,PEG 200:44.0,PEG 200 44.0%,56.0,44.0,glass,15540.0,76200.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_42,PEG 200 42% (Hopkins 2012),1,False,PEG 200:42.0,PEG 200 42.0%,58.0,42.0,glass,13860.0,702000.0,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_43,PEG 200 44% (Hopkins 2012),1,False,PEG 200:44.0,PEG 200 44.0%,56.0,44.0,glass,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_44,PEG 200 40% (Hopkins 2012),1,False,PEG 200:40.0,PEG 200 40.0%,60.0,40.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_45,PEG 200 38% (Hopkins 2012),1,False,PEG 200:38.0,PEG 200 38.0%,62.0,38.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_46,PEG 200 37% (Hopkins 2012),1,False,PEG 200:37.0,PEG 200 37.0%,63.0,37.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_47,PEG 200 33% (Hopkins 2012),1,False,PEG 200:33.0,PEG 200 33.0%,67.0,33.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_48,PEG 200 31% (Hopkins 2012),1,False,PEG 200:31.0,PEG 200 31.0%,69.0,31.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+HOP_49,PEG 200 29% (Hopkins 2012),1,False,PEG 200:29.0,PEG 200 29.0%,71.0,29.0,ice,1062.0,,Hopkins et al. (2012),10.1016/j.cryobiol.2012.05.010
+ZOB_01,"1,4-Butanediol 10.1% DSC 10 C/min",1,False,"1,4-Butanediol:10.1","1,4-Butanediol 10.1%",89.9,10.1,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_02,"1,4-Butanediol 19.9% DSC 10 C/min",1,False,"1,4-Butanediol:19.9","1,4-Butanediol 19.9%",80.1,19.9,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_03,"1,4-Butanediol 30.4% DSC 10 C/min",1,False,"1,4-Butanediol:30.4","1,4-Butanediol 30.4%",69.6,30.4,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_04,"1,4-Butanediol 39.6% DSC 10 C/min",1,False,"1,4-Butanediol:39.6","1,4-Butanediol 39.6%",60.4,39.6,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_05,"1,4-Butanediol 49.9% DSC 10 C/min",1,False,"1,4-Butanediol:49.9","1,4-Butanediol 49.9%",50.1,49.9,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_06,"1,4-Butanediol 60.4% DSC 10 C/min",1,False,"1,4-Butanediol:60.4","1,4-Butanediol 60.4%",39.6,60.4,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_07,"1,4-Butanediol 70.0% DSC 10 C/min",1,False,"1,4-Butanediol:70.0","1,4-Butanediol 70.0%",30.0,70.0,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_08,"1,4-Butanediol 79.9% DSC 10 C/min",1,False,"1,4-Butanediol:79.9","1,4-Butanediol 79.9%",20.1,79.9,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_09,"1,4-Butanediol 89.0% DSC 10 C/min",1,False,"1,4-Butanediol:89.0","1,4-Butanediol 89.0%",11.0,89.0,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_10,"2,5-Hexanediol 10.0% DSC 10 C/min",1,False,"2,5-Hexanediol:10.0","2,5-Hexanediol 10.0%",90.0,10.0,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_11,"2,5-Hexanediol 19.9% DSC 10 C/min",1,False,"2,5-Hexanediol:19.9","2,5-Hexanediol 19.9%",80.1,19.9,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_12,"2,5-Hexanediol 30.1% DSC 10 C/min",1,False,"2,5-Hexanediol:30.1","2,5-Hexanediol 30.1%",69.9,30.1,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_13,"2,5-Hexanediol 40.3% DSC 10 C/min",1,False,"2,5-Hexanediol:40.3","2,5-Hexanediol 40.3%",59.7,40.3,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_14,"2,5-Hexanediol 50.1% DSC 10 C/min",1,False,"2,5-Hexanediol:50.1","2,5-Hexanediol 50.1%",49.9,50.1,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_15,"2,5-Hexanediol 58.9% DSC 10 C/min",1,False,"2,5-Hexanediol:58.9","2,5-Hexanediol 58.9%",41.1,58.9,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_16,"2,5-Hexanediol 71.2% DSC 10 C/min",1,False,"2,5-Hexanediol:71.2","2,5-Hexanediol 71.2%",28.8,71.2,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_17,"2,5-Hexanediol 78.7% DSC 10 C/min",1,False,"2,5-Hexanediol:78.7","2,5-Hexanediol 78.7%",21.3,78.7,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_18,"2,5-Hexanediol 89.4% DSC 10 C/min",1,False,"2,5-Hexanediol:89.4","2,5-Hexanediol 89.4%",10.6,89.4,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_19,"1,2,6-Hexanetriol 9.6% DSC 10 C/min",1,False,"1,2,6-Hexanetriol:9.6","1,2,6-Hexanetriol 9.6%",90.4,9.6,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_20,"1,2,6-Hexanetriol 19.9% DSC 10 C/min",1,False,"1,2,6-Hexanetriol:19.9","1,2,6-Hexanetriol 19.9%",80.1,19.9,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_21,"1,2,6-Hexanetriol 30.2% DSC 10 C/min",1,False,"1,2,6-Hexanetriol:30.2","1,2,6-Hexanetriol 30.2%",69.8,30.2,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_22,"1,2,6-Hexanetriol 39.4% DSC 10 C/min",1,False,"1,2,6-Hexanetriol:39.4","1,2,6-Hexanetriol 39.4%",60.6,39.4,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_23,"1,2,6-Hexanetriol 48.9% DSC 10 C/min",1,False,"1,2,6-Hexanetriol:48.9","1,2,6-Hexanetriol 48.9%",51.1,48.9,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_24,"1,2,6-Hexanetriol 60.6% DSC 10 C/min",1,False,"1,2,6-Hexanetriol:60.6","1,2,6-Hexanetriol 60.6%",39.4,60.6,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_25,"1,2,6-Hexanetriol 67.2% DSC 10 C/min",1,False,"1,2,6-Hexanetriol:67.2","1,2,6-Hexanetriol 67.2%",32.8,67.2,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_26,"1,2,6-Hexanetriol 79.4% DSC 10 C/min",1,False,"1,2,6-Hexanetriol:79.4","1,2,6-Hexanetriol 79.4%",20.6,79.4,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_27,"1,2,6-Hexanetriol 89.7% DSC 10 C/min",1,False,"1,2,6-Hexanetriol:89.7","1,2,6-Hexanetriol 89.7%",10.3,89.7,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_28,D-Glucose 10.0% DSC 10 C/min,1,False,D-Glucose:10.0,D-Glucose 10.0%,90.0,10.0,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_29,D-Glucose 19.7% DSC 10 C/min,1,False,D-Glucose:19.7,D-Glucose 19.7%,80.3,19.7,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_30,D-Glucose 29.7% DSC 10 C/min,1,False,D-Glucose:29.7,D-Glucose 29.7%,70.3,29.7,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_31,D-Glucose 39.8% DSC 10 C/min,1,False,D-Glucose:39.8,D-Glucose 39.8%,60.2,39.8,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_32,D-Glucose 50.0% DSC 10 C/min,1,False,D-Glucose:50.0,D-Glucose 50.0%,50.0,50.0,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_33,D-Glucose 59.9% DSC 10 C/min,1,False,D-Glucose:59.9,D-Glucose 59.9%,40.1,59.9,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_34,D-Glucose 64.9% DSC 10 C/min,1,False,D-Glucose:64.9,D-Glucose 64.9%,35.1,64.9,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_35,D-Glucose 76.0% DSC 10 C/min,1,False,D-Glucose:76.0,D-Glucose 76.0%,24.0,76.0,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_36,D-Glucose 76.1% DSC 10 C/min,1,False,D-Glucose:76.1,D-Glucose 76.1%,23.9,76.1,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_37,D-Glucose 78.9% DSC 10 C/min,1,False,D-Glucose:78.9,D-Glucose 78.9%,21.1,78.9,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_38,D-Glucose 84.9% DSC 10 C/min,1,False,D-Glucose:84.9,D-Glucose 84.9%,15.1,84.9,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_39,D-Glucose 90.7% DSC 10 C/min,1,False,D-Glucose:90.7,D-Glucose 90.7%,9.3,90.7,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_40,D-Glucose 95.0% DSC 10 C/min,1,False,D-Glucose:95.0,D-Glucose 95.0%,5.0,95.0,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_41,Raffinose 10.1% DSC 10 C/min,1,False,Raffinose:10.1,Raffinose 10.1%,89.9,10.1,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_42,Raffinose 20.1% DSC 10 C/min,1,False,Raffinose:20.1,Raffinose 20.1%,79.9,20.1,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_43,Raffinose 40.0% DSC 10 C/min,1,False,Raffinose:40.0,Raffinose 40.0%,60.0,40.0,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_44,Raffinose 51.4% DSC 10 C/min,1,False,Raffinose:51.4,Raffinose 51.4%,48.6,51.4,ice,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_45,Raffinose 59.9% DSC 10 C/min,1,False,Raffinose:59.9,Raffinose 59.9%,40.1,59.9,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_46,Raffinose 60.7% DSC 10 C/min,1,False,Raffinose:60.7,Raffinose 60.7%,39.3,60.7,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_47,Raffinose 70.4% DSC 10 C/min,1,False,Raffinose:70.4,Raffinose 70.4%,29.6,70.4,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_48,Raffinose 77.2% DSC 10 C/min,1,False,Raffinose:77.2,Raffinose 77.2%,22.8,77.2,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+ZOB_49,Raffinose 84.9% DSC 10 C/min,1,False,Raffinose:84.9,Raffinose 84.9%,15.1,84.9,glass,10.0,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+MS_DP6_I1,DP6 25% DSC 10 C/min (Han 2022),2,True,DMSO:5.8|Propylene glycol:5.7,DMSO 5.8%; Propylene glycol 5.7%,88.5201,11.48,ice,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_DP6_I2,DP6 50% DSC 10 C/min (Han 2022),2,True,DMSO:11.5|Propylene glycol:11.2,DMSO 11.5%; Propylene glycol 11.2%,77.2126,22.79,ice,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_DP6_I3,DP6 75% DSC 10 C/min (Han 2022),2,True,DMSO:17.2|Propylene glycol:16.7,DMSO 17.2%; Propylene glycol 16.7%,66.0739,33.93,ice,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_DP6_100_I,DP6 100% EC @ 10 C/min (< CCR 40),2,True,DMSO:22.8|Propylene glycol:22.1,DMSO 22.8%; Propylene glycol 22.1%,55.1,44.9,ice,10.0,,Sampaio-Pinto et al. (2021),10.1002/adma.202008517
+MS_DP6_100_G,DP6 100% EC @ CCR 40 C/min,2,True,DMSO:22.8|Propylene glycol:22.1,DMSO 22.8%; Propylene glycol 22.1%,55.1,44.9,glass,40.0,,Sampaio-Pinto et al. (2021),10.1002/adma.202008517
+MS_VS55_01,VS55 25% @ 10 C/min,3,True,DMSO:6.0|Formamide:3.5|Propylene glycol:4.1,DMSO 6.0%; Propylene glycol 4.1%; Formamide 3.5%,86.4235,13.58,ice,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_VS55_02,VS55 50% @ 10 C/min,3,True,DMSO:11.8|Formamide:6.8|Propylene glycol:8.2,DMSO 11.8%; Propylene glycol 8.2%; Formamide 6.8%,73.1473,26.85,ice,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_VS55_03,VS55 75% @ 10 C/min,3,True,DMSO:17.6|Formamide:10.1|Propylene glycol:12.1,DMSO 17.6%; Propylene glycol 12.1%; Formamide 10.1%,60.1614,39.84,ice,10.0,150000.0,Han et al. (2022/2024),10.1016/j.cryobiol.2024.104977
+MS_VS55_04,VS55 75% @ 175 C/min,3,True,DMSO:17.6|Formamide:10.1|Propylene glycol:12.1,DMSO 17.6%; Propylene glycol 12.1%; Formamide 10.1%,60.1614,39.84,glass,175.0,150000.0,Han et al. (2024),10.1016/j.cryobiol.2024.104977
+MS_VS55_05,VS55 85% @ 10 C/min,3,True,DMSO:19.8|Formamide:11.4|Propylene glycol:13.7,DMSO 19.8%; Propylene glycol 13.7%; Formamide 11.4%,55.0463,44.95,glass,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_VS55_06,VS55 90% @ 2.5 C/min,3,True,DMSO:20.9|Formamide:12.1|Propylene glycol:14.5,DMSO 20.9%; Propylene glycol 14.5%; Formamide 12.1%,52.5054,47.49,ice,2.5,92.0,Han et al. (2024),10.1016/j.cryobiol.2024.104977
+MS_VS55_07,VS55 90% @ 30 C/min,3,True,DMSO:20.9|Formamide:12.1|Propylene glycol:14.5,DMSO 20.9%; Propylene glycol 14.5%; Formamide 12.1%,52.5054,47.49,glass,30.0,92.0,Han et al. (2024),10.1016/j.cryobiol.2024.104977
+MS_VS55_08,VS55 95% @ 10 C/min,3,True,DMSO:22.1|Formamide:12.7|Propylene glycol:15.2,DMSO 22.1%; Propylene glycol 15.2%; Formamide 12.7%,49.9755,50.02,glass,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_VS55_09,VS55 100% @ 2.5 C/min,3,True,DMSO:23.2|Formamide:13.4|Propylene glycol:16.0,DMSO 23.2%; Propylene glycol 16.0%; Formamide 13.4%,47.4565,52.54,glass,2.5,50.0,Han et al. (2024),10.1016/j.cryobiol.2024.104977
+MS_VMP_01,VMP 92% @ 5.4 C/min (Han 2024),3,True,DMSO:19.8|Ethylene glycol:14.9|Formamide:11.4,DMSO 19.8%; Ethylene glycol 14.9%; Formamide 11.4%,53.9173,46.08,ice,5.4,36626.0,Han et al. (2024),10.1016/j.cryobiol.2024.104977
+MS_VMP_02,VMP 92% @ 16.4 C/min (Han 2024),3,True,DMSO:19.8|Ethylene glycol:14.9|Formamide:11.4,DMSO 19.8%; Ethylene glycol 14.9%; Formamide 11.4%,53.9173,46.08,glass,16.4,36626.0,Han et al. (2024),10.1016/j.cryobiol.2024.104977
+MS_VMP_03,VMP 96% @ 5.4 C/min (Han 2024),3,True,DMSO:20.6|Ethylene glycol:15.5|Formamide:11.9,DMSO 20.6%; Ethylene glycol 15.5%; Formamide 11.9%,51.9908,48.01,ice,5.4,2300.0,Han et al. (2024),10.1016/j.cryobiol.2024.104977
+MS_VMP_04,VMP 96% @ 9.9 C/min (Han 2024),3,True,DMSO:20.6|Ethylene glycol:15.5|Formamide:11.9,DMSO 20.6%; Ethylene glycol 15.5%; Formamide 11.9%,51.9908,48.01,glass,9.9,2300.0,Han et al. (2024),10.1016/j.cryobiol.2024.104977
+MS_VMP_05,VMP 100% @ 5.4 C/min (Han 2024),3,True,DMSO:21.4|Ethylene glycol:16.2|Formamide:12.3,DMSO 21.4%; Ethylene glycol 16.2%; Formamide 12.3%,50.0704,49.93,glass,5.4,190.0,Han et al. (2024),10.1016/j.cryobiol.2024.104977
+MS_M22_01,M22 25% core DSC 10 C/min (Han 2022),5,True,"3-Methoxy-1,2-propanediol:1.0|DMSO:5.7|Ethylene glycol:4.3|Formamide:3.3|N-Methylformamide:0.8","DMSO 5.7%; Formamide 3.3%; Ethylene glycol 4.3%; N-Methylformamide 0.8%; 3-Methoxy-1,2-propanediol 1.0%",84.97,15.03,ice,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_M22_02,M22 50% core DSC 10 C/min (Han 2022),5,True,"3-Methoxy-1,2-propanediol:2.0|DMSO:11.3|Ethylene glycol:8.5|Formamide:6.5|N-Methylformamide:1.5","DMSO 11.3%; Formamide 6.5%; Ethylene glycol 8.5%; N-Methylformamide 1.5%; 3-Methoxy-1,2-propanediol 2.0%",70.1291,29.87,ice,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_M22_03,M22 75% core DSC 10 C/min (Han 2022),5,True,"3-Methoxy-1,2-propanediol:3.0|DMSO:16.8|Ethylene glycol:12.7|Formamide:9.7|N-Methylformamide:2.3","DMSO 16.8%; Formamide 9.7%; Ethylene glycol 12.7%; N-Methylformamide 2.3%; 3-Methoxy-1,2-propanediol 3.0%",55.4737,44.53,ice,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_M22_04,M22 80% core DSC 10 C/min (Han 2022),5,True,"3-Methoxy-1,2-propanediol:3.2|DMSO:17.9|Ethylene glycol:13.5|Formamide:10.3|N-Methylformamide:2.4","DMSO 17.9%; Formamide 10.3%; Ethylene glycol 13.5%; N-Methylformamide 2.4%; 3-Methoxy-1,2-propanediol 3.2%",52.5645,47.44,glass,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_M22_05,M22 85% core DSC 10 C/min (Han 2022),5,True,"3-Methoxy-1,2-propanediol:3.4|DMSO:19.0|Ethylene glycol:14.4|Formamide:11.0|N-Methylformamide:2.6","DMSO 19.0%; Formamide 11.0%; Ethylene glycol 14.4%; N-Methylformamide 2.6%; 3-Methoxy-1,2-propanediol 3.4%",49.6627,50.34,glass,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_M22_06,M22 90% core DSC 10 C/min (Han 2022),5,True,"3-Methoxy-1,2-propanediol:3.6|DMSO:20.1|Ethylene glycol:15.2|Formamide:11.6|N-Methylformamide:2.7","DMSO 20.1%; Formamide 11.6%; Ethylene glycol 15.2%; N-Methylformamide 2.7%; 3-Methoxy-1,2-propanediol 3.6%",46.768,53.23,glass,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_M22_07,M22 95% core DSC 10 C/min (Han 2022),5,True,"3-Methoxy-1,2-propanediol:3.8|DMSO:21.2|Ethylene glycol:16.0|Formamide:12.2|N-Methylformamide:2.9","DMSO 21.2%; Formamide 12.2%; Ethylene glycol 16.0%; N-Methylformamide 2.9%; 3-Methoxy-1,2-propanediol 3.8%",43.8806,56.12,glass,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_M22_08,M22 100% core DSC 10 C/min (Han 2022),5,True,"3-Methoxy-1,2-propanediol:4.0|DMSO:22.3|Ethylene glycol:16.8|Formamide:12.9|N-Methylformamide:3.0","DMSO 22.3%; Formamide 12.9%; Ethylene glycol 16.8%; N-Methylformamide 3.0%; 3-Methoxy-1,2-propanediol 4.0%",41.0003,59.0,glass,10.0,,Han et al. (2022),10.1016/j.cryobiol.2022.02.005
+MS_WOWK_1,"DP6 + 6% (2R,3R)-2,3-BD (Wowk 2018)",3,True,"2,3-Butanediol (2R,3R):5.8|DMSO:22.8|Propylene glycol:22.1","DMSO 22.8%; Propylene glycol 22.1%; 2,3-Butanediol (2R,3R) 5.8%",49.3,50.7,glass,1.0,5.0,Wowk et al. (2018),10.1016/j.cryobiol.2018.04.006
+MS_WOWK_2,"DP6 + 6% 1,3-CHD (Wowk 2018)",3,True,"1,3-Cyclohexanediol:5.8|DMSO:22.8|Propylene glycol:22.1","DMSO 22.8%; Propylene glycol 22.1%; 1,3-Cyclohexanediol 5.8%",49.3,50.7,glass,1.0,1.0,Wowk et al. (2018),10.1016/j.cryobiol.2018.04.006
+MS_WOWK_3,DP6 + 12% PEG 400 (Wowk 2018),3,True,DMSO:22.8|PEG 400:11.4|Propylene glycol:22.1,DMSO 22.8%; Propylene glycol 22.1%; PEG 400 11.4%,43.7,56.3,glass,1.0,1.0,Wowk et al. (2018),10.1016/j.cryobiol.2018.04.006
+MS_WOWK_4,DP6 + 6% Sucrose (Wowk 2018),3,True,DMSO:22.8|Propylene glycol:22.1|Sucrose:5.7,DMSO 22.8%; Propylene glycol 22.1%; Sucrose 5.7%,49.4,50.6,glass,1.0,15.0,Wowk et al. (2018),10.1016/j.cryobiol.2018.04.006
+MS_WOWK_5,DP6 + 17.1% Sucrose (Wowk 2018),3,True,DMSO:22.8|Propylene glycol:22.1|Sucrose:15.8,DMSO 22.8%; Propylene glycol 22.1%; Sucrose 15.8%,39.3,60.7,glass,1.0,1.0,Wowk et al. (2018),10.1016/j.cryobiol.2018.04.006
+MS_VS4_I,VS4 @ 2.5 C/min (< CCR 14.3),3,True,DMSO:20.7|Formamide:12.0|Propylene glycol:14.5,DMSO 20.7%; Propylene glycol 14.5%; Formamide 12.0%,52.8,47.2,ice,2.5,,Sampaio-Pinto et al. (2021),10.1002/adma.202008517
+MS_VS4_G,VS4 @ CCR 14.3 C/min,3,True,DMSO:20.7|Formamide:12.0|Propylene glycol:14.5,DMSO 20.7%; Propylene glycol 14.5%; Formamide 12.0%,52.8,47.2,glass,14.3,,Sampaio-Pinto et al. (2021),10.1002/adma.202008517

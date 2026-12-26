@@ -1,0 +1,6 @@
+pipeline_key,pipeline_label,panel_total_entries,benign_cpa_retained,benign_cpa_total,benign_retention_rate,hazards_blocked,hazards_total,hazard_block_rate,reactive_electrophiles_leaked,salt_charge_metal_leaked,dipolar_dmso_dedup_matched,dipolar_dmso_canonicalized_to_neutral
+naive_mw_logp,Naive MW/LogP/H-bond only,29,9,9,1.0,0,19,0.0,15,4,False,False
+pains_only,MW/LogP + PAINS A/B/C only,29,9,9,1.0,1,19,0.0526,14,4,False,False
+pains_and_salt_charge,MW/LogP + PAINS + Salt/Net-Charge/Element,29,9,9,1.0,5,19,0.2632,14,0,False,False
+vcw_no_dipolar_norm,VCW 11 SMARTS without Dipolar Sulfoxide Norm,29,9,9,1.0,19,19,1.0,0,0,False,False
+vcw_full,VCW Full Stage 1 (11 SMARTS + Dipolar + Tautomer),29,9,9,1.0,19,19,1.0,0,0,True,True

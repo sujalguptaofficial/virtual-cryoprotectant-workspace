@@ -2371,6 +2371,10 @@ details.audit-details[open] > .audit-summary > span:first-child::before {
   fill: #1f2937;
 }
 
+.layer-cpa2 {
+  fill: #4f6d7a;
+}
+
 .layer-amide {
   fill: #c59b38;
 }
@@ -2421,6 +2425,10 @@ details.audit-details[open] > .audit-summary > span:first-child::before {
 
 .dot-cpa {
   background: #1f2937;
+}
+
+.dot-cpa2 {
+  background: #4f6d7a;
 }
 
 .dot-amide {
@@ -2544,7 +2552,7 @@ details.audit-details[open] > .audit-summary > span:first-child::before {
 
 .pour-sliders-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   min-width: 0;
   max-width: 100%;

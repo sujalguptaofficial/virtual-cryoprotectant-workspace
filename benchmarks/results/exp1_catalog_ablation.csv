@@ -1,0 +1,16 @@
+dataset,pipeline_key,pipeline_label,accepted_count,rejected_count,leaked_reactive_or_pains,leaked_salt_charge_metal,leaked_duplicates,missed_valid_cpas
+demo_vendor_catalog,naive_mw_logp,Naive MW/LogP/H-bond only,14,8,3,0,0,0
+demo_vendor_catalog,pains_only,MW/LogP + PAINS A/B/C only,14,8,3,0,0,0
+demo_vendor_catalog,pains_and_salt_charge,MW/LogP + PAINS + Salt/Net-Charge/Element,14,8,3,0,0,0
+demo_vendor_catalog,vcw_no_dipolar_norm,VCW 11 SMARTS without Dipolar Sulfoxide Norm,11,11,0,0,0,0
+demo_vendor_catalog,vcw_full,VCW Full Stage 1 (11 SMARTS + Dipolar + Tautomer),11,11,0,0,0,0
+pubchem_cryo_benchmark,naive_mw_logp,Naive MW/LogP/H-bond only,27,5,0,1,1,0
+pubchem_cryo_benchmark,pains_only,MW/LogP + PAINS A/B/C only,27,5,0,1,1,0
+pubchem_cryo_benchmark,pains_and_salt_charge,MW/LogP + PAINS + Salt/Net-Charge/Element,26,6,0,0,1,0
+pubchem_cryo_benchmark,vcw_no_dipolar_norm,VCW 11 SMARTS without Dipolar Sulfoxide Norm,26,6,0,0,1,0
+pubchem_cryo_benchmark,vcw_full,VCW Full Stage 1 (11 SMARTS + Dipolar + Tautomer),25,7,0,0,0,0
+catalog_1000,naive_mw_logp,Naive MW/LogP/H-bond only,135,865,16,71,1,0
+catalog_1000,pains_only,MW/LogP + PAINS A/B/C only,134,866,15,71,1,0
+catalog_1000,pains_and_salt_charge,MW/LogP + PAINS + Salt/Net-Charge/Element,63,937,15,0,1,0
+catalog_1000,vcw_no_dipolar_norm,VCW 11 SMARTS without Dipolar Sulfoxide Norm,48,952,0,0,1,0
+catalog_1000,vcw_full,VCW Full Stage 1 (11 SMARTS + Dipolar + Tautomer),47,953,0,0,0,0

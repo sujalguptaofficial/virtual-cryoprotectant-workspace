@@ -227,7 +227,7 @@ def test_ascii_dash_hygiene_and_static_ui_serving(
     en_dash = chr(8211)
 
     tracked_candidates: list[Path] = []
-    for folder_name in ("vcw", "data", "tests", ".github"):
+    for folder_name in ("vcw", "data", "tests", "benchmarks", ".github"):
         folder = REPO_ROOT / folder_name
         if folder.is_dir():
             for item in sorted(folder.rglob("*")):
@@ -254,8 +254,8 @@ def test_ascii_dash_hygiene_and_static_ui_serving(
     violations: list[str] = []
     for file_path in tracked_candidates:
         rel = file_path.relative_to(REPO_ROOT).as_posix()
-        text = file_path.read_text(encoding="utf-8")
         if file_path.suffix.lower() in dash_checked_suffixes:
+            text = file_path.read_text(encoding="utf-8")
             if em_dash in text:
                 violations.append(f"{rel}: contains em dash (U+2014)")
             if en_dash in text:

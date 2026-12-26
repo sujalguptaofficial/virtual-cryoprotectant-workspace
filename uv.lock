@@ -1564,7 +1564,7 @@ wheels = [
 
 [[package]]
 name = "virtual-cryoprotectant-workspace"
-version = "1.9.2"
+version = "1.9.4"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

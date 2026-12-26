@@ -1,0 +1,14 @@
+cocktail_id,species,target_wt_pct,packed_wt_pct,abs_err_wt_pct,target_molecules,packed_molecules
+CK_DMSO_FORM_TRE,Dimethyl sulfoxide,25.0,24.1,0.9,28,28
+CK_DMSO_FORM_TRE,Formamide,15.0,14.4,0.6,29,29
+CK_DMSO_FORM_TRE,D-(+)-Trehalose,6.0,7.5,1.5,2,2
+CK_DMSO_FORM_TRE,TIP4P/Ice H2O,54.0,54.0,0.0,272,272
+CK_EG_FORM_SUC,Ethylene glycol,24.0,22.9,1.1,34,34
+CK_EG_FORM_SUC,Formamide,14.0,13.7,0.3,28,28
+CK_EG_FORM_SUC,Sucrose,6.0,7.4,1.4,2,2
+CK_EG_FORM_SUC,TIP4P/Ice H2O,56.0,56.0,0.0,287,287
+CK_PG_ACET,Propylene glycol,26.0,26.1,0.1,29,29
+CK_PG_ACET,Acetamide,14.0,14.0,0.0,20,20
+CK_PG_ACET,TIP4P/Ice H2O,60.0,60.0,0.0,282,282
+CK_GLY_40,Glycerol,40.0,40.0,0.0,39,39
+CK_GLY_40,TIP4P/Ice H2O,60.0,60.0,0.0,299,299

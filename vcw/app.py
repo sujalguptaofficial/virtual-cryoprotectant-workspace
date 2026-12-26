@@ -25,7 +25,7 @@ import sys
 import threading
 import uuid
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import Body, FastAPI, Request, Response
 from fastapi.encoders import jsonable_encoder
@@ -36,7 +36,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 try:
+    from vcw import __version__ as VCW_VERSION
+except (ModuleNotFoundError, ImportError):
+    VCW_VERSION = "1.9.4"
+
+try:
     from vcw.schemas import (
+        ExtraSoluteSlot,
         Stage1FilterRequest,
         Stage2OrcaJobStartRequest,
         Stage2OrcaSingleRequest,
@@ -47,6 +53,13 @@ try:
         Stage4CustomMixRequest,
     )
 except (ModuleNotFoundError, ImportError):
+
+    class ExtraSoluteSlot(BaseModel):  # type: ignore[no-redef]
+        model_config = ConfigDict(extra="ignore")
+        name: str = Field(..., min_length=1, max_length=120)
+        smiles: str = Field(default="", max_length=500)
+        pct: float = Field(..., ge=0.0, le=100.0)
+        role: Literal["penetrating", "amide", "sugar"] = "penetrating"
 
     class Stage1FilterRequest(BaseModel):  # type: ignore[no-redef]
         model_config = ConfigDict(extra="ignore")
@@ -125,6 +138,7 @@ except (ModuleNotFoundError, ImportError):
         extracellular_sugar_smiles: str = Field(default="", max_length=500)
         extracellular_sugar_pct: float = Field(default=6.0, ge=0.0, le=100.0)
         water_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+        extra_solutes: list[ExtraSoluteSlot] = Field(default_factory=list, max_length=12)
         box_nm: float = Field(default=2.4, ge=2.0, le=4.5)
         temp_k: float = Field(default=253.15, ge=180.0, le=340.0)
         npt_steps: int = Field(default=100, ge=0, le=2500)
@@ -152,6 +166,7 @@ except (ModuleNotFoundError, ImportError):
         extracellular_sugar_smiles: str = Field(default="", max_length=500)
         extracellular_sugar_pct: float = Field(default=0.0, ge=0.0, le=100.0)
         water_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+        extra_solutes: list[ExtraSoluteSlot] = Field(default_factory=list, max_length=12)
         candidates: list[dict[str, Any]] | None = Field(default=None, max_length=500)
         solvation_records: list[dict[str, Any]] | None = None
         uploaded_orcacosmo: dict[str, str] | None = None
@@ -627,7 +642,6 @@ def validate_uploaded_orcacosmo(
         raise VCWAPIError(
             413, "TOO_MANY_PROFILE_FILES", f"Upload at most {MAX_ORCACOSMO_FILES} profile files per request."
         )
-    import re as _re
 
     rdkit_mod = _import_or_503("rdkit", localhost=localhost)
     try:
@@ -932,7 +946,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
     server_boot_id = uuid.uuid4().hex[:16]
     app = FastAPI(
         title="Virtual Cryoprotectant Workspace",
-        version="1.9.2",
+        version=VCW_VERSION,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -1216,7 +1230,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
             "status": "ok",
             "server_boot_id": server_boot_id,
             "product": "Virtual Cryoprotectant Workspace",
-            "version": "1.9.2",
+            "version": VCW_VERSION,
             "license": "AGPL-3.0-only",
             "author": "Sujal Gupta",
             "contact_email": AUTHOR_EMAIL,
@@ -1792,6 +1806,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                 "extracellular_sugar_smiles": payload.extracellular_sugar_smiles,
                 "extracellular_sugar_pct": payload.extracellular_sugar_pct,
                 "water_pct": payload.water_pct,
+                "extra_solutes": payload.extra_solutes,
                 "box_nm": payload.box_nm,
                 "temp_k": payload.temp_k,
                 "npt_steps": payload.npt_steps,
@@ -1893,6 +1908,7 @@ def create_app(runtime_dir: Path | None = None) -> FastAPI:
                 "extracellular_sugar_smiles": payload.extracellular_sugar_smiles,
                 "extracellular_sugar_pct": payload.extracellular_sugar_pct,
                 "water_pct": payload.water_pct,
+                "extra_solutes": payload.extra_solutes,
                 "candidates": payload.candidates,
                 "solvation_records": payload.solvation_records,
                 "uploaded_orcacosmo": uploaded_orca,

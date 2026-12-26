@@ -434,14 +434,14 @@ def test_stage4_hopkins_ranges_baseline_cv_validation_and_2p_accuracy(
     assert r_neat.status_code == 422
     assert "pydantic" not in r_neat.text.lower()
 
-    # 4. Pre-lab CV includes baseline LR comparison; 40% DMSO 1-step 2P Vmin matches Radau reference (~0.4515)
+    # 4. Pre-lab CV includes baseline LR comparison; 40% DMSO 1-step molar 2P Vmin matches Radau reference (~0.4020)
     prelab = run_active_learning_plate()
     cv = prelab["cv_metrics"]
     assert cv["baseline_auc"] is not None
     assert cv["baseline_brier"] is not None
     assert cv["baseline_features"] == ["total_solute_pct", "log10_cooling_rate_c_min"]
     ex40 = simulate_cell_osmotic_excursion({"penetrating_cpa_smiles": "CS(C)=O", "penetrating_cpa_pct": 40.0, "water_pct": 60.0})
-    assert abs(float(ex40["cell_vmin_1step_ratio"]) - 0.4515) <= 0.005
+    assert abs(float(ex40["cell_vmin_1step_ratio"]) - 0.4020) <= 0.002
 
     # 5. Mixture ln(gamma) returns None if active solutes mix COSMO-SAC and openCOSMO-RS
     mixed_val, mixed_src = _mixture_solute_ln_gamma_253k(
@@ -680,7 +680,8 @@ def test_scientific_validation_and_guardrail_regressions(
         penetrating_cpa_pct=80.0,
         water_pct=20.0,
     )
-    assert high_gly["well"]["cell_vmax_washout_ratio"] > 3.5
+    assert high_gly["well"]["cell_vmax_washout_ratio"] > 1.5
+    assert high_gly["well"]["osmotic_safety_verdict"] == "osmotic_stress_risk"
 
     quarter_pct = score_custom_formulation(
         penetrating_cpa_name="Dimethyl sulfoxide",
@@ -1683,15 +1684,15 @@ console.log("OK");
         res_node = subprocess.run([node_bin, "-e", node_probe], capture_output=True, text=True, timeout=10, check=False)
         assert res_node.returncode == 0, f"Node buildTernaryCsv check failed: {res_node.stderr}"
 
-    # 11. Version 1.9.2 consistency across package, pyproject, CITATION.cff, uv.lock, and API
-    assert vcw.__version__ == "1.9.2"
-    assert 'version = "1.9.2"' in (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    # 11. Version 1.9.4 consistency across package, pyproject, CITATION.cff, uv.lock, and API
+    assert vcw.__version__ == "1.9.4"
+    assert 'version = "1.9.4"' in (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     cff_now = (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8")
-    assert 'version: "1.9.2"' in cff_now
-    assert 'date-released: "2026-12-25"' in cff_now
+    assert 'version: "1.9.4"' in cff_now
+    assert 'date-released: "2026-12-26"' in cff_now
     ctx_ver = make_isolated_app(tmp_path, monkeypatch, subdir="r2_ver")
     cli_ver = TestClient(ctx_ver.app, base_url="http://127.0.0.1:8765")
-    assert cli_ver.get("/api/system/status").json()["version"] == "1.9.2"
+    assert cli_ver.get("/api/system/status").json()["version"] == "1.9.4"
 
 
 def test_orca_cache_merge_partial_stereo_csv_nan_and_em_legend_guards(

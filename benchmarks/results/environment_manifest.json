@@ -1,0 +1,49 @@
+{
+  "generated_utc": "2026-12-26T05:48:50Z",
+  "global_seed": 42,
+  "vcw_version": "1.9.4",
+  "vcw_git_commit": "ec2f3dfefc3941f3bbf4bd2b159f3d8100b6e26e",
+  "vcw_git_dirty": false,
+  "platform": {
+    "system": "Darwin",
+    "release": "27.3.0",
+    "platform": "macOS-27.3.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu_brand": "Apple M5",
+    "cpu_count_logical": 10
+  },
+  "python": {
+    "version": "3.11.18",
+    "implementation": "CPython",
+    "compiler": "Clang 23.1.3 "
+  },
+  "packages": {
+    "rdkit": "2026.09.3",
+    "numpy": "2.4.6",
+    "scipy": "1.17.1",
+    "pandas": "3.1.2",
+    "scikit-learn": "1.9.1",
+    "lightgbm": "4.7.0",
+    "fastapi": "0.165.1",
+    "pydantic": "2.14.4",
+    "matplotlib": "3.11.2",
+    "opencosmorspy": "1.0.0"
+  },
+  "external_engines": {
+    "gromacs_version": "2026.4-Homebrew",
+    "gromacs_available": true,
+    "vt2005_profiles_available": true,
+    "orca611_cpcm_26profiles_archive_available": true,
+    "tuhh_orcacosmo_reference_available": true
+  },
+  "input_dataset_sha256": {
+    "demo_vendor_catalog.csv": "00d3ddee956e4883fa46b94dc2a41f44c8bbd1aac10e564410f8a98051d286a4",
+    "pubchem_cryo_benchmark.csv": "74103e849f28f6c352a3b75b94cad1d844c727cc8d62b1b1315e9d3ba39aea46",
+    "literature_vitrification.csv": "d7e3625c2827e9abaed9a3e27e7471c5077e6c24d445399d5e850433f48c745d",
+    "hopkins2012_cwr_benchmark.csv": "6db1e8e3ef2f9309b01a69177ba94a47a9ca0c2e30f3200b800df37d8167e4a0",
+    "sample_96well_upload.csv": "d29bb3f5a647303b7b4a45844ece89579ccb63f37bf29f17597a0f9b3538c7ba",
+    "cosmo_sac_reference_lngamma.json": "82032fc8b93e39e9952a56281ad5b8562e2cfa4cb04ac88fed480428c752fad9",
+    "1000_compound_catalog.csv": "2d1f3a974ae999d051364a1dbfccd7b77bf147833350086a725cec6fe5b9de4a",
+    "vcw_orca611_cpcm_26profiles_zenodo.zip": "a73df971c0ec23f95cf0e921325300416a9dbde5d710efc9e47dad037516154f"
+  }
+}

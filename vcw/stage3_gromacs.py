@@ -35,13 +35,13 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
     "O": ("liquid", 0.890, 0.890, 0.890, 0.890, -137.15, 1.00, "CRC Handbook; Dehaoui et al., PNAS 2015"),
     "CS(C)=O": (
         "liquid",
-        1.99,
-        3.48,
-        3.75,
-        1.99,
+        2.00,
+        2.25,
+        2.86,
+        2.00,
         -122.0,
         1.15,
-        "Cowie & Toporowski, Can. J. Chem. 1961 (viscosity maximum near x_DMSO ~ 0.33, ~68 wt%; 40/50 wt% anchors approximate, likely high); Rasmussen & MacKenzie 1968",
+        "Grande et al., J. Chem. Thermodyn. 2007, 39:1049-1056 (25 C viscometry; peak 3.74 mPa.s at x_DMSO = 0.3638, 71.3 wt%); Rasmussen & MacKenzie 1968",
     ),
     "OCCO": (
         "liquid",
@@ -81,7 +81,7 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
         934.0,
         -83.0,
         1.65,
-        "Segur & Oberstar, Ind. Eng. Chem. 1951 (40 wt% 25 C interpolated from 3.72 at 20 C and 2.72 at 30 C); Angell, Chem. Rev. 2002 (Tg 190 K)",
+        "Segur & Oberstar, Ind. Eng. Chem. 1951 (25 C log-interpolated from 20/30 C: 40 wt% = 3.18, 80 wt% = 45.14 mPa.s); Angell, Chem. Rev. 2002 (Tg 190 K)",
     ),
     "CC(O)C(C)O": (
         "liquid",
@@ -126,6 +126,16 @@ _RAW_SOLUTE_RHEOLOGY_REF: dict[str, tuple[str, float | None, float, float, float
     ),
     "OCCOCCO": ("liquid", 30.20, 3.10, 4.55, 30.20, -116.0, 1.36, "CRC Handbook (Tg: unreferenced empirical Gordon-Taylor default)"),
     "OCCOCCOCCO": ("liquid", 39.10, 3.50, 5.30, 39.10, -111.0, 1.44, "CRC Handbook (Tg: unreferenced empirical Gordon-Taylor default)"),
+    "OCCOCCOCCOCCO": (
+        "liquid",
+        44.90,
+        3.95,
+        6.10,
+        44.90,
+        -93.0,
+        1.52,
+        "CRC Handbook / Fisher SDS (pure tetraethylene glycol / PEG 200, 44.9 mPa.s at 25 C; aq40/aq50/Tg: unreferenced empirical Gordon-Taylor default)",
+    ),
     "COCCO": ("liquid", 1.54, 2.05, 2.35, 1.54, -135.0, 1.18, "CRC Handbook (Tg: unreferenced empirical Gordon-Taylor default)"),
     "NC=O": (
         "liquid",
@@ -214,6 +224,33 @@ for _raw_k, _raw_v in _RAW_SOLUTE_RHEOLOGY_REF.items():
         _SOLUTE_RHEOLOGY_REF[Chem.MolToSmiles(_m_ref, canonical=True)] = _raw_v
     _SOLUTE_RHEOLOGY_REF[_raw_k] = _raw_v
 
+# Verified intermediate 298.15 K viscometry knots beyond (0, 40, 50, 100 wt%)
+_RAW_BINARY_AQ_VISCOSITY_EXTRA_KNOTS: dict[str, tuple[tuple[float, float], ...]] = {
+    "CS(C)=O": ((0.7126, 3.74),),  # Grande et al. (2007) binary maximum at x_DMSO = 0.3638 (71.26 wt%)
+    "OCC(O)CO": ((0.80, 45.14),),  # Segur & Oberstar (1951) 80 wt% 25 C log-interpolated from 60.1 (20 C) & 33.9 (30 C) cP
+}
+_BINARY_AQ_VISCOSITY_EXTRA_KNOTS: dict[str, tuple[tuple[float, float], ...]] = {}
+for _ek_raw, _ek_val in _RAW_BINARY_AQ_VISCOSITY_EXTRA_KNOTS.items():
+    _m_ek = Chem.MolFromSmiles(_ek_raw)
+    if _m_ek is not None:
+        _BINARY_AQ_VISCOSITY_EXTRA_KNOTS[Chem.MolToSmiles(_m_ek, canonical=True)] = _ek_val
+    _BINARY_AQ_VISCOSITY_EXTRA_KNOTS[_ek_raw] = _ek_val
+
+
+@lru_cache(maxsize=512)
+def _canonical_rheology_smiles(smiles: str) -> str:
+    """Return dipolar-normalized canonical RDKit SMILES for rheology table lookups."""
+    from vcw.stage1_curation import normalize_dipolar_sulfoxides
+
+    clean = str(smiles or "").strip()
+    if not clean:
+        return "O"
+    mol = Chem.MolFromSmiles(clean)
+    if mol is None:
+        return clean
+    mol = normalize_dipolar_sulfoxides(mol)
+    return Chem.MolToSmiles(mol, canonical=True)
+
 
 @lru_cache(maxsize=512)
 def _solute_rheology_params(smiles: str) -> tuple[str, float | None, float, float, float, float, float, str]:
@@ -266,8 +303,18 @@ def _binary_aq_viscosity_298k(smiles: str, mass_frac: float) -> float:
     if w <= 1e-6:
         return WATER_VISCOSITY_298K_MPAS
     _, _, e40, e50, e100, _, _, _ = _solute_rheology_params(smiles)
-    w_pts = np.array([0.0, 0.40, 0.50, 1.00], dtype=float)
-    y_pts = np.log(np.array([WATER_VISCOSITY_298K_MPAS, e40, e50, e100], dtype=float) / WATER_VISCOSITY_298K_MPAS)
+    can = _canonical_rheology_smiles(smiles)
+    knot_map: dict[float, float] = {
+        0.0: WATER_VISCOSITY_298K_MPAS,
+        0.40: float(e40),
+        0.50: float(e50),
+        1.00: float(e100),
+    }
+    for wk, etak in _BINARY_AQ_VISCOSITY_EXTRA_KNOTS.get(can, ()):
+        knot_map[float(wk)] = float(etak)
+    sorted_knots = sorted(knot_map.items())
+    w_pts = np.array([k[0] for k in sorted_knots], dtype=float)
+    y_pts = np.log(np.array([k[1] for k in sorted_knots], dtype=float) / WATER_VISCOSITY_298K_MPAS)
     ln_ratio = float(PchipInterpolator(w_pts, y_pts)(w))
     return float(WATER_VISCOSITY_298K_MPAS * math.exp(min(max(ln_ratio, -1.5), 11.5)))
 
@@ -292,9 +339,11 @@ def _subzero_vft_viscosity(eta_298k_mpas: float, tg_mix_k: float, temp_k: float 
 def classify_chemical_viscosity_tier(
     pure_eta_298k: float | None,
     aq50_eta_298k: float,
+    peak_aq_eta_298k: float | None = None,
 ) -> str:
     """Classify an individual cryoprotectant's handling and glass-forming viscosity character."""
-    eff = max(float(pure_eta_298k or 0.0), float(aq50_eta_298k) * 4.2)
+    aq_ref = max(float(aq50_eta_298k), float(peak_aq_eta_298k or 0.0))
+    eff = max(float(pure_eta_298k or 0.0), aq_ref * 4.2)
     if eff < 12.0:
         return "low"
     if eff < 38.0:
@@ -382,8 +431,11 @@ def compute_mixture_rheology_and_tg(
 def compute_solute_rheology_and_tg(smiles: str) -> dict[str, Any]:
     """Return pure and standardized 40 wt% aqueous viscosity (25 C and -20 C) plus Gordon-Taylor Tg for one solute."""
     pure_state, pure_eta, aq40_298, aq50_298, _, tg_pure_c, k_gt, src = _solute_rheology_params(smiles)
+    can = _canonical_rheology_smiles(smiles)
+    extra_knots = _BINARY_AQ_VISCOSITY_EXTRA_KNOTS.get(can, ())
+    peak_aq = max([float(aq50_298), *(float(etak) for _, etak in extra_knots)])
     mix_40 = compute_mixture_rheology_and_tg([(smiles, 40.0)], water_wt_pct=60.0)
-    tier = classify_chemical_viscosity_tier(pure_eta, aq50_298)
+    tier = classify_chemical_viscosity_tier(pure_eta, aq50_298, peak_aq_eta_298k=peak_aq)
     return {
         "pure_state_298k": pure_state,
         "pure_viscosity_298k_mpas": pure_eta,
@@ -1720,6 +1772,7 @@ def simulate_cocktail_md_box(
     extracellular_sugar_smiles: str = "",
     extracellular_sugar_pct: float = 0.0,
     water_pct: float | None = None,
+    extra_solutes: Sequence[Mapping[str, Any]] | None = None,
     box_nm: float = 2.4,
     temp_k: float = 253.15,
     npt_steps: int = 100,
@@ -1732,14 +1785,20 @@ def simulate_cocktail_md_box(
         "dimethyl sulfoxide": "CS(C)=O",
         "ethylene glycol": "OCCO",
         "1,2-ethanediol": "OCCO",
+        "1-2-ethanediol": "OCCO",
         "propylene glycol": "CC(O)CO",
         "glycerol": "OCC(O)CO",
         "3-methoxy-1,2-propanediol": "COCC(O)CO",
+        "3-methoxy-1-2-propanediol": "COCC(O)CO",
         "1,3-propanediol": "OCCCO",
+        "1-3-propanediol": "OCCCO",
         "2,3-butanediol": "CC(O)C(C)O",
         "1,2-butanediol": "CCC(O)CO",
         "diethylene glycol": "OCCOCCO",
         "triethylene glycol": "OCCOCCOCCO",
+        "tetraethylene glycol": "OCCOCCOCCOCCO",
+        "peg 200": "OCCOCCOCCOCCO",
+        "peg-200": "OCCOCCOCCOCCO",
         "2-methoxyethanol": "COCCO",
         "formamide": "NC=O",
         "n-methylformamide": "CNC=O",
@@ -1779,21 +1838,62 @@ def simulate_cocktail_md_box(
     pen_pct = round(max(0.0, float(penetrating_cpa_pct or 0.0)), 2)
     am_pct = round(max(0.0, float(amide_modulator_pct or 0.0)), 2)
     sug_pct = round(max(0.0, float(extracellular_sugar_pct or 0.0)), 2)
-    solute_sum = round(pen_pct + am_pct + sug_pct, 4)
+
+    role_map_extra = {
+        "penetrating": "penetrating_cpa",
+        "penetrating_cpa": "penetrating_cpa",
+        "amide": "amide_modulator",
+        "amide_modulator": "amide_modulator",
+        "sugar": "extracellular_sugar",
+        "extracellular_sugar": "extracellular_sugar",
+    }
+    parsed_extras: list[tuple[str, str, str, str, float]] = []
+    extra_pct_sum = 0.0
+    if extra_solutes:
+        if len(extra_solutes) > 12:
+            raise ValueError("Cocktail simulation supports at most 12 extra_solutes.")
+        for ex_i, item in enumerate(extra_solutes, start=1):
+            if hasattr(item, "model_dump"):
+                item_dict = item.model_dump()
+            elif isinstance(item, Mapping):
+                item_dict = dict(item)
+            else:
+                raise ValueError(f"Invalid extra_solutes entry at index {ex_i - 1}.")
+            raw_ex_pct = item_dict.get("pct")
+            ex_pct_f = float(0.0 if raw_ex_pct is None else raw_ex_pct)
+            if not math.isfinite(ex_pct_f) or ex_pct_f < 0.0 or ex_pct_f > 100.0:
+                raise ValueError(f"extra_solutes[{ex_i - 1}] pct ({raw_ex_pct!r}) must lie between 0.0 and 100.0.")
+            ex_pct = round(ex_pct_f, 2)
+            if ex_pct <= 1e-6:
+                continue
+            ex_name = str(item_dict.get("name") or "").strip()
+            ex_smi = str(item_dict.get("smiles") or "").strip()
+            ex_role_raw = str(item_dict.get("role") or "penetrating").strip().lower()
+            if ex_role_raw not in role_map_extra:
+                raise ValueError(
+                    f"extra_solutes[{ex_i - 1}] role ({ex_role_raw!r}) must be one of penetrating, amide, or sugar."
+                )
+            ex_role = role_map_extra[ex_role_raw]
+            parsed_extras.append((f"EX{ex_i + 3}", ex_role, ex_name, ex_smi, ex_pct))
+            extra_pct_sum = round(extra_pct_sum + ex_pct, 4)
+
+    solute_sum = round(pen_pct + am_pct + sug_pct + extra_pct_sum, 4)
     wat_pct = round(100.0 - solute_sum, 2) if water_pct is None else round(float(water_pct), 2)
-    validate_mass_balance_wt_pct(
-        {
-            "penetrating_cpa_pct": pen_pct,
-            "amide_modulator_pct": am_pct,
-            "extracellular_sugar_pct": sug_pct,
-            "water_pct": wat_pct,
-        }
-    )
+    mb_components: dict[str, float] = {
+        "penetrating_cpa_pct": pen_pct,
+        "amide_modulator_pct": am_pct,
+        "extracellular_sugar_pct": sug_pct,
+        "water_pct": wat_pct,
+    }
+    for idx_mb, (_, _, _, _, ex_p) in enumerate(parsed_extras, start=1):
+        mb_components[f"extra_solute_{idx_mb}_pct"] = ex_p
+    validate_mass_balance_wt_pct(mb_components)
 
     raw_slots = [
         ("CPA1", "penetrating_cpa", penetrating_cpa_name, penetrating_cpa_smiles, pen_pct),
         ("AMD2", "amide_modulator", amide_modulator_name, amide_modulator_smiles, am_pct),
         ("SUG3", "extracellular_sugar", extracellular_sugar_name, extracellular_sugar_smiles, sug_pct),
+        *parsed_extras,
     ]
     active_specs: list[dict[str, Any]] = []
     seen_smiles: set[str] = set()
@@ -1860,6 +1960,7 @@ def simulate_cocktail_md_box(
         "CC(O)CO": 1036.0,
         "OCCCO": 1053.0,
         "OCC(O)CO": 1261.0,
+        "OCCOCCOCCOCCO": 1124.0,
         "NC=O": 1133.0,
         "CNC=O": 1000.0,
         "CN(C)C=O": 948.0,
@@ -1884,8 +1985,14 @@ def simulate_cocktail_md_box(
     da_per_nm3 = rho_est_kg_m3 / 1.66053906660
     target_box_mass_da = da_per_nm3 * (box_nm**3)
     raw_counts = [(sp["wt_pct"] / 100.0) * target_box_mass_da / max(sp["mw"], 18.0) for sp in active_specs]
-    # Scale all solutes uniformly when high-concentration low-MW species exceed interactive molecule caps
-    cap_scale = min(1.0, 60.0 / max(max(raw_counts), 1e-6), 100.0 / max(sum(raw_counts), 1e-6))
+    # Scale all solutes uniformly when high-concentration low-MW species exceed interactive molecule caps,
+    # or gently expand small boxes for 4+ component cocktails so minor heavy solutes avoid >2x integer rounding inflation.
+    max_cap_scale = min(60.0 / max(max(raw_counts), 1e-6), 100.0 / max(sum(raw_counts), 1e-6))
+    cap_scale = min(1.0, max_cap_scale)
+    if len(active_specs) >= 4 and min(raw_counts) < 0.75 and max_cap_scale > cap_scale:
+        needed_scale = 0.85 / max(min(raw_counts), 1e-6)
+        box_vol_cap = (3.40**3) / max(box_nm**3, 1.0)
+        cap_scale = min(needed_scale, max_cap_scale, box_vol_cap)
     min_cutoff_mass_da = da_per_nm3 * (min(box_nm, 2.05) ** 3)
     target_box_mass_da = max(min_cutoff_mass_da, target_box_mass_da * cap_scale)
     for sp in active_specs:
@@ -2383,8 +2490,9 @@ def simulate_cocktail_md_box(
             raise RuntimeError(_sanitize_gmx_log(f"GROMACS cocktail simulation failed: {exc}", extra)) from exc
     else:
         # Deterministic non-overlapping 3D lattice packing when gmx is absent or run_gmx_md=False
-        grid_n = 4
-        spacing_nm = (box_nm - 0.5) / max(grid_n - 1, 1)
+        total_req_mols = sum(sp["target_molecules"] for sp in active_specs)
+        grid_n = max(4, int(math.ceil(max(total_req_mols, 1) ** (1.0 / 3.0))))
+        spacing_nm = (work_box_nm - 0.5) / max(grid_n - 1, 1)
         lattice_pts = [
             np.array([0.25 + ix * spacing_nm, 0.25 + iy * spacing_nm, 0.25 + iz * spacing_nm], dtype=float)
             for ix in range(grid_n)
@@ -2396,30 +2504,34 @@ def simulate_cocktail_md_box(
         atom_nr = 0
         res_nr = 0
         for sp in active_specs:
-            n_copy = min(sp["target_molecules"], max(1, (len(lattice_pts) - slot_cursor) // 2))
+            remaining_slots = len(lattice_pts) - slot_cursor
+            n_copy = min(sp["target_molecules"], remaining_slots)
             if n_copy <= 0:
                 continue
-            inserted_counts.append((sp, n_copy))
+            placed = 0
             for _ in range(n_copy):
                 if slot_cursor >= len(lattice_pts):
                     break
                 center_nm = lattice_pts[slot_cursor]
                 slot_cursor += 1
                 res_nr += 1
+                placed += 1
                 for a_i, sym in enumerate(sp["symbols"]):
                     atom_nr += 1
-                    pos_nm = np.clip(center_nm + sp["coords_a"][a_i] * 0.1, 0.04, box_nm - 0.04)
+                    pos_nm = np.clip(center_nm + sp["coords_a"][a_i] * 0.1, 0.04, work_box_nm - 0.04)
                     albl = f"{sym}{a_i + 1}"[:5]
                     sol_gro_lines.append(
                         f"{res_nr:5d}{sp['res_tag']:<5s}{albl:>5s}{atom_nr:5d}{pos_nm[0]:8.3f}{pos_nm[1]:8.3f}{pos_nm[2]:8.3f}"
                     )
+            if placed > 0:
+                inserted_counts.append((sp, placed))
         water_count = 0
         final_gro_text = "\n".join(
             [
                 "VCW pre-MD multi-solute cocktail placement (static lattice)",
                 f"{atom_nr:5d}",
                 *sol_gro_lines,
-                f"{box_nm:10.5f}{box_nm:10.5f}{box_nm:10.5f}",
+                f"{work_box_nm:10.5f}{work_box_nm:10.5f}{work_box_nm:10.5f}",
             ]
         ) + "\n"
         mol_sec = [f"{sp['res_tag']:<8s} {cnt}" for sp, cnt in inserted_counts]
@@ -2443,7 +2555,7 @@ def simulate_cocktail_md_box(
         )
         gmx_log = (
             "=== Deterministic multi-solute lattice box (pre-MD export) ===\n"
-            f"Box vectors: {box_nm:.2f} x {box_nm:.2f} x {box_nm:.2f} nm ({box_nm**3:.2f} nm^3)\n"
+            f"Box vectors: {work_box_nm:.2f} x {work_box_nm:.2f} x {work_box_nm:.2f} nm ({work_box_nm**3:.2f} nm^3)\n"
             + "\n".join(f"Packed {cnt} x {sp['name']} ({sp['wt_pct']:.1f} wt%)" for sp, cnt in inserted_counts)
             + "\nInstall GROMACS locally (or run on localhost) to execute live TIP4P/Ice solvation, PME energy minimization, and 253.15 K NPT thermalization."
         )
@@ -2602,6 +2714,11 @@ def simulate_cocktail_md_box(
             "amide_modulator_pct": am_pct,
             "extracellular_sugar_name": extracellular_sugar_name if sug_pct > 0 else "None",
             "extracellular_sugar_pct": sug_pct,
+            "extra_solutes": [
+                {"name": sp["name"], "smiles": sp["smiles"], "pct": sp["wt_pct"], "role": sp["role"]}
+                for sp in active_specs
+                if sp["res_tag"].startswith("EX")
+            ],
             "water_pct": wat_pct,
         },
         "target_molecule_counts": {

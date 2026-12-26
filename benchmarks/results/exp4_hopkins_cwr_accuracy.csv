@@ -1,0 +1,29 @@
+well_id,solute_name,solute_wt_pct,obs_cwr_c_min,pred_cwr_c_min,error_ratio,log10_err,obs_risk_tier,pred_risk_tier,tier_match
+A1,Glycerol,54.0,4026.0,7453.5,1.8513,0.2675,moderate,moderate,True
+A2,Glycerol,52.0,22740.0,16062.5,1.4157,-0.151,moderate,moderate,True
+A3,Glycerol,50.0,51960.0,34615.1,1.5011,-0.1764,moderate,moderate,True
+A4,Glycerol,48.0,69000.0,74596.2,1.0811,0.0339,high,high,True
+A5,Glycerol,46.0,155400.0,160756.3,1.0345,0.0147,high,high,True
+A6,Glycerol,44.0,451200.0,346432.9,1.3024,-0.1147,high,high,True
+A7,Glycerol,42.0,798000.0,746569.9,1.0689,-0.0289,high,high,True
+A8,Glycerol,40.0,1122000.0,1608873.1,1.4339,0.1565,high,high,True
+A9,DMSO,46.0,1326.0,1580.7,1.1921,0.0763,moderate,moderate,True
+A10,DMSO,44.0,14880.0,12782.7,1.1641,-0.066,moderate,moderate,True
+A11,DMSO,42.0,129600.0,103367.4,1.2538,-0.0982,high,high,True
+A12,DMSO,40.0,684000.0,835883.5,1.2221,0.0871,high,high,True
+B1,Ethylene glycol,50.0,858.0,1562.2,1.8207,0.2602,low,moderate,False
+B2,Ethylene glycol,48.0,9360.0,5169.1,1.8108,-0.2579,moderate,moderate,True
+B3,Ethylene glycol,46.0,17940.0,17103.6,1.0489,-0.0207,moderate,moderate,True
+B4,Ethylene glycol,44.0,69600.0,56593.2,1.2298,-0.0898,high,moderate,False
+B5,Ethylene glycol,42.0,193800.0,187258.4,1.0349,-0.0149,high,high,True
+B6,Ethylene glycol,40.0,461400.0,619609.4,1.3429,0.128,high,high,True
+B7,Sucrose,64.0,10680.0,13490.5,1.2632,0.1015,moderate,moderate,True
+B8,Sucrose,62.0,84000.0,63256.0,1.3279,-0.1232,high,high,True
+B9,Sucrose,60.0,333600.0,296601.4,1.1247,-0.0511,high,high,True
+B10,Sucrose,58.0,1164000.0,1390737.3,1.1948,0.0773,high,high,True
+D3,PEG 200,52.0,11100.0,6846.2,1.6213,-0.2099,moderate,moderate,True
+D4,PEG 200,50.0,13620.0,14798.0,1.0865,0.036,moderate,moderate,True
+D5,PEG 200,48.0,21180.0,31985.7,1.5102,0.179,moderate,moderate,True
+D6,PEG 200,46.0,62400.0,69136.9,1.108,0.0445,high,high,True
+D7,PEG 200,44.0,76200.0,149439.1,1.9611,0.2925,high,high,True
+D8,PEG 200,42.0,702000.0,323011.9,2.1733,-0.3371,high,high,True

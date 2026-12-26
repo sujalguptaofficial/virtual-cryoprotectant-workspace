@@ -1,0 +1,5 @@
+stage,replicates,unique_hashes,deterministic,sha256
+Stage 1 (RDKit curation),3,1,True,c588a56ad81c34ffbdef9b9e96d7ee869aee7e6d193da4eb85e2d31fe773ebd1
+Stage 2 (COSMO-SAC + openCOSMO-RS),3,1,True,2be3a97e71acac2efe5f08c35d86c554f6d65c882b923a104d51e917f7b62cef
+"Stage 3 pre-MD (conformer/topology/rheology, gmx off)",3,1,True,a4fe74634eadd0642dde234e7592c25241feb7173fde23c147c1c0d64a4dc396
+Stage 4 (LightGBM 96-well plate + 2P + CWR),3,1,True,a6803f208a9138e04485fd5019c29861ef167cdc1d9cbbab34933f9ceecda6b9

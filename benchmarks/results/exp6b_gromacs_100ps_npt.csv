@@ -1,0 +1,61 @@
+box_id,label,time_ps,temperature_k,pressure_bar,density_kg_m3
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,0.0,264.99,-60.1,1068.88
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,1.0,247.14,436.7,1065.52
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,2.0,259.26,1064.6,1079.75
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,5.0,262.93,-430.1,1051.03
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,10.0,248.72,-1454.9,1072.1
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,15.0,260.9,-189.2,1082.8
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,20.0,263.84,147.1,1084.37
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,30.0,248.43,-456.9,1083.68
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,40.0,258.05,-1142.2,1073.96
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,50.0,262.5,-552.7,1068.62
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,60.0,252.8,-552.1,1076.34
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,70.0,256.37,15.9,1067.22
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,80.0,259.78,44.3,1064.19
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,90.0,253.66,-324.0,1068.44
+CK4_GLY40,CK4: Glycerol 40 wt% + TIP4P/Ice H2O 60 wt%,100.0,249.41,1769.5,1085.57
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,0.0,263.09,-960.8,1039.15
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,1.0,256.3,206.1,1050.69
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,2.0,257.67,-136.1,1049.32
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,5.0,248.62,-138.2,1037.77
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,10.0,254.97,-1137.6,1039.19
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,15.0,258.54,529.0,1053.92
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,20.0,256.97,-656.3,1047.07
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,30.0,253.91,-976.7,1057.78
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,40.0,242.62,589.2,1051.74
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,50.0,255.0,-984.0,1071.52
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,60.0,248.97,557.9,1080.86
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,70.0,260.57,676.0,1067.78
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,80.0,253.82,-611.0,1072.12
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,90.0,245.2,41.4,1069.2
+CK1_DMSO_FORM_TRE,CK1: DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,100.0,245.27,-161.1,1064.17
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),0.0,261.7,956.4,1089.05
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),1.0,255.57,274.1,1094.5
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),2.0,252.4,4.0,1083.48
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),5.0,238.62,2254.2,1085.6
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),10.0,259.5,-362.2,1086.54
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),15.0,254.72,-522.2,1097.42
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),20.0,242.67,1751.5,1095.6
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),30.0,255.23,50.9,1084.38
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),40.0,250.04,634.9,1091.11
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),50.0,246.51,-588.3,1091.68
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),60.0,257.45,1584.2,1105.96
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),70.0,260.21,-695.2,1087.0
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),80.0,251.91,786.6,1113.56
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),90.0,264.46,-1112.3,1100.27
+GLY48_MELINDER,Glycerol 48 wt% + TIP4P/Ice H2O 52 wt% (Melinder -20 C),100.0,250.13,-632.4,1077.97
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),0.0,262.26,601.2,1016.83
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),1.0,257.65,1895.8,1032.84
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),2.0,243.11,811.7,1019.4
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),5.0,243.6,237.1,1027.78
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),10.0,247.64,1199.6,1033.69
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),15.0,257.54,-275.6,1029.49
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),20.0,251.36,283.3,1026.16
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),30.0,249.42,-416.8,1041.38
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),40.0,252.33,-738.1,1018.98
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),50.0,248.8,1253.2,1028.58
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),60.0,257.65,1207.6,1036.81
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),70.0,261.09,-742.7,1012.1
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),80.0,249.25,1153.5,1032.59
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),90.0,265.92,2928.9,1035.86
+EG41_MELINDER,Ethylene glycol 41 wt% + TIP4P/Ice H2O 59 wt% (Melinder -20 C),100.0,249.36,1076.2,1028.31

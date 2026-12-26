@@ -7,7 +7,7 @@
   <meta name="description" content="Virtual Cryoprotectant Workspace by Sujal Gupta. RDKit catalog curation, COSMO-SAC and openCOSMO-RS solvation thermodynamics, sub-zero rheology, live 4-site TIP4P/Ice GROMACS simulation, and Kleinhans 2P 96-well formulation design.">
   <title>Virtual Cryoprotectant Workspace | Sujal Gupta</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%23141619'/%3E%3Cpolygon points='18,4 30,11 30,25 18,32 6,25 6,11' fill='none' stroke='%23dfb456' stroke-width='2.2'/%3E%3Ccircle cx='18' cy='18' r='4.3' fill='%2310b981'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=1.9.14">
+  <link rel="stylesheet" href="/static/styles.css?v=1.9.4">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link id="vcw-webfonts" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,SOFT,WONK,wght@9..144,50,0,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print">
@@ -711,7 +711,7 @@
                       <input type="file" id="s4-file-input" accept=".csv,text/csv" hidden>
                     </div>
                   </div>
-                  <textarea id="s4-plate-csv-input" class="mono-textarea" rows="4" spellcheck="false" placeholder="well_id,penetrating_cpa_name,penetrating_cpa_pct,amide_modulator_name,amide_modulator_pct,extracellular_sugar_name,extracellular_sugar_pct,water_pct,state,viability_pct"></textarea>
+                  <textarea id="s4-plate-csv-input" class="mono-textarea" rows="4" spellcheck="false" placeholder="well_id,penetrating_cpa_name,penetrating_cpa_pct,amide_modulator_name,amide_modulator_pct,extracellular_sugar_name,extracellular_sugar_pct,water_pct,state,viability_pct (optional: penetrating_cpa_2_name,penetrating_cpa_2_pct or extra_solutes)"></textarea>
                   <div class="dropzone-hint">Drag and drop any measured 96-well <code>.csv</code> plate onto this box or paste rows directly.</div>
                 </div>
               </div>
@@ -816,6 +816,7 @@
                       <rect id="layer-water" x="60" y="318" width="100" height="0" class="liquid-layer layer-water" />
                       <rect id="layer-sugar" x="60" y="318" width="100" height="0" class="liquid-layer layer-sugar" />
                       <rect id="layer-amide" x="60" y="318" width="100" height="0" class="liquid-layer layer-amide" />
+                      <rect id="layer-cpa2" x="60" y="318" width="100" height="0" class="liquid-layer layer-cpa2" />
                       <rect id="layer-cpa" x="60" y="318" width="100" height="0" class="liquid-layer layer-cpa" />
                       <ellipse id="vial-meniscus" cx="110" cy="42" rx="48" ry="3.5" class="vial-meniscus" />
                       <rect x="62" y="42" width="96" height="278" fill="url(#glass-sheen)" pointer-events="none" />
@@ -845,6 +846,13 @@
                       <div class="fraction-meta">
                         <span class="fraction-name" id="lbl-cpa-name">Penetrating CPA</span>
                         <span class="fraction-val mono" id="val-cpa-pct">0.0%</span>
+                      </div>
+                    </div>
+                    <div class="fraction-row" id="fraction-row-cpa2" hidden>
+                      <span class="fraction-dot dot-cpa2"></span>
+                      <div class="fraction-meta">
+                        <span class="fraction-name" id="lbl-cpa2-name">Co-penetrating CPA</span>
+                        <span class="fraction-val mono" id="val-cpa2-pct">0.0%</span>
                       </div>
                     </div>
                     <div class="fraction-row">
@@ -904,7 +912,7 @@
                       <strong class="mono" id="pred-osmolality">-</strong>
                     </div>
                     <div class="pred-line">
-                      <span title="Kleinhans (Cryobiology 1998) 2P model using unreferenced empirical/illustrative generic mammalian reference-cell defaults (Lp=0.65 um/(min*atm), V0=1800 um^3, empirical Ps defaults, 0.58/0.55/1.35 V0 bounds, 4.0/7.5 mol/kg tiers; not cell-line specific); permeability determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2).">Cell volume (2P Vmin / Vmax)</span>
+                      <span title="Molar Kleinhans (Cryobiology 1998) 2P model using unreferenced empirical/illustrative generic mammalian reference-cell defaults (Lp=0.65 um/(min*atm), V0=1800 um^3, empirical Ps defaults, 0.58/0.55/1.35 V0 bounds, 4.0/7.5 mol/kg tiers; not cell-line specific); permeability determined from molecular structure (neutral, MW <= 180 Da, TPSA < 95 A^2).">Cell volume (2P Vmin / Vmax)</span>
                       <strong class="mono" id="pred-cellvol">-</strong>
                     </div>
                     <div class="pred-line">
@@ -941,6 +949,11 @@
                     <select id="pour-cpa-select" class="select-input pour-select-input" aria-label="Custom penetrating CPA"></select>
                     <label for="pour-cpa">Penetrating CPA: <span class="mono" id="pour-cpa-lbl">0.0%</span></label>
                     <input type="range" id="pour-cpa" min="0" max="85" step="0.5" value="0">
+                  </div>
+                  <div class="slider-control">
+                    <select id="pour-cpa2-select" class="select-input pour-select-input" aria-label="Optional second penetrating CPA"></select>
+                    <label for="pour-cpa2">Co-CPA (optional): <span class="mono" id="pour-cpa2-lbl">0.0%</span></label>
+                    <input type="range" id="pour-cpa2" min="0" max="65" step="0.5" value="0">
                   </div>
                   <div class="slider-control">
                     <select id="pour-amide-select" class="select-input pour-select-input" aria-label="Custom amide modulator"></select>
@@ -1246,6 +1259,6 @@
     <button type="button" id="btn-demo-toast-close" class="status-banner-close demo-toast-close" aria-label="Dismiss demo sample notification">&times;</button>
   </div>
 
-  <script src="/static/app.js?v=1.9.26" defer></script>
+  <script src="/static/app.js?v=1.9.4" defer></script>
 </body>
 </html>

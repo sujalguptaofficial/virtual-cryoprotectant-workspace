@@ -1,0 +1,89 @@
+system,provenance_tier,wt_pct_total,x_water,tm_obs_k,tm_obs_c,aw_ice_at_tm_obs,tm_raoult_k,tm_cosmo_sac_k,tm_orca_cpcm_k,err_tm_raoult_k,err_tm_cosmo_sac_k,err_tm_orca_cpcm_k,aw_cosmo_sac_at_tm,aw_orca_cpcm_at_tm,source,doi
+DMSO,primary_experimental_binary,10.74,0.973,269.723,-3.427,0.967238,270.335,270.018,270.096,0.612,0.295,0.373,0.970006,0.970721,Mohs et al. (2011),10.1016/j.fluid.2011.01.026
+DMSO,primary_experimental_binary,32.76,0.899,257.739,-15.411,0.860523,262.211,257.28,256.942,4.472,-0.459,-0.797,0.856845,0.854544,Mohs et al. (2011),10.1016/j.fluid.2011.01.026
+DMSO,primary_experimental_binary,43.93,0.847,240.369,-32.781,0.726595,256.121,243.318,237.645,15.752,2.949,-2.724,0.745037,0.713985,Mohs et al. (2011),10.1016/j.fluid.2011.01.026
+DMSO,primary_experimental_binary,52.02,0.8,222.417,-50.733,0.619993,250.292,223.203,,27.875,0.786,,0.622771,0.536033,Mohs et al. (2011),10.1016/j.fluid.2011.01.026
+DMSO,primary_experimental_binary,58.98,0.751,217.268,-55.882,0.596811,243.802,,,26.534,,,0.508212,0.385944,Mohs et al. (2011),10.1016/j.fluid.2011.01.026
+DMSO,primary_experimental_binary,7.25,0.982304,271.53,-1.62,0.984341,271.316,271.18,271.219,-0.214,-0.35,-0.311,0.981012,0.981382,Weng et al. (2011),10.1021/je2002607
+DMSO,primary_experimental_binary,13.52,0.965222,268.94,-4.21,0.959911,269.508,268.981,269.093,0.568,0.041,0.153,0.960294,0.961325,Weng et al. (2011),10.1021/je2002607
+DMSO,primary_experimental_binary,18.99,0.948725,266.2,-6.95,0.934664,267.734,266.57,266.74,1.534,0.37,0.54,0.938001,0.939471,Weng et al. (2011),10.1021/je2002607
+DMSO,primary_experimental_binary,28.09,0.917367,260.12,-13.03,0.880808,264.283,261.101,261.151,4.163,0.981,1.031,0.889036,0.889124,Weng et al. (2011),10.1021/je2002607
+DMSO,primary_experimental_binary,41.29,0.860483,245.67,-27.48,0.76473,257.734,247.466,244.32,12.064,1.796,-1.35,0.77696,0.757172,Weng et al. (2011),10.1021/je2002607
+DMSO,primary_experimental_binary,19.0,0.9487,270.2,-2.95,0.971726,267.732,266.567,266.736,-2.468,-3.633,-3.464,0.938398,0.940305,Plowas et al. (2013),10.1021/je400149j
+"1,4-Butanediol",primary_experimental_binary,10.1,0.978035,270.2,-2.95,0.971726,270.867,271.142,,0.667,0.942,,0.980651,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+"1,4-Butanediol",primary_experimental_binary,19.9,0.952687,267.3,-5.85,0.944726,268.163,269.185,,0.863,1.885,,0.962199,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+"1,4-Butanediol",primary_experimental_binary,30.4,0.919699,263.2,-9.95,0.90772,264.544,266.767,,1.344,3.567,,0.939799,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+"1,4-Butanediol",primary_experimental_binary,39.6,0.884127,258.4,-14.75,0.866109,260.505,263.963,,2.105,5.563,,0.914263,,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+Sucrose,primary_experimental_binary,5.0,0.997238,272.65,-0.5,0.995077,272.874,,272.922,0.224,,0.272,,0.997701,Migliori et al. (2007),10.1021/je700062x
+Sucrose,primary_experimental_binary,10.0,0.994186,272.25,-0.9,0.99123,272.558,,272.757,0.308,,0.507,,0.996108,Migliori et al. (2007),10.1021/je700062x
+Sucrose,primary_experimental_binary,20.0,0.987013,271.65,-1.5,0.985486,271.81,,272.672,0.16,,1.022,,0.995297,Migliori et al. (2007),10.1021/je700062x
+Sucrose,primary_experimental_binary,30.0,0.977942,270.25,-2.9,0.972198,270.857,,272.962,0.607,,2.712,,0.998112,Migliori et al. (2007),10.1021/je700062x
+Sucrose,primary_experimental_binary,40.0,0.966102,268.65,-4.5,0.95721,269.602,,,0.952,,,,1.005028,Migliori et al. (2007),10.1021/je700062x
+Sucrose,primary_experimental_binary,50.0,0.950001,263.85,-9.3,0.913496,267.872,,,4.022,,,,1.016161,Migliori et al. (2007),10.1021/je700062x
+Sucrose,primary_experimental_binary,60.0,0.926831,260.15,-13.0,0.881067,265.336,,,5.186,,,,1.029958,Migliori et al. (2007),10.1021/je700062x
+Raffinose,primary_experimental_binary,10.1,0.996004,272.9,-0.25,0.997487,272.746,,272.886,-0.154,,-0.014,,0.997353,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+Raffinose,primary_experimental_binary,20.1,0.991096,272.0,-1.15,0.988833,272.236,,272.828,0.236,,0.828,,0.996791,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+Raffinose,primary_experimental_binary,40.0,0.976745,269.2,-3.95,0.962338,270.731,,,1.531,,,,1.002186,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+Raffinose,primary_experimental_binary,51.4,0.963604,265.8,-7.35,0.93103,269.335,,,3.535,,,,1.007868,Zobrist et al. (2008),10.5194/acp-8-5221-2008
+DP6 (25% core),primary_experimental_multisolute_core,11.48,0.970594,269.15,-4.0,0.961871,270.08,270.169,270.383,0.93,1.019,1.233,0.971418,0.973425,Han et al. (2022) [aq core; omits 1x EC carrier],10.1016/j.cryobiol.2022.02.005
+DP6 (50% core),primary_experimental_multisolute_core,22.79,0.935502,262.85,-10.3,0.904624,266.292,266.499,267.365,3.442,3.649,4.515,0.937128,0.944765,Han et al. (2022) [aq core; omits 1x EC carrier],10.1016/j.cryobiol.2022.02.005
+DP6 (75% core),primary_experimental_multisolute_core,33.93,0.892896,253.75,-19.4,0.827551,261.514,261.449,263.409,7.764,7.699,9.659,0.890856,0.905991,Han et al. (2022) [aq core; omits 1x EC carrier],10.1016/j.cryobiol.2022.02.005
+DP6 (100% core),primary_experimental_multisolute_core,44.9,0.840076,243.35,-29.8,0.747722,255.284,253.739,257.038,11.934,10.389,13.688,0.823102,0.842433,Han et al. (2022) [aq core; omits 1x EC carrier],10.1016/j.cryobiol.2022.02.005
+VS55 (25% core),primary_experimental_multisolute_core,13.58,0.958515,267.95,-5.2,0.950718,268.79,268.844,268.96,0.84,0.894,1.01,0.958999,0.960064,Han et al. (2022) [aq core; omits 1x EC carrier],10.1016/j.cryobiol.2022.02.005
+VS55 (50% core),primary_experimental_multisolute_core,26.85,0.908149,259.65,-13.5,0.876768,263.248,263.26,263.638,3.598,3.61,3.988,0.907975,0.910875,Han et al. (2022) [aq core; omits 1x EC carrier],10.1016/j.cryobiol.2022.02.005
+VS55 (75% core),primary_experimental_multisolute_core,39.84,0.845708,245.65,-27.5,0.764581,255.966,255.293,255.686,10.316,9.643,10.036,0.838073,0.83774,Han et al. (2022) [aq core; omits 1x EC carrier],10.1016/j.cryobiol.2022.02.005
+VS55 (85% core),primary_experimental_multisolute_core,44.95,0.816329,241.95,-31.2,0.737696,252.356,251.003,251.061,10.406,9.053,9.111,0.802884,0.798687,Han et al. (2022) [aq core; omits 1x EC carrier],10.1016/j.cryobiol.2022.02.005
+VS55 (95% core),primary_experimental_multisolute_core,50.02,0.783834,236.25,-36.9,0.698843,248.203,245.759,244.939,11.953,9.509,8.689,0.761524,0.74941,Han et al. (2022) [aq core; omits 1x EC carrier],10.1016/j.cryobiol.2022.02.005
+VS55 (100% core),primary_experimental_multisolute_core,52.54,0.766258,228.35,-44.8,0.650897,245.875,242.663,241.009,17.525,14.313,12.659,0.735877,0.713455,Han et al. (2022) [aq core; omits 1x EC carrier],10.1016/j.cryobiol.2022.02.005
+Ethylene glycol,iir_handbook_correlation,5.0,0.984954,271.497,-1.653,0.984026,271.594,271.616,271.633,0.097,0.119,0.136,0.985157,0.985328,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,10.0,0.968757,269.749,-3.401,0.967482,269.885,269.969,270.041,0.136,0.22,0.292,0.969547,0.970231,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,15.0,0.951275,267.704,-5.446,0.948446,268.01,268.195,268.362,0.306,0.491,0.658,0.952986,0.95453,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,20.0,0.932346,265.218,-7.932,0.925764,265.945,266.266,266.568,0.727,1.048,1.35,0.935249,0.938005,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,25.0,0.911785,262.19,-10.96,0.898811,263.658,264.144,264.625,1.468,1.954,2.435,0.916069,0.920381,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,30.0,0.889369,258.553,-14.597,0.867407,261.109,261.782,262.49,2.556,3.229,3.937,0.895115,0.901313,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,35.0,0.864836,254.259,-18.891,0.831687,258.25,259.123,260.106,3.991,4.864,5.847,0.871988,0.880358,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,40.0,0.837871,249.276,-23.874,0.792095,255.015,256.091,257.398,5.739,6.815,8.122,0.846199,0.856946,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,45.0,0.808095,243.575,-29.575,0.749351,251.321,252.584,254.265,7.746,9.009,10.69,0.817149,0.830337,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,50.0,0.775043,237.122,-36.028,0.704572,247.046,248.463,250.565,9.924,11.341,13.443,0.784103,0.799558,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,55.0,0.738143,229.867,-43.283,0.659523,242.013,243.517,246.087,12.146,13.65,16.22,0.746155,0.76333,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethylene glycol,iir_handbook_correlation,56.0,0.730242,228.313,-44.837,0.65069,240.892,242.402,245.071,12.579,14.089,16.758,0.737883,0.75529,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Propylene glycol,iir_handbook_correlation,15.0,0.959897,268.146,-5.004,0.952532,268.938,269.633,270.099,0.792,1.487,1.953,0.966389,0.97079,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Propylene glycol,iir_handbook_correlation,20.0,0.944121,265.986,-7.164,0.932718,267.234,268.457,269.315,1.248,2.471,3.329,0.955414,0.963437,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Propylene glycol,iir_handbook_correlation,25.0,0.926856,263.179,-9.971,0.907534,265.339,267.231,268.62,2.16,4.052,5.441,0.944066,0.956961,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Propylene glycol,iir_handbook_correlation,30.0,0.907883,260.068,-13.082,0.880361,263.218,265.912,267.99,3.15,5.844,7.922,0.931955,0.951095,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Propylene glycol,iir_handbook_correlation,35.0,0.886934,256.575,-16.575,0.85077,260.829,264.447,267.393,4.254,7.872,10.818,0.918593,0.945475,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Propylene glycol,iir_handbook_correlation,40.0,0.863684,252.358,-20.792,0.816345,258.113,262.769,266.788,5.755,10.411,14.43,0.903349,0.939583,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Propylene glycol,iir_handbook_correlation,45.0,0.83773,246.976,-26.174,0.774513,254.998,260.788,266.116,8.022,13.812,19.14,0.885362,0.932616,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Propylene glycol,iir_handbook_correlation,50.0,0.808573,240.046,-33.104,0.724357,251.381,258.385,265.297,11.335,18.339,25.251,0.863423,0.923258,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Propylene glycol,iir_handbook_correlation,55.0,0.77558,231.4,-41.75,0.668529,247.117,255.392,264.211,15.717,23.992,32.811,0.835844,0.909351,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Propylene glycol,iir_handbook_correlation,57.0,0.761135,227.493,-45.657,0.646153,245.185,253.978,263.665,17.692,26.485,36.172,0.822746,0.901804,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Glycerol,iir_handbook_correlation,19.5,0.954758,268.224,-4.926,0.953254,268.386,268.424,269.044,0.162,0.2,0.82,0.955104,0.960879,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Glycerol,iir_handbook_correlation,24.5,0.94031,266.232,-6.918,0.934955,266.819,266.866,267.869,0.587,0.634,1.637,0.940717,0.949961,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Glycerol,iir_handbook_correlation,29.5,0.924339,263.926,-9.224,0.914174,265.06,265.106,266.6,1.134,1.18,2.674,0.924676,0.938276,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Glycerol,iir_handbook_correlation,34.5,0.906589,261.226,-11.924,0.890385,263.072,263.096,265.199,1.846,1.87,3.973,0.906625,0.925507,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Glycerol,iir_handbook_correlation,39.5,0.886747,258.101,-15.049,0.863578,260.807,260.776,263.617,2.706,2.675,5.516,0.886123,0.911235,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Glycerol,iir_handbook_correlation,44.5,0.864418,254.504,-18.646,0.833686,258.2,258.061,261.789,3.696,3.557,7.285,0.862614,0.894902,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Glycerol,iir_handbook_correlation,49.5,0.839106,250.297,-22.853,0.800042,255.166,254.84,259.621,4.869,4.543,9.324,0.835381,0.87575,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Glycerol,iir_handbook_correlation,54.5,0.810168,245.182,-27.968,0.761113,251.582,250.952,256.981,6.4,5.77,11.799,0.803451,0.852712,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Glycerol,iir_handbook_correlation,59.5,0.776765,238.633,-34.517,0.714687,247.274,246.156,253.676,8.641,7.523,15.043,0.765442,0.824218,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Glycerol,iir_handbook_correlation,63.0,0.750143,232.765,-40.385,0.676786,243.684,242.052,250.812,10.919,9.287,18.047,0.734149,0.799766,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,11.0,0.953896,268.145,-5.005,0.952522,268.293,269.331,269.406,0.148,1.186,1.261,0.963585,0.964277,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,16.0,0.930678,265.491,-7.659,0.928231,265.761,267.886,268.074,0.27,2.395,2.583,0.95019,0.951922,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,21.0,0.905838,261.308,-11.842,0.891099,262.987,266.533,266.907,1.679,5.225,5.599,0.937901,0.941287,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,26.0,0.879201,256.567,-16.583,0.850704,259.933,265.205,265.851,3.366,8.638,9.284,0.926056,0.93178,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,31.0,0.850565,251.812,-21.338,0.811992,256.55,263.828,264.841,4.738,12.016,13.029,0.913914,0.922686,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,36.0,0.819695,247.272,-25.878,0.776751,252.776,262.317,263.803,5.504,15.045,16.531,0.900634,0.913143,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,41.0,0.78632,242.97,-30.18,0.744983,248.527,260.572,262.645,5.557,17.602,19.675,0.885252,0.902086,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,46.0,0.750122,238.833,-34.317,0.716043,243.681,258.464,261.245,4.848,19.631,22.412,0.866632,0.888168,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,51.0,0.710726,234.807,-38.343,0.689545,238.046,255.827,259.434,3.239,21.02,24.627,0.843424,0.869658,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,56.0,0.66769,230.962,-42.188,0.665926,231.259,252.426,256.971,0.297,21.464,26.009,0.814034,0.844397,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Ethanol,iir_handbook_correlation,60.0,0.630289,228.213,-44.937,0.650132,224.493,248.928,254.284,-3.72,20.715,26.071,0.784886,0.817688,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Methanol,iir_handbook_correlation,7.8,0.954595,268.146,-5.004,0.952532,268.369,268.778,268.795,0.223,0.632,0.649,0.958399,0.958564,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Methanol,iir_handbook_correlation,12.8,0.923761,264.288,-8.862,0.917408,264.996,266.059,266.12,0.708,1.771,1.832,0.933393,0.933935,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Methanol,iir_handbook_correlation,17.8,0.891464,260.068,-13.082,0.880361,261.35,263.335,263.475,1.282,3.267,3.407,0.908941,0.910142,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Methanol,iir_handbook_correlation,22.8,0.857596,255.372,-17.778,0.840805,257.391,260.536,260.798,2.019,5.164,5.426,0.884423,0.886571,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Methanol,iir_handbook_correlation,27.8,0.82204,250.127,-23.023,0.798713,253.068,257.585,258.015,2.941,7.458,7.888,0.859198,0.862518,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Methanol,iir_handbook_correlation,32.8,0.784667,244.278,-28.872,0.754468,248.311,254.393,255.036,4.033,10.115,10.758,0.832575,0.837145,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Methanol,iir_handbook_correlation,37.8,0.745333,237.771,-35.379,0.708887,243.019,250.853,251.747,5.248,13.082,13.976,0.803779,0.809403,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Methanol,iir_handbook_correlation,42.8,0.70388,230.527,-42.623,0.663365,237.017,246.825,247.992,6.49,16.298,17.465,0.771913,0.777935,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2
+Methanol,iir_handbook_correlation,47.4,0.663721,223.115,-50.035,0.623393,230.588,242.522,243.932,7.473,19.407,20.817,0.738972,0.744157,Melinder (2010) IIR Handbook correlation,ISBN:978-2-913149-76-2

@@ -80,7 +80,7 @@ def test_open_ui_zero_login_gate_and_stage2_engine_header() -> None:
     assert 'id="code-drawer-content"' in html_text
 
     uv_lock_text = (REPO_ROOT / "uv.lock").read_text(encoding="utf-8")
-    assert 'name = "virtual-cryoprotectant-workspace"\nversion = "1.9.2"' in uv_lock_text
+    assert 'name = "virtual-cryoprotectant-workspace"\nversion = "1.9.4"' in uv_lock_text
     assert 'id="btn-animate-plate"' in html_text
     assert 'id="stage4-recipes-tbody"' in html_text
     assert 'id="pred-lngamma"' in html_text
@@ -1768,10 +1768,10 @@ def test_new_project_button_page_refresh_persistence_idb_quota_and_foggy_glass_h
     assert verify_btn_rule is not None
     assert "backdrop-filter" not in verify_btn_rule.group(1)
 
-    # 3. Verify consolidated root layout (3 visible folders + 6 standard metadata files, zero OS scripts)
+    # 3. Verify consolidated root layout (4 visible folders including benchmarks/ + 6 standard metadata files, zero OS scripts)
     visible_dirs = sorted(p.name for p in REPO_ROOT.iterdir() if p.is_dir() and not p.name.startswith("."))
     visible_files = sorted(p.name for p in REPO_ROOT.iterdir() if p.is_file() and not p.name.startswith("."))
-    assert visible_dirs == ["data", "tests", "vcw"], f"Unexpected root folders: {visible_dirs}"
+    assert visible_dirs == ["benchmarks", "data", "tests", "vcw"], f"Unexpected root folders: {visible_dirs}"
     assert visible_files == ["CITATION.cff", "LICENSE", "NOTICE", "README.md", "pyproject.toml", "uv.lock"], (
         f"Unexpected root files: {visible_files}"
     )

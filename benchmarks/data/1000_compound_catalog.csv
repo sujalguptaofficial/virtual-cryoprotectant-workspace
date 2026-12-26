@@ -1,0 +1,1001 @@
+catalog_id,chemical_name,smiles,vendor,purity_pct
+PB_0001,Dimethyl sulfoxide,CS(=O)C,TCI-Chemicals,99.8
+PB_0002,Ethylene glycol,OCCO,Enamine-BB,99.8
+PB_0003,Propylene glycol,CC(O)CO,Alfa-Aesar,99.8
+PB_0004,"1,3-Propanediol",OCCCO,Acros-Organics,99.8
+PB_0005,Glycerol,OCC(O)CO,Cayman-Chem,99.8
+PB_0006,"2,3-Butanediol",CC(O)C(C)O,Combi-Blocks,99.8
+PB_0007,"1,4-Butanediol",OCCCCO,Sigma-Aldrich,99.8
+PB_0008,"1,2-Butanediol",CCC(O)CO,TCI-Chemicals,99.8
+PB_0009,"1,3-Butanediol",CC(O)CCO,Enamine-BB,99.8
+PB_0010,Diethylene glycol,OCCOCCO,Alfa-Aesar,99.8
+PB_0011,Triethylene glycol,OCCOCCOCCO,Acros-Organics,99.8
+PB_0012,2-Methoxyethanol,COCCO,Cayman-Chem,99.8
+PB_0013,2-Ethoxyethanol,CCOCCO,Combi-Blocks,99.8
+PB_0014,1-Methoxy-2-propanol,COCC(C)O,Sigma-Aldrich,99.8
+PB_0015,"3-Methoxy-1,2-propanediol",COCC(O)CO,TCI-Chemicals,99.8
+PB_0016,"3-Ethoxy-1,2-propanediol",CCOCC(O)CO,Enamine-BB,99.8
+PB_0017,Meso-erythritol,OC[C@H](O)[C@@H](O)CO,Alfa-Aesar,99.8
+PB_0018,Xylitol,OC[C@H](O)[C@@H](O)[C@H](O)CO,Acros-Organics,99.8
+PB_0019,Formamide,NC=O,Cayman-Chem,99.8
+PB_0020,N-Methylformamide,CNC=O,Combi-Blocks,99.8
+PB_0021,"N,N-Dimethylformamide",CN(C)C=O,Sigma-Aldrich,99.8
+PB_0022,Acetamide,CC(N)=O,TCI-Chemicals,99.8
+PB_0023,Propionamide,CCC(N)=O,Enamine-BB,99.8
+PB_0024,N-Methylacetamide,CNC(C)=O,Alfa-Aesar,99.8
+PB_0025,"N,N-Dimethylacetamide",CN(C)C(C)=O,Acros-Organics,99.8
+PB_0026,Urea,NC(N)=O,Cayman-Chem,99.8
+PB_0027,Methylurea,CNC(N)=O,Combi-Blocks,99.8
+PB_0028,"1,3-Dimethylurea",CNC(=O)NC,Sigma-Aldrich,99.8
+PB_0029,2-Pyrrolidone,O=C1CCCN1,TCI-Chemicals,99.8
+PB_0030,N-Methyl-2-pyrrolidone,CN1CCCC1=O,Enamine-BB,99.8
+PB_0031,Sulfolane,O=S1(=O)CCCC1,Alfa-Aesar,99.8
+PB_0032,Dimethyl sulfone,CS(=O)(=O)C,Acros-Organics,99.8
+PB_0033,D-(+)-Trehalose,OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O,Cayman-Chem,99.8
+PB_0034,Sucrose,OC[C@H]1O[C@H](O[C@]2(CO)O[C@H](CO)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O,Combi-Blocks,99.8
+PB_0035,D-Maltose,OC[C@H]1O[C@H](O[C@H]2[C@H](O)[C@@H](O)[C@H](O)O[C@@H]2CO)[C@H](O)[C@@H](O)[C@@H]1O,Sigma-Aldrich,99.8
+PB_0036,D-Sorbitol,OC[C@H](O)[C@@H](O)[C@H](O)[C@H](O)CO,TCI-Chemicals,99.8
+PB_0037,D-Mannitol,OC[C@@H](O)[C@@H](O)[C@H](O)[C@H](O)CO,Enamine-BB,99.8
+PB_0038,Myo-inositol,O[C@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](O)[C@H]1O,Alfa-Aesar,99.8
+PB_0039,D-Raffinose,OC[C@H]1O[C@H](OC[C@H]2O[C@H](O[C@]3(CO)O[C@H](CO)[C@@H](O)[C@@H]3O)[C@H](O)[C@@H](O)[C@@H]2O)[C@H](O)[C@@H](O)[C@@H]1O,Acros-Organics,99.8
+PB_0040,Tetraethylene glycol,OCCOCCOCCOCCO,Cayman-Chem,99.1
+PB_0041,Pentaethylene glycol,OCCOCCOCCOCCOCCO,Combi-Blocks,99.1
+PB_0042,Dipropylene glycol methyl ether,COCC(C)OCC(C)O,Sigma-Aldrich,99.1
+PB_0043,Tripropylene glycol,OCC(C)OCC(C)OCC(C)O,TCI-Chemicals,99.1
+PB_0044,Triethylene glycol monomethyl ether,COCCOCCOCCO,Enamine-BB,99.1
+PB_0045,Tetraethylene glycol monomethyl ether,COCCOCCOCCOCCO,Alfa-Aesar,99.1
+PB_0046,Tetraethylene glycol dimethyl ether (Tetraglyme),COCCOCCOCCOCCOC,Acros-Organics,99.1
+PB_0047,Diglycerol,OCC(O)COCC(O)CO,Cayman-Chem,99.1
+PB_0048,Triglycerol,OCC(O)COCC(O)COCC(O)CO,Combi-Blocks,99.1
+PB_0049,N-Acetyl-DL-serine methylamide,CC(=O)NC(CO)C(=O)NC,Sigma-Aldrich,99.1
+PB_0050,N-Propionyl-L-prolinamide,CCC(=O)N1CCCC1C(N)=O,TCI-Chemicals,99.1
+PB_0051,N-Butyryl-glycinamide,CCCC(=O)NCC(N)=O,Enamine-BB,99.1
+PB_0052,"1,5-Pentanediol ethoxylate",OCCCCC(O)CCO,Alfa-Aesar,99.1
+PB_0053,Diethylene glycol monoethyl ether acetate,CCOCCOCCOC(C)=O,Acros-Organics,99.1
+PB_0054,Methylsulfinylmethane (DMSO lot B),C[S+](C)[O-],Cayman-Chem,99.4
+PB_0055,Dimethyl sulfoxide anhydrous (lot C),O=S(C)C,Combi-Blocks,99.4
+PB_0056,"1,2-Ethanediol (EG lot B)",C(CO)O,Sigma-Aldrich,99.4
+PB_0057,"Propane-1,2-diol (PG lot B)",CC(CO)O,TCI-Chemicals,99.4
+PB_0058,"Propane-1,2,3-triol (Glycerol lot B)",C(C(CO)O)O,Enamine-BB,99.4
+PB_0059,Methanamide (Formamide lot B),O=CN,Alfa-Aesar,99.4
+PB_0060,Ethanamide (Acetamide lot B),O=C(C)N,Acros-Organics,99.4
+PB_0061,Carbamide (Urea lot B),O=C(N)N,Cayman-Chem,99.4
+PB_0062,Tetramethylene sulfone (Sulfolane lot B),C1CCS(=O)(=O)C1,Combi-Blocks,99.4
+PB_0063,"alpha,alpha-Trehalose (lot B)",OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O,Sigma-Aldrich,99.4
+PB_0064,Dimethyl sulfoxide (secondary supplier lot 1),CS(C)=O,TCI-Chemicals,99.0
+PB_0065,Dimethyl sulfoxide (USP screening lot 1),S(C)(C)=O,Enamine-BB,99.5
+PB_0066,Ethylene glycol (secondary supplier lot 2),OCCO,Alfa-Aesar,99.0
+PB_0067,Ethylene glycol (USP screening lot 2),C(O)CO,Acros-Organics,99.5
+PB_0068,Propylene glycol (secondary supplier lot 3),OCC(C)O,Cayman-Chem,99.0
+PB_0069,Propylene glycol (USP screening lot 3),C(C)(O)CO,Combi-Blocks,99.5
+PB_0070,"1,3-Propanediol (secondary supplier lot 4)",OCCCO,Sigma-Aldrich,99.0
+PB_0071,"1,3-Propanediol (USP screening lot 4)",C(O)CCO,TCI-Chemicals,99.5
+PB_0072,Glycerol (secondary supplier lot 5),OCC(O)CO,Enamine-BB,99.0
+PB_0073,Glycerol (USP screening lot 5),C(O)C(O)CO,Alfa-Aesar,99.5
+PB_0074,"2,3-Butanediol (secondary supplier lot 6)",OC(C)C(C)O,Acros-Organics,99.0
+PB_0075,"2,3-Butanediol (USP screening lot 6)",C(C)(O)C(C)O,Cayman-Chem,99.5
+PB_0076,"1,4-Butanediol (secondary supplier lot 7)",OCCCCO,Combi-Blocks,99.0
+PB_0077,"1,4-Butanediol (USP screening lot 7)",C(O)CCCO,Sigma-Aldrich,99.5
+PB_0078,"1,2-Butanediol (secondary supplier lot 8)",OCC(O)CC,TCI-Chemicals,99.0
+PB_0079,"1,2-Butanediol (USP screening lot 8)",C(C)C(O)CO,Enamine-BB,99.5
+PB_0080,"1,3-Butanediol (secondary supplier lot 9)",OCCC(C)O,Alfa-Aesar,99.0
+PB_0081,"1,3-Butanediol (USP screening lot 9)",C(C)(O)CCO,Acros-Organics,99.5
+PB_0082,Diethylene glycol (secondary supplier lot 10),OCCOCCO,Cayman-Chem,99.0
+PB_0083,Diethylene glycol (USP screening lot 10),C(O)COCCO,Combi-Blocks,99.5
+PB_0084,Triethylene glycol (secondary supplier lot 11),OCCOCCOCCO,Sigma-Aldrich,99.0
+PB_0085,Triethylene glycol (USP screening lot 11),C(O)COCCOCCO,TCI-Chemicals,99.5
+PB_0086,2-Methoxyethanol (secondary supplier lot 12),OCCOC,Enamine-BB,99.0
+PB_0087,2-Methoxyethanol (USP screening lot 12),O(C)CCO,Alfa-Aesar,99.5
+PB_0088,2-Ethoxyethanol (secondary supplier lot 13),OCCOCC,Acros-Organics,99.0
+PB_0089,2-Ethoxyethanol (USP screening lot 13),C(C)OCCO,Cayman-Chem,99.5
+PB_0090,1-Methoxy-2-propanol (secondary supplier lot 14),OC(C)COC,Combi-Blocks,99.0
+PB_0091,1-Methoxy-2-propanol (USP screening lot 14),O(C)CC(C)O,Sigma-Aldrich,99.5
+PB_0092,"3-Methoxy-1,2-propanediol (secondary supplier lot 15)",OCC(O)COC,TCI-Chemicals,99.0
+PB_0093,"3-Methoxy-1,2-propanediol (USP screening lot 15)",O(C)CC(O)CO,Enamine-BB,99.5
+PB_0094,"3-Ethoxy-1,2-propanediol (secondary supplier lot 16)",OCC(O)COCC,Alfa-Aesar,99.0
+PB_0095,"3-Ethoxy-1,2-propanediol (USP screening lot 16)",C(C)OCC(O)CO,Acros-Organics,99.5
+PB_0096,Meso-erythritol (secondary supplier lot 17),OC[C@H](O)[C@@H](O)CO,Cayman-Chem,99.0
+PB_0097,Meso-erythritol (USP screening lot 17),C(O)[C@H](O)[C@@H](O)CO,Combi-Blocks,99.5
+PB_0098,Xylitol (secondary supplier lot 18),OC[C@@H](O)[C@H](O)[C@@H](O)CO,Sigma-Aldrich,99.0
+PB_0099,Xylitol (USP screening lot 18),C(O)[C@H](O)[C@@H](O)[C@H](O)CO,TCI-Chemicals,99.5
+PB_0100,Formamide (secondary supplier lot 19),O=CN,Enamine-BB,99.0
+PB_0101,Formamide (USP screening lot 19),C(N)=O,Alfa-Aesar,99.5
+PB_0102,N-Methylformamide (secondary supplier lot 20),O=CNC,Acros-Organics,99.0
+PB_0103,N-Methylformamide (USP screening lot 20),N(C)C=O,Cayman-Chem,99.5
+PB_0104,"N,N-Dimethylformamide (secondary supplier lot 21)",O=CN(C)C,Combi-Blocks,99.0
+PB_0105,"N,N-Dimethylformamide (USP screening lot 21)",N(C)(C)C=O,Sigma-Aldrich,99.5
+PB_0106,Acetamide (secondary supplier lot 22),O=C(C)N,TCI-Chemicals,99.0
+PB_0107,Acetamide (USP screening lot 22),C(C)(N)=O,Enamine-BB,99.5
+PB_0108,Propionamide (secondary supplier lot 23),O=C(N)CC,Alfa-Aesar,99.0
+PB_0109,Propionamide (USP screening lot 23),C(C)C(N)=O,Acros-Organics,99.5
+PB_0110,N-Methylacetamide (secondary supplier lot 24),O=C(C)NC,Cayman-Chem,99.0
+PB_0111,N-Methylacetamide (USP screening lot 24),N(C)C(C)=O,Combi-Blocks,99.5
+PB_0112,"N,N-Dimethylacetamide (secondary supplier lot 25)",O=C(C)N(C)C,Sigma-Aldrich,99.0
+PB_0113,Urea (secondary supplier lot 26),O=C(N)N,TCI-Chemicals,99.0
+PB_0114,Methylurea (secondary supplier lot 27),O=C(N)NC,Enamine-BB,99.0
+PB_0115,"1,3-Dimethylurea (secondary supplier lot 28)",CNC(=O)NC,Alfa-Aesar,99.0
+PB_0116,2-Pyrrolidone (secondary supplier lot 29),N1CCCC1=O,Acros-Organics,99.0
+PB_0117,N-Methyl-2-pyrrolidone (secondary supplier lot 30),O=C1CCCN1C,Cayman-Chem,99.0
+PB_0118,Sulfolane (secondary supplier lot 31),C1CCCS1(=O)=O,Combi-Blocks,99.0
+PB_0119,Dimethyl sulfone (secondary supplier lot 32),CS(C)(=O)=O,Sigma-Aldrich,99.0
+PB_0120,Sodium acetate,[Na+].CC(=O)[O-],TCI-Chemicals,98.5
+PB_0121,Sodium propionate,[Na+].CCC(=O)[O-],Enamine-BB,98.5
+PB_0122,Sodium butyrate,[Na+].CCCC(=O)[O-],Alfa-Aesar,98.5
+PB_0123,Sodium lactate,[Na+].CC(O)C(=O)[O-],Acros-Organics,98.5
+PB_0124,Sodium glycolate,[Na+].OCC(=O)[O-],Cayman-Chem,98.5
+PB_0125,Sodium pyruvate,[Na+].CC(=O)C(=O)[O-],Combi-Blocks,98.5
+PB_0126,Sodium malate,[Na+].OC(CC(=O)[O-])C(=O)[O-],Sigma-Aldrich,98.5
+PB_0127,Sodium succinate,[Na+].[O-]C(=O)CCC(=O)[O-],TCI-Chemicals,98.5
+PB_0128,Sodium D-gluconate,[Na+].OCC(O)C(O)C(O)C(O)C(=O)[O-],Enamine-BB,98.5
+PB_0129,Sodium HEPES,[Na+].OCCN1CCN(CCS(=O)(=O)[O-])CC1,Alfa-Aesar,98.5
+PB_0130,Sodium MES,[Na+].[O-]S(=O)(=O)CCN1CCOCC1,Acros-Organics,98.5
+PB_0131,Sodium MOPS,[Na+].[O-]S(=O)(=O)CCCN1CCOCC1,Cayman-Chem,98.5
+PB_0132,Sodium Tricine-analog,[Na+].NC(CO)(CO)CC(=O)[O-],Combi-Blocks,98.5
+PB_0133,Sodium benzenesulfonate,[Na+].C1=CC=C(C=C1)S(=O)(=O)[O-],Sigma-Aldrich,98.5
+PB_0134,Sodium tosylate,[Na+].Cc1ccc(S(=O)(=O)[O-])cc1,TCI-Chemicals,98.5
+PB_0135,Sodium methanesulfonate,[Na+].CS(=O)(=O)[O-],Enamine-BB,98.5
+PB_0136,Sodium ethanesulfonate,[Na+].CCS(=O)(=O)[O-],Alfa-Aesar,98.5
+PB_0137,Sodium tartrate,[Na+].OC(C(O)C(=O)[O-])C(=O)[O-],Acros-Organics,98.5
+PB_0138,Sodium 2-hydroxyisobutyrate,[Na+].CC(C)(O)C(=O)[O-],Cayman-Chem,98.5
+PB_0139,Sodium methoxyacetate,[Na+].COCC(=O)[O-],Combi-Blocks,98.5
+PB_0140,Sodium ethoxyacetate,[Na+].CCOCC(=O)[O-],Sigma-Aldrich,98.5
+PB_0141,Sodium 2-hydroxybutyrate,[Na+].CCC(O)C(=O)[O-],TCI-Chemicals,98.5
+PB_0142,Sodium cyclopentanecarboxylate,[Na+].O=C([O-])C1CCCC1,Enamine-BB,98.5
+PB_0143,Sodium cyclohexanecarboxylate,[Na+].O=C([O-])C1CCCCC1,Alfa-Aesar,98.5
+PB_0144,Sodium 4-methoxybenzoate,[Na+].COc1ccc(C(=O)[O-])cc1,Acros-Organics,98.5
+PB_0145,Sodium salicylate,[Na+].Oc1ccccc1C(=O)[O-],Cayman-Chem,98.5
+PB_0146,Sodium alaninate,[Na+].CC(N)C(=O)[O-],Combi-Blocks,98.5
+PB_0147,Sodium glycinate,[Na+].NCC(=O)[O-],Sigma-Aldrich,98.5
+PB_0148,Sodium serinate,[Na+].OC[C@H](N)C(=O)[O-],TCI-Chemicals,98.5
+PB_0149,Sodium leucinate,[Na+].CC(C)C[C@H](N)C(=O)[O-],Enamine-BB,98.5
+PB_0150,Sodium glutamate,[Na+].O=C([O-])CCC(N)C(=O)O,Alfa-Aesar,98.5
+PB_0151,Sodium argininate,[Na+].NC(=[NH2+])NCCC(N)C(=O)[O-],Acros-Organics,98.5
+PB_0152,Potassium acetate,[K+].CC(=O)[O-],Cayman-Chem,98.5
+PB_0153,Potassium propionate,[K+].CCC(=O)[O-],Combi-Blocks,98.5
+PB_0154,Potassium butyrate,[K+].CCCC(=O)[O-],Sigma-Aldrich,98.5
+PB_0155,Potassium lactate,[K+].CC(O)C(=O)[O-],TCI-Chemicals,98.5
+PB_0156,Potassium glycolate,[K+].OCC(=O)[O-],Enamine-BB,98.5
+PB_0157,Potassium pyruvate,[K+].CC(=O)C(=O)[O-],Alfa-Aesar,98.5
+PB_0158,Potassium malate,[K+].OC(CC(=O)[O-])C(=O)[O-],Acros-Organics,98.5
+PB_0159,Potassium succinate,[K+].[O-]C(=O)CCC(=O)[O-],Cayman-Chem,98.5
+PB_0160,Potassium D-gluconate,[K+].OCC(O)C(O)C(O)C(O)C(=O)[O-],Combi-Blocks,98.5
+PB_0161,Potassium HEPES,[K+].OCCN1CCN(CCS(=O)(=O)[O-])CC1,Sigma-Aldrich,98.5
+PB_0162,Potassium MES,[K+].[O-]S(=O)(=O)CCN1CCOCC1,TCI-Chemicals,98.5
+PB_0163,Potassium MOPS,[K+].[O-]S(=O)(=O)CCCN1CCOCC1,Enamine-BB,98.5
+PB_0164,Potassium Tricine-analog,[K+].NC(CO)(CO)CC(=O)[O-],Alfa-Aesar,98.5
+PB_0165,Potassium benzenesulfonate,[K+].C1=CC=C(C=C1)S(=O)(=O)[O-],Acros-Organics,98.5
+PB_0166,Potassium tosylate,[K+].Cc1ccc(S(=O)(=O)[O-])cc1,Cayman-Chem,98.5
+PB_0167,Potassium methanesulfonate,[K+].CS(=O)(=O)[O-],Combi-Blocks,98.5
+PB_0168,Potassium ethanesulfonate,[K+].CCS(=O)(=O)[O-],Sigma-Aldrich,98.5
+PB_0169,Potassium tartrate,[K+].OC(C(O)C(=O)[O-])C(=O)[O-],TCI-Chemicals,98.5
+PB_0170,Potassium 2-hydroxyisobutyrate,[K+].CC(C)(O)C(=O)[O-],Enamine-BB,98.5
+PB_0171,Potassium methoxyacetate,[K+].COCC(=O)[O-],Alfa-Aesar,98.5
+PB_0172,Potassium ethoxyacetate,[K+].CCOCC(=O)[O-],Acros-Organics,98.5
+PB_0173,Potassium 2-hydroxybutyrate,[K+].CCC(O)C(=O)[O-],Cayman-Chem,98.5
+PB_0174,Potassium cyclopentanecarboxylate,[K+].O=C([O-])C1CCCC1,Combi-Blocks,98.5
+PB_0175,Potassium cyclohexanecarboxylate,[K+].O=C([O-])C1CCCCC1,Sigma-Aldrich,98.5
+PB_0176,Potassium 4-methoxybenzoate,[K+].COc1ccc(C(=O)[O-])cc1,TCI-Chemicals,98.5
+PB_0177,Potassium salicylate,[K+].Oc1ccccc1C(=O)[O-],Enamine-BB,98.5
+PB_0178,Potassium alaninate,[K+].CC(N)C(=O)[O-],Alfa-Aesar,98.5
+PB_0179,Potassium glycinate,[K+].NCC(=O)[O-],Acros-Organics,98.5
+PB_0180,Potassium serinate,[K+].OC[C@H](N)C(=O)[O-],Cayman-Chem,98.5
+PB_0181,Potassium leucinate,[K+].CC(C)C[C@H](N)C(=O)[O-],Combi-Blocks,98.5
+PB_0182,Potassium glutamate,[K+].O=C([O-])CCC(N)C(=O)O,Sigma-Aldrich,98.5
+PB_0183,Potassium argininate,[K+].NC(=[NH2+])NCCC(N)C(=O)[O-],TCI-Chemicals,98.5
+PB_0184,Choline acetate,C[N+](C)(C)CCO.CC(=O)[O-],Enamine-BB,98.5
+PB_0185,Choline propionate,C[N+](C)(C)CCO.CCC(=O)[O-],Alfa-Aesar,98.5
+PB_0186,Choline butyrate,C[N+](C)(C)CCO.CCCC(=O)[O-],Acros-Organics,98.5
+PB_0187,Choline lactate,C[N+](C)(C)CCO.CC(O)C(=O)[O-],Cayman-Chem,98.5
+PB_0188,Choline glycolate,C[N+](C)(C)CCO.OCC(=O)[O-],Combi-Blocks,98.5
+PB_0189,Choline pyruvate,C[N+](C)(C)CCO.CC(=O)C(=O)[O-],Sigma-Aldrich,98.5
+PB_0190,Choline malate,C[N+](C)(C)CCO.OC(CC(=O)[O-])C(=O)[O-],TCI-Chemicals,98.5
+PB_0191,Choline succinate,C[N+](C)(C)CCO.[O-]C(=O)CCC(=O)[O-],Enamine-BB,98.5
+PB_0192,Choline D-gluconate,C[N+](C)(C)CCO.OCC(O)C(O)C(O)C(O)C(=O)[O-],Alfa-Aesar,98.5
+PB_0193,Choline HEPES,C[N+](C)(C)CCO.OCCN1CCN(CCS(=O)(=O)[O-])CC1,Acros-Organics,98.5
+PB_0194,Choline MES,C[N+](C)(C)CCO.[O-]S(=O)(=O)CCN1CCOCC1,Cayman-Chem,98.5
+PB_0195,Choline MOPS,C[N+](C)(C)CCO.[O-]S(=O)(=O)CCCN1CCOCC1,Combi-Blocks,98.5
+PB_0196,Choline Tricine-analog,C[N+](C)(C)CCO.NC(CO)(CO)CC(=O)[O-],Sigma-Aldrich,98.5
+PB_0197,Choline benzenesulfonate,C[N+](C)(C)CCO.C1=CC=C(C=C1)S(=O)(=O)[O-],TCI-Chemicals,98.5
+PB_0198,Choline tosylate,C[N+](C)(C)CCO.Cc1ccc(S(=O)(=O)[O-])cc1,Enamine-BB,98.5
+PB_0199,Choline methanesulfonate,C[N+](C)(C)CCO.CS(=O)(=O)[O-],Alfa-Aesar,98.5
+PB_0200,Choline ethanesulfonate,C[N+](C)(C)CCO.CCS(=O)(=O)[O-],Acros-Organics,98.5
+PB_0201,Choline tartrate,C[N+](C)(C)CCO.OC(C(O)C(=O)[O-])C(=O)[O-],Cayman-Chem,98.5
+PB_0202,Choline 2-hydroxyisobutyrate,C[N+](C)(C)CCO.CC(C)(O)C(=O)[O-],Combi-Blocks,98.5
+PB_0203,Choline methoxyacetate,C[N+](C)(C)CCO.COCC(=O)[O-],Sigma-Aldrich,98.5
+PB_0204,Choline ethoxyacetate,C[N+](C)(C)CCO.CCOCC(=O)[O-],TCI-Chemicals,98.5
+PB_0205,Choline 2-hydroxybutyrate,C[N+](C)(C)CCO.CCC(O)C(=O)[O-],Enamine-BB,98.5
+PB_0206,Choline cyclopentanecarboxylate,C[N+](C)(C)CCO.O=C([O-])C1CCCC1,Alfa-Aesar,98.5
+PB_0207,Choline cyclohexanecarboxylate,C[N+](C)(C)CCO.O=C([O-])C1CCCCC1,Acros-Organics,98.5
+PB_0208,Choline 4-methoxybenzoate,C[N+](C)(C)CCO.COc1ccc(C(=O)[O-])cc1,Cayman-Chem,98.5
+PB_0209,Choline salicylate,C[N+](C)(C)CCO.Oc1ccccc1C(=O)[O-],Combi-Blocks,98.5
+PB_0210,Choline alaninate,C[N+](C)(C)CCO.CC(N)C(=O)[O-],Sigma-Aldrich,98.5
+PB_0211,Choline glycinate,C[N+](C)(C)CCO.NCC(=O)[O-],TCI-Chemicals,98.5
+PB_0212,Choline serinate,C[N+](C)(C)CCO.OC[C@H](N)C(=O)[O-],Enamine-BB,98.5
+PB_0213,Choline leucinate,C[N+](C)(C)CCO.CC(C)C[C@H](N)C(=O)[O-],Alfa-Aesar,98.5
+PB_0214,Choline glutamate,C[N+](C)(C)CCO.O=C([O-])CCC(N)C(=O)O,Acros-Organics,98.5
+PB_0215,Choline argininate,C[N+](C)(C)CCO.NC(=[NH2+])NCCC(N)C(=O)[O-],Cayman-Chem,98.5
+PB_0216,Tetraethylammonium acetate,CC[N+](CC)(CC)CC.CC(=O)[O-],Combi-Blocks,98.5
+PB_0217,Tetraethylammonium propionate,CC[N+](CC)(CC)CC.CCC(=O)[O-],Sigma-Aldrich,98.5
+PB_0218,Tetraethylammonium butyrate,CC[N+](CC)(CC)CC.CCCC(=O)[O-],TCI-Chemicals,98.5
+PB_0219,Tetraethylammonium lactate,CC[N+](CC)(CC)CC.CC(O)C(=O)[O-],Enamine-BB,98.5
+PB_0220,Tetraethylammonium glycolate,CC[N+](CC)(CC)CC.OCC(=O)[O-],Alfa-Aesar,98.5
+PB_0221,Tetraethylammonium pyruvate,CC[N+](CC)(CC)CC.CC(=O)C(=O)[O-],Acros-Organics,98.5
+PB_0222,Tetraethylammonium malate,CC[N+](CC)(CC)CC.OC(CC(=O)[O-])C(=O)[O-],Cayman-Chem,98.5
+PB_0223,Tetraethylammonium succinate,CC[N+](CC)(CC)CC.[O-]C(=O)CCC(=O)[O-],Combi-Blocks,98.5
+PB_0224,Tetraethylammonium D-gluconate,CC[N+](CC)(CC)CC.OCC(O)C(O)C(O)C(O)C(=O)[O-],Sigma-Aldrich,98.5
+PB_0225,Tetraethylammonium HEPES,CC[N+](CC)(CC)CC.OCCN1CCN(CCS(=O)(=O)[O-])CC1,TCI-Chemicals,98.5
+PB_0226,Tetraethylammonium MES,CC[N+](CC)(CC)CC.[O-]S(=O)(=O)CCN1CCOCC1,Enamine-BB,98.5
+PB_0227,Tetraethylammonium MOPS,CC[N+](CC)(CC)CC.[O-]S(=O)(=O)CCCN1CCOCC1,Alfa-Aesar,98.5
+PB_0228,Tetraethylammonium Tricine-analog,CC[N+](CC)(CC)CC.NC(CO)(CO)CC(=O)[O-],Acros-Organics,98.5
+PB_0229,Tetraethylammonium benzenesulfonate,CC[N+](CC)(CC)CC.C1=CC=C(C=C1)S(=O)(=O)[O-],Cayman-Chem,98.5
+PB_0230,Tetraethylammonium tosylate,CC[N+](CC)(CC)CC.Cc1ccc(S(=O)(=O)[O-])cc1,Combi-Blocks,98.5
+PB_0231,Tetraethylammonium methanesulfonate,CC[N+](CC)(CC)CC.CS(=O)(=O)[O-],Sigma-Aldrich,98.5
+PB_0232,Tetraethylammonium ethanesulfonate,CC[N+](CC)(CC)CC.CCS(=O)(=O)[O-],TCI-Chemicals,98.5
+PB_0233,Tetraethylammonium tartrate,CC[N+](CC)(CC)CC.OC(C(O)C(=O)[O-])C(=O)[O-],Enamine-BB,98.5
+PB_0234,Tetraethylammonium 2-hydroxyisobutyrate,CC[N+](CC)(CC)CC.CC(C)(O)C(=O)[O-],Alfa-Aesar,98.5
+PB_0235,Tetraethylammonium methoxyacetate,CC[N+](CC)(CC)CC.COCC(=O)[O-],Acros-Organics,98.5
+PB_0236,Tetraethylammonium ethoxyacetate,CC[N+](CC)(CC)CC.CCOCC(=O)[O-],Cayman-Chem,98.5
+PB_0237,Tetraethylammonium 2-hydroxybutyrate,CC[N+](CC)(CC)CC.CCC(O)C(=O)[O-],Combi-Blocks,98.5
+PB_0238,Tetraethylammonium cyclopentanecarboxylate,CC[N+](CC)(CC)CC.O=C([O-])C1CCCC1,Sigma-Aldrich,98.5
+PB_0239,Tetraethylammonium cyclohexanecarboxylate,CC[N+](CC)(CC)CC.O=C([O-])C1CCCCC1,TCI-Chemicals,98.5
+PB_0240,Tetraethylammonium 4-methoxybenzoate,CC[N+](CC)(CC)CC.COc1ccc(C(=O)[O-])cc1,Enamine-BB,98.5
+PB_0241,Tetraethylammonium salicylate,CC[N+](CC)(CC)CC.Oc1ccccc1C(=O)[O-],Alfa-Aesar,98.5
+PB_0242,Tetraethylammonium alaninate,CC[N+](CC)(CC)CC.CC(N)C(=O)[O-],Acros-Organics,98.5
+PB_0243,Tetraethylammonium glycinate,CC[N+](CC)(CC)CC.NCC(=O)[O-],Cayman-Chem,98.5
+PB_0244,Tetraethylammonium serinate,CC[N+](CC)(CC)CC.OC[C@H](N)C(=O)[O-],Combi-Blocks,98.5
+PB_0245,Tetraethylammonium leucinate,CC[N+](CC)(CC)CC.CC(C)C[C@H](N)C(=O)[O-],Sigma-Aldrich,98.5
+PB_0246,Tetraethylammonium glutamate,CC[N+](CC)(CC)CC.O=C([O-])CCC(N)C(=O)O,TCI-Chemicals,98.5
+PB_0247,Tetraethylammonium argininate,CC[N+](CC)(CC)CC.NC(=[NH2+])NCCC(N)C(=O)[O-],Enamine-BB,98.5
+PB_0248,Butyl ethyl ether,CCCCOCC,Alfa-Aesar,98.2
+PB_0249,Butyl propyl ether,CCCCOCCC,Acros-Organics,98.2
+PB_0250,Butyl isopropyl ether,CCCCOC(C)C,Cayman-Chem,98.2
+PB_0251,Butyl acetate,CCCCOC(=O)C,Combi-Blocks,98.2
+PB_0252,Butyl propionate,CCCCOC(=O)CC,Sigma-Aldrich,98.2
+PB_0253,Butyl butyrate,CCCCOC(=O)CCC,TCI-Chemicals,98.2
+PB_0254,Butyl isobutyrate,CCCCOC(=O)C(C)C,Enamine-BB,98.2
+PB_0255,Butyl valerate,CCCCOC(=O)CCCC,Alfa-Aesar,98.2
+PB_0256,Butyl pivalate,CCCCOC(=O)C(C)(C)C,Acros-Organics,98.2
+PB_0257,Butyl benzoate,CCCCOC(=O)c1ccccc1,Cayman-Chem,98.2
+PB_0258,Butyl methyl ketone,CCCCC(=O)C,Combi-Blocks,98.2
+PB_0259,Butyl ethyl ketone,CCCCC(=O)CC,Sigma-Aldrich,98.2
+PB_0260,"Butyl N,N-diethylamide",CCCCC(=O)N(CC)CC,TCI-Chemicals,98.2
+PB_0261,Butyl phenyl ether,CCCCOc1ccccc1,Enamine-BB,98.2
+PB_0262,Pentyl alcohol,CCCCCO,Alfa-Aesar,98.2
+PB_0263,Pentyl methyl ether,CCCCCOC,Acros-Organics,98.2
+PB_0264,Pentyl ethyl ether,CCCCCOCC,Cayman-Chem,98.2
+PB_0265,Pentyl propyl ether,CCCCCOCCC,Combi-Blocks,98.2
+PB_0266,Pentyl isopropyl ether,CCCCCOC(C)C,Sigma-Aldrich,98.2
+PB_0267,Pentyl acetate,CCCCCOC(=O)C,TCI-Chemicals,98.2
+PB_0268,Pentyl propionate,CCCCCOC(=O)CC,Enamine-BB,98.2
+PB_0269,Pentyl butyrate,CCCCCOC(=O)CCC,Alfa-Aesar,98.2
+PB_0270,Pentyl isobutyrate,CCCCCOC(=O)C(C)C,Acros-Organics,98.2
+PB_0271,Pentyl valerate,CCCCCOC(=O)CCCC,Cayman-Chem,98.2
+PB_0272,Pentyl pivalate,CCCCCOC(=O)C(C)(C)C,Combi-Blocks,98.2
+PB_0273,Pentyl benzoate,CCCCCOC(=O)c1ccccc1,Sigma-Aldrich,98.2
+PB_0274,Pentyl methyl ketone,CCCCCC(=O)C,TCI-Chemicals,98.2
+PB_0275,Pentyl ethyl ketone,CCCCCC(=O)CC,Enamine-BB,98.2
+PB_0276,"Pentyl N,N-diethylamide",CCCCCC(=O)N(CC)CC,Alfa-Aesar,98.2
+PB_0277,Pentyl phenyl ether,CCCCCOc1ccccc1,Acros-Organics,98.2
+PB_0278,Isopentyl alcohol,CC(C)CCO,Cayman-Chem,98.2
+PB_0279,Isopentyl methyl ether,CC(C)CCOC,Combi-Blocks,98.2
+PB_0280,Isopentyl ethyl ether,CC(C)CCOCC,Sigma-Aldrich,98.2
+PB_0281,Isopentyl propyl ether,CC(C)CCOCCC,TCI-Chemicals,98.2
+PB_0282,Isopentyl isopropyl ether,CC(C)CCOC(C)C,Enamine-BB,98.2
+PB_0283,Isopentyl acetate,CC(C)CCOC(=O)C,Alfa-Aesar,98.2
+PB_0284,Isopentyl propionate,CC(C)CCOC(=O)CC,Acros-Organics,98.2
+PB_0285,Isopentyl butyrate,CC(C)CCOC(=O)CCC,Cayman-Chem,98.2
+PB_0286,Isopentyl isobutyrate,CC(C)CCOC(=O)C(C)C,Combi-Blocks,98.2
+PB_0287,Isopentyl valerate,CC(C)CCOC(=O)CCCC,Sigma-Aldrich,98.2
+PB_0288,Isopentyl pivalate,CC(C)CCOC(=O)C(C)(C)C,TCI-Chemicals,98.2
+PB_0289,Isopentyl benzoate,CC(C)CCOC(=O)c1ccccc1,Enamine-BB,98.2
+PB_0290,Isopentyl methyl ketone,CC(C)CCC(=O)C,Alfa-Aesar,98.2
+PB_0291,Isopentyl ethyl ketone,CC(C)CCC(=O)CC,Acros-Organics,98.2
+PB_0292,"Isopentyl N,N-diethylamide",CC(C)CCC(=O)N(CC)CC,Cayman-Chem,98.2
+PB_0293,Isopentyl phenyl ether,CC(C)CCOc1ccccc1,Combi-Blocks,98.2
+PB_0294,Hexyl alcohol,CCCCCCO,Sigma-Aldrich,98.2
+PB_0295,Hexyl methyl ether,CCCCCCOC,TCI-Chemicals,98.2
+PB_0296,Hexyl ethyl ether,CCCCCCOCC,Enamine-BB,98.2
+PB_0297,Hexyl propyl ether,CCCCCCOCCC,Alfa-Aesar,98.2
+PB_0298,Hexyl isopropyl ether,CCCCCCOC(C)C,Acros-Organics,98.2
+PB_0299,Hexyl acetate,CCCCCCOC(=O)C,Cayman-Chem,98.2
+PB_0300,Hexyl propionate,CCCCCCOC(=O)CC,Combi-Blocks,98.2
+PB_0301,Hexyl butyrate,CCCCCCOC(=O)CCC,Sigma-Aldrich,98.2
+PB_0302,Hexyl isobutyrate,CCCCCCOC(=O)C(C)C,TCI-Chemicals,98.2
+PB_0303,Hexyl valerate,CCCCCCOC(=O)CCCC,Enamine-BB,98.2
+PB_0304,Hexyl pivalate,CCCCCCOC(=O)C(C)(C)C,Alfa-Aesar,98.2
+PB_0305,Hexyl benzoate,CCCCCCOC(=O)c1ccccc1,Acros-Organics,98.2
+PB_0306,Hexyl methyl ketone,CCCCCCC(=O)C,Cayman-Chem,98.2
+PB_0307,Hexyl ethyl ketone,CCCCCCC(=O)CC,Combi-Blocks,98.2
+PB_0308,"Hexyl N,N-diethylamide",CCCCCCC(=O)N(CC)CC,Sigma-Aldrich,98.2
+PB_0309,Hexyl phenyl ether,CCCCCCOc1ccccc1,TCI-Chemicals,98.2
+PB_0310,Isohexyl alcohol,CC(C)CCCO,Enamine-BB,98.2
+PB_0311,Isohexyl methyl ether,CC(C)CCCOC,Alfa-Aesar,98.2
+PB_0312,Isohexyl ethyl ether,CC(C)CCCOCC,Acros-Organics,98.2
+PB_0313,Isohexyl propyl ether,CC(C)CCCOCCC,Cayman-Chem,98.2
+PB_0314,Isohexyl isopropyl ether,CC(C)CCCOC(C)C,Combi-Blocks,98.2
+PB_0315,Isohexyl acetate,CC(C)CCCOC(=O)C,Sigma-Aldrich,98.2
+PB_0316,Isohexyl propionate,CC(C)CCCOC(=O)CC,TCI-Chemicals,98.2
+PB_0317,Isohexyl butyrate,CC(C)CCCOC(=O)CCC,Enamine-BB,98.2
+PB_0318,Isohexyl isobutyrate,CC(C)CCCOC(=O)C(C)C,Alfa-Aesar,98.2
+PB_0319,Isohexyl valerate,CC(C)CCCOC(=O)CCCC,Acros-Organics,98.2
+PB_0320,Isohexyl pivalate,CC(C)CCCOC(=O)C(C)(C)C,Cayman-Chem,98.2
+PB_0321,Isohexyl benzoate,CC(C)CCCOC(=O)c1ccccc1,Combi-Blocks,98.2
+PB_0322,Isohexyl methyl ketone,CC(C)CCCC(=O)C,Sigma-Aldrich,98.2
+PB_0323,Isohexyl ethyl ketone,CC(C)CCCC(=O)CC,TCI-Chemicals,98.2
+PB_0324,"Isohexyl N,N-diethylamide",CC(C)CCCC(=O)N(CC)CC,Enamine-BB,98.2
+PB_0325,Isohexyl phenyl ether,CC(C)CCCOc1ccccc1,Alfa-Aesar,98.2
+PB_0326,Heptyl alcohol,CCCCCCCO,Acros-Organics,98.2
+PB_0327,Heptyl methyl ether,CCCCCCCOC,Cayman-Chem,98.2
+PB_0328,Heptyl ethyl ether,CCCCCCCOCC,Combi-Blocks,98.2
+PB_0329,Heptyl propyl ether,CCCCCCCOCCC,Sigma-Aldrich,98.2
+PB_0330,Heptyl isopropyl ether,CCCCCCCOC(C)C,TCI-Chemicals,98.2
+PB_0331,Heptyl acetate,CCCCCCCOC(=O)C,Enamine-BB,98.2
+PB_0332,Heptyl propionate,CCCCCCCOC(=O)CC,Alfa-Aesar,98.2
+PB_0333,Heptyl butyrate,CCCCCCCOC(=O)CCC,Acros-Organics,98.2
+PB_0334,Heptyl isobutyrate,CCCCCCCOC(=O)C(C)C,Cayman-Chem,98.2
+PB_0335,Heptyl valerate,CCCCCCCOC(=O)CCCC,Combi-Blocks,98.2
+PB_0336,Heptyl pivalate,CCCCCCCOC(=O)C(C)(C)C,Sigma-Aldrich,98.2
+PB_0337,Heptyl benzoate,CCCCCCCOC(=O)c1ccccc1,TCI-Chemicals,98.2
+PB_0338,Heptyl methyl ketone,CCCCCCCC(=O)C,Enamine-BB,98.2
+PB_0339,Heptyl ethyl ketone,CCCCCCCC(=O)CC,Alfa-Aesar,98.2
+PB_0340,"Heptyl N,N-diethylamide",CCCCCCCC(=O)N(CC)CC,Acros-Organics,98.2
+PB_0341,Heptyl phenyl ether,CCCCCCCOc1ccccc1,Cayman-Chem,98.2
+PB_0342,Octyl alcohol,CCCCCCCCO,Combi-Blocks,98.2
+PB_0343,Octyl methyl ether,CCCCCCCCOC,Sigma-Aldrich,98.2
+PB_0344,Octyl ethyl ether,CCCCCCCCOCC,TCI-Chemicals,98.2
+PB_0345,Octyl propyl ether,CCCCCCCCOCCC,Enamine-BB,98.2
+PB_0346,Octyl isopropyl ether,CCCCCCCCOC(C)C,Alfa-Aesar,98.2
+PB_0347,Octyl acetate,CCCCCCCCOC(=O)C,Acros-Organics,98.2
+PB_0348,Octyl propionate,CCCCCCCCOC(=O)CC,Cayman-Chem,98.2
+PB_0349,Octyl butyrate,CCCCCCCCOC(=O)CCC,Combi-Blocks,98.2
+PB_0350,Octyl isobutyrate,CCCCCCCCOC(=O)C(C)C,Sigma-Aldrich,98.2
+PB_0351,Octyl valerate,CCCCCCCCOC(=O)CCCC,TCI-Chemicals,98.2
+PB_0352,Octyl pivalate,CCCCCCCCOC(=O)C(C)(C)C,Enamine-BB,98.2
+PB_0353,Octyl benzoate,CCCCCCCCOC(=O)c1ccccc1,Alfa-Aesar,98.2
+PB_0354,Octyl methyl ketone,CCCCCCCCC(=O)C,Acros-Organics,98.2
+PB_0355,Octyl ethyl ketone,CCCCCCCCC(=O)CC,Cayman-Chem,98.2
+PB_0356,"Octyl N,N-diethylamide",CCCCCCCCC(=O)N(CC)CC,Combi-Blocks,98.2
+PB_0357,Octyl phenyl ether,CCCCCCCCOc1ccccc1,Sigma-Aldrich,98.2
+PB_0358,2-Ethylhexyl alcohol,CCCCC(CC)CO,TCI-Chemicals,98.2
+PB_0359,2-Ethylhexyl methyl ether,CCCCC(CC)COC,Enamine-BB,98.2
+PB_0360,2-Ethylhexyl ethyl ether,CCCCC(CC)COCC,Alfa-Aesar,98.2
+PB_0361,2-Ethylhexyl propyl ether,CCCCC(CC)COCCC,Acros-Organics,98.2
+PB_0362,2-Ethylhexyl isopropyl ether,CCCCC(CC)COC(C)C,Cayman-Chem,98.2
+PB_0363,2-Ethylhexyl acetate,CCCCC(CC)COC(=O)C,Combi-Blocks,98.2
+PB_0364,2-Ethylhexyl propionate,CCCCC(CC)COC(=O)CC,Sigma-Aldrich,98.2
+PB_0365,2-Ethylhexyl butyrate,CCCCC(CC)COC(=O)CCC,TCI-Chemicals,98.2
+PB_0366,2-Ethylhexyl isobutyrate,CCCCC(CC)COC(=O)C(C)C,Enamine-BB,98.2
+PB_0367,2-Ethylhexyl valerate,CCCCC(CC)COC(=O)CCCC,Alfa-Aesar,98.2
+PB_0368,2-Ethylhexyl pivalate,CCCCC(CC)COC(=O)C(C)(C)C,Acros-Organics,98.2
+PB_0369,2-Ethylhexyl benzoate,CCCCC(CC)COC(=O)c1ccccc1,Cayman-Chem,98.2
+PB_0370,2-Ethylhexyl methyl ketone,CCCCC(CC)CC(=O)C,Combi-Blocks,98.2
+PB_0371,2-Ethylhexyl ethyl ketone,CCCCC(CC)CC(=O)CC,Sigma-Aldrich,98.2
+PB_0372,"2-Ethylhexyl N,N-diethylamide",CCCCC(CC)CC(=O)N(CC)CC,TCI-Chemicals,98.2
+PB_0373,2-Ethylhexyl phenyl ether,CCCCC(CC)COc1ccccc1,Enamine-BB,98.2
+PB_0374,Nonyl alcohol,CCCCCCCCCO,Alfa-Aesar,98.2
+PB_0375,Nonyl methyl ether,CCCCCCCCCOC,Acros-Organics,98.2
+PB_0376,Nonyl ethyl ether,CCCCCCCCCOCC,Cayman-Chem,98.2
+PB_0377,Nonyl propyl ether,CCCCCCCCCOCCC,Combi-Blocks,98.2
+PB_0378,Nonyl isopropyl ether,CCCCCCCCCOC(C)C,Sigma-Aldrich,98.2
+PB_0379,Nonyl acetate,CCCCCCCCCOC(=O)C,TCI-Chemicals,98.2
+PB_0380,Nonyl propionate,CCCCCCCCCOC(=O)CC,Enamine-BB,98.2
+PB_0381,Nonyl butyrate,CCCCCCCCCOC(=O)CCC,Alfa-Aesar,98.2
+PB_0382,Nonyl isobutyrate,CCCCCCCCCOC(=O)C(C)C,Acros-Organics,98.2
+PB_0383,Nonyl valerate,CCCCCCCCCOC(=O)CCCC,Cayman-Chem,98.2
+PB_0384,Nonyl pivalate,CCCCCCCCCOC(=O)C(C)(C)C,Combi-Blocks,98.2
+PB_0385,Nonyl benzoate,CCCCCCCCCOC(=O)c1ccccc1,Sigma-Aldrich,98.2
+PB_0386,Nonyl methyl ketone,CCCCCCCCCC(=O)C,TCI-Chemicals,98.2
+PB_0387,Nonyl ethyl ketone,CCCCCCCCCC(=O)CC,Enamine-BB,98.2
+PB_0388,"Nonyl N,N-diethylamide",CCCCCCCCCC(=O)N(CC)CC,Alfa-Aesar,98.2
+PB_0389,Nonyl phenyl ether,CCCCCCCCCOc1ccccc1,Acros-Organics,98.2
+PB_0390,Decyl alcohol,CCCCCCCCCCO,Cayman-Chem,98.2
+PB_0391,Decyl methyl ether,CCCCCCCCCCOC,Combi-Blocks,98.2
+PB_0392,Decyl ethyl ether,CCCCCCCCCCOCC,Sigma-Aldrich,98.2
+PB_0393,Decyl propyl ether,CCCCCCCCCCOCCC,TCI-Chemicals,98.2
+PB_0394,Decyl isopropyl ether,CCCCCCCCCCOC(C)C,Enamine-BB,98.2
+PB_0395,Decyl acetate,CCCCCCCCCCOC(=O)C,Alfa-Aesar,98.2
+PB_0396,Decyl propionate,CCCCCCCCCCOC(=O)CC,Acros-Organics,98.2
+PB_0397,Decyl butyrate,CCCCCCCCCCOC(=O)CCC,Cayman-Chem,98.2
+PB_0398,Decyl isobutyrate,CCCCCCCCCCOC(=O)C(C)C,Combi-Blocks,98.2
+PB_0399,Decyl valerate,CCCCCCCCCCOC(=O)CCCC,Sigma-Aldrich,98.2
+PB_0400,Decyl pivalate,CCCCCCCCCCOC(=O)C(C)(C)C,TCI-Chemicals,98.2
+PB_0401,Decyl benzoate,CCCCCCCCCCOC(=O)c1ccccc1,Enamine-BB,98.2
+PB_0402,Decyl methyl ketone,CCCCCCCCCCC(=O)C,Alfa-Aesar,98.2
+PB_0403,Decyl ethyl ketone,CCCCCCCCCCC(=O)CC,Acros-Organics,98.2
+PB_0404,"Decyl N,N-diethylamide",CCCCCCCCCCC(=O)N(CC)CC,Cayman-Chem,98.2
+PB_0405,Decyl phenyl ether,CCCCCCCCCCOc1ccccc1,Combi-Blocks,98.2
+PB_0406,Undecyl alcohol,CCCCCCCCCCCO,Sigma-Aldrich,98.2
+PB_0407,Undecyl methyl ether,CCCCCCCCCCCOC,TCI-Chemicals,98.2
+PB_0408,Undecyl ethyl ether,CCCCCCCCCCCOCC,Enamine-BB,98.2
+PB_0409,Undecyl propyl ether,CCCCCCCCCCCOCCC,Alfa-Aesar,98.2
+PB_0410,Undecyl isopropyl ether,CCCCCCCCCCCOC(C)C,Acros-Organics,98.2
+PB_0411,Undecyl acetate,CCCCCCCCCCCOC(=O)C,Cayman-Chem,98.2
+PB_0412,Undecyl propionate,CCCCCCCCCCCOC(=O)CC,Combi-Blocks,98.2
+PB_0413,Undecyl butyrate,CCCCCCCCCCCOC(=O)CCC,Sigma-Aldrich,98.2
+PB_0414,Undecyl isobutyrate,CCCCCCCCCCCOC(=O)C(C)C,TCI-Chemicals,98.2
+PB_0415,Undecyl valerate,CCCCCCCCCCCOC(=O)CCCC,Enamine-BB,98.2
+PB_0416,Undecyl pivalate,CCCCCCCCCCCOC(=O)C(C)(C)C,Alfa-Aesar,98.2
+PB_0417,Undecyl benzoate,CCCCCCCCCCCOC(=O)c1ccccc1,Acros-Organics,98.2
+PB_0418,Undecyl methyl ketone,CCCCCCCCCCCC(=O)C,Cayman-Chem,98.2
+PB_0419,Undecyl ethyl ketone,CCCCCCCCCCCC(=O)CC,Combi-Blocks,98.2
+PB_0420,"Undecyl N,N-diethylamide",CCCCCCCCCCCC(=O)N(CC)CC,Sigma-Aldrich,98.2
+PB_0421,Undecyl phenyl ether,CCCCCCCCCCCOc1ccccc1,TCI-Chemicals,98.2
+PB_0422,Dodecyl alcohol,CCCCCCCCCCCCO,Enamine-BB,98.2
+PB_0423,Dodecyl methyl ether,CCCCCCCCCCCCOC,Alfa-Aesar,98.2
+PB_0424,Dodecyl ethyl ether,CCCCCCCCCCCCOCC,Acros-Organics,98.2
+PB_0425,Dodecyl propyl ether,CCCCCCCCCCCCOCCC,Cayman-Chem,98.2
+PB_0426,Dodecyl isopropyl ether,CCCCCCCCCCCCOC(C)C,Combi-Blocks,98.2
+PB_0427,Dodecyl acetate,CCCCCCCCCCCCOC(=O)C,Sigma-Aldrich,98.2
+PB_0428,Dodecyl propionate,CCCCCCCCCCCCOC(=O)CC,TCI-Chemicals,98.2
+PB_0429,Dodecyl butyrate,CCCCCCCCCCCCOC(=O)CCC,Enamine-BB,98.2
+PB_0430,Dodecyl isobutyrate,CCCCCCCCCCCCOC(=O)C(C)C,Alfa-Aesar,98.2
+PB_0431,Dodecyl valerate,CCCCCCCCCCCCOC(=O)CCCC,Acros-Organics,98.2
+PB_0432,Dodecyl pivalate,CCCCCCCCCCCCOC(=O)C(C)(C)C,Cayman-Chem,98.2
+PB_0433,Dodecyl benzoate,CCCCCCCCCCCCOC(=O)c1ccccc1,Combi-Blocks,98.2
+PB_0434,Dodecyl methyl ketone,CCCCCCCCCCCCC(=O)C,Sigma-Aldrich,98.2
+PB_0435,Dodecyl ethyl ketone,CCCCCCCCCCCCC(=O)CC,TCI-Chemicals,98.2
+PB_0436,"Dodecyl N,N-diethylamide",CCCCCCCCCCCCC(=O)N(CC)CC,Enamine-BB,98.2
+PB_0437,Dodecyl phenyl ether,CCCCCCCCCCCCOc1ccccc1,Alfa-Aesar,98.2
+PB_0438,Cyclopentylmethyl alcohol,C1CCCC1CO,Acros-Organics,98.2
+PB_0439,Cyclopentylmethyl methyl ether,C1CCCC1COC,Cayman-Chem,98.2
+PB_0440,Cyclopentylmethyl ethyl ether,C1CCCC1COCC,Combi-Blocks,98.2
+PB_0441,Cyclopentylmethyl propyl ether,C1CCCC1COCCC,Sigma-Aldrich,98.2
+PB_0442,Cyclopentylmethyl isopropyl ether,C1CCCC1COC(C)C,TCI-Chemicals,98.2
+PB_0443,Cyclopentylmethyl acetate,C1CCCC1COC(=O)C,Enamine-BB,98.2
+PB_0444,Cyclopentylmethyl propionate,C1CCCC1COC(=O)CC,Alfa-Aesar,98.2
+PB_0445,Cyclopentylmethyl butyrate,C1CCCC1COC(=O)CCC,Acros-Organics,98.2
+PB_0446,Cyclopentylmethyl isobutyrate,C1CCCC1COC(=O)C(C)C,Cayman-Chem,98.2
+PB_0447,Cyclopentylmethyl valerate,C1CCCC1COC(=O)CCCC,Combi-Blocks,98.2
+PB_0448,Cyclopentylmethyl pivalate,C1CCCC1COC(=O)C(C)(C)C,Sigma-Aldrich,98.2
+PB_0449,Cyclopentylmethyl benzoate,C1CCCC1COC(=O)c1ccccc1,TCI-Chemicals,98.2
+PB_0450,Cyclopentylmethyl methyl ketone,C1CCCC1CC(=O)C,Enamine-BB,98.2
+PB_0451,Cyclopentylmethyl ethyl ketone,C1CCCC1CC(=O)CC,Alfa-Aesar,98.2
+PB_0452,"Cyclopentylmethyl N,N-diethylamide",C1CCCC1CC(=O)N(CC)CC,Acros-Organics,98.2
+PB_0453,Cyclopentylmethyl phenyl ether,C1CCCC1COc1ccccc1,Cayman-Chem,98.2
+PB_0454,Cyclohexyl alcohol,C1CCCCC1O,Combi-Blocks,98.2
+PB_0455,Cyclohexyl methyl ether,C1CCCCC1OC,Sigma-Aldrich,98.2
+PB_0456,Cyclohexyl ethyl ether,C1CCCCC1OCC,TCI-Chemicals,98.2
+PB_0457,Cyclohexyl propyl ether,C1CCCCC1OCCC,Enamine-BB,98.2
+PB_0458,Cyclohexyl isopropyl ether,C1CCCCC1OC(C)C,Alfa-Aesar,98.2
+PB_0459,Cyclohexyl acetate,C1CCCCC1OC(=O)C,Acros-Organics,98.2
+PB_0460,Cyclohexyl propionate,C1CCCCC1OC(=O)CC,Cayman-Chem,98.2
+PB_0461,Cyclohexyl butyrate,C1CCCCC1OC(=O)CCC,Combi-Blocks,98.2
+PB_0462,Cyclohexyl isobutyrate,C1CCCCC1OC(=O)C(C)C,Sigma-Aldrich,98.2
+PB_0463,Cyclohexyl valerate,C1CCCCC1OC(=O)CCCC,TCI-Chemicals,98.2
+PB_0464,Cyclohexyl pivalate,C1CCCCC1OC(=O)C(C)(C)C,Enamine-BB,98.2
+PB_0465,Cyclohexyl benzoate,C1CCCCC1OC(=O)c1ccccc1,Alfa-Aesar,98.2
+PB_0466,Cyclohexyl methyl ketone,C1CCCCC1C(=O)C,Acros-Organics,98.2
+PB_0467,Cyclohexyl ethyl ketone,C1CCCCC1C(=O)CC,Cayman-Chem,98.2
+PB_0468,"Cyclohexyl N,N-diethylamide",C1CCCCC1C(=O)N(CC)CC,Combi-Blocks,98.2
+PB_0469,Cyclohexyl phenyl ether,C1CCCCC1Oc1ccccc1,Sigma-Aldrich,98.2
+PB_0470,Cyclohexylmethyl alcohol,C1CCCCC1CO,TCI-Chemicals,98.2
+PB_0471,Cyclohexylmethyl methyl ether,C1CCCCC1COC,Enamine-BB,98.2
+PB_0472,Cyclohexylmethyl ethyl ether,C1CCCCC1COCC,Alfa-Aesar,98.2
+PB_0473,Cyclohexylmethyl propyl ether,C1CCCCC1COCCC,Acros-Organics,98.2
+PB_0474,Cyclohexylmethyl isopropyl ether,C1CCCCC1COC(C)C,Cayman-Chem,98.2
+PB_0475,Cyclohexylmethyl acetate,C1CCCCC1COC(=O)C,Combi-Blocks,98.2
+PB_0476,Cyclohexylmethyl propionate,C1CCCCC1COC(=O)CC,Sigma-Aldrich,98.2
+PB_0477,Cyclohexylmethyl butyrate,C1CCCCC1COC(=O)CCC,TCI-Chemicals,98.2
+PB_0478,Cyclohexylmethyl isobutyrate,C1CCCCC1COC(=O)C(C)C,Enamine-BB,98.2
+PB_0479,Cyclohexylmethyl valerate,C1CCCCC1COC(=O)CCCC,Alfa-Aesar,98.2
+PB_0480,Cyclohexylmethyl pivalate,C1CCCCC1COC(=O)C(C)(C)C,Acros-Organics,98.2
+PB_0481,Cyclohexylmethyl benzoate,C1CCCCC1COC(=O)c1ccccc1,Cayman-Chem,98.2
+PB_0482,Cyclohexylmethyl methyl ketone,C1CCCCC1CC(=O)C,Combi-Blocks,98.2
+PB_0483,Cyclohexylmethyl ethyl ketone,C1CCCCC1CC(=O)CC,Sigma-Aldrich,98.2
+PB_0484,"Cyclohexylmethyl N,N-diethylamide",C1CCCCC1CC(=O)N(CC)CC,TCI-Chemicals,98.2
+PB_0485,Cyclohexylmethyl phenyl ether,C1CCCCC1COc1ccccc1,Enamine-BB,98.2
+PB_0486,Cycloheptyl alcohol,C1CCCCCC1O,Alfa-Aesar,98.2
+PB_0487,Cycloheptyl methyl ether,C1CCCCCC1OC,Acros-Organics,98.2
+PB_0488,Cycloheptyl ethyl ether,C1CCCCCC1OCC,Cayman-Chem,98.2
+PB_0489,Cycloheptyl propyl ether,C1CCCCCC1OCCC,Combi-Blocks,98.2
+PB_0490,Cycloheptyl isopropyl ether,C1CCCCCC1OC(C)C,Sigma-Aldrich,98.2
+PB_0491,Cycloheptyl acetate,C1CCCCCC1OC(=O)C,TCI-Chemicals,98.2
+PB_0492,Cycloheptyl propionate,C1CCCCCC1OC(=O)CC,Enamine-BB,98.2
+PB_0493,Cycloheptyl butyrate,C1CCCCCC1OC(=O)CCC,Alfa-Aesar,98.2
+PB_0494,Cycloheptyl isobutyrate,C1CCCCCC1OC(=O)C(C)C,Acros-Organics,98.2
+PB_0495,Cycloheptyl valerate,C1CCCCCC1OC(=O)CCCC,Cayman-Chem,98.2
+PB_0496,Cycloheptyl pivalate,C1CCCCCC1OC(=O)C(C)(C)C,Combi-Blocks,98.2
+PB_0497,Cycloheptyl benzoate,C1CCCCCC1OC(=O)c1ccccc1,Sigma-Aldrich,98.2
+PB_0498,Cycloheptyl methyl ketone,C1CCCCCC1C(=O)C,TCI-Chemicals,98.2
+PB_0499,Cycloheptyl ethyl ketone,C1CCCCCC1C(=O)CC,Enamine-BB,98.2
+PB_0500,"Cycloheptyl N,N-diethylamide",C1CCCCCC1C(=O)N(CC)CC,Alfa-Aesar,98.2
+PB_0501,Cycloheptyl phenyl ether,C1CCCCCC1Oc1ccccc1,Acros-Organics,98.2
+PB_0502,Benzyl alcohol,c1ccccc1CO,Cayman-Chem,98.2
+PB_0503,Benzyl methyl ether,c1ccccc1COC,Combi-Blocks,98.2
+PB_0504,Benzyl ethyl ether,c1ccccc1COCC,Sigma-Aldrich,98.2
+PB_0505,Benzyl propyl ether,c1ccccc1COCCC,TCI-Chemicals,98.2
+PB_0506,Benzyl isopropyl ether,c1ccccc1COC(C)C,Enamine-BB,98.2
+PB_0507,Benzyl acetate,c1ccccc1COC(=O)C,Alfa-Aesar,98.2
+PB_0508,Benzyl propionate,c1ccccc1COC(=O)CC,Acros-Organics,98.2
+PB_0509,Benzyl butyrate,c1ccccc1COC(=O)CCC,Cayman-Chem,98.2
+PB_0510,Benzyl isobutyrate,c1ccccc1COC(=O)C(C)C,Combi-Blocks,98.2
+PB_0511,Benzyl valerate,c1ccccc1COC(=O)CCCC,Sigma-Aldrich,98.2
+PB_0512,Benzyl pivalate,c1ccccc1COC(=O)C(C)(C)C,TCI-Chemicals,98.2
+PB_0513,Benzyl benzoate,c1ccccc1COC(=O)c1ccccc1,Enamine-BB,98.2
+PB_0514,Benzyl methyl ketone,c1ccccc1CC(=O)C,Alfa-Aesar,98.2
+PB_0515,Benzyl ethyl ketone,c1ccccc1CC(=O)CC,Acros-Organics,98.2
+PB_0516,"Benzyl N,N-diethylamide",c1ccccc1CC(=O)N(CC)CC,Cayman-Chem,98.2
+PB_0517,Benzyl phenyl ether,c1ccccc1COc1ccccc1,Combi-Blocks,98.2
+PB_0518,Phenethyl alcohol,c1ccccc1CCO,Sigma-Aldrich,98.2
+PB_0519,Phenethyl methyl ether,c1ccccc1CCOC,TCI-Chemicals,98.2
+PB_0520,Phenethyl ethyl ether,c1ccccc1CCOCC,Enamine-BB,98.2
+PB_0521,Phenethyl propyl ether,c1ccccc1CCOCCC,Alfa-Aesar,98.2
+PB_0522,Phenethyl isopropyl ether,c1ccccc1CCOC(C)C,Acros-Organics,98.2
+PB_0523,Phenethyl acetate,c1ccccc1CCOC(=O)C,Cayman-Chem,98.2
+PB_0524,Phenethyl propionate,c1ccccc1CCOC(=O)CC,Combi-Blocks,98.2
+PB_0525,Phenethyl butyrate,c1ccccc1CCOC(=O)CCC,Sigma-Aldrich,98.2
+PB_0526,Phenethyl isobutyrate,c1ccccc1CCOC(=O)C(C)C,TCI-Chemicals,98.2
+PB_0527,Phenethyl valerate,c1ccccc1CCOC(=O)CCCC,Enamine-BB,98.2
+PB_0528,Phenethyl pivalate,c1ccccc1CCOC(=O)C(C)(C)C,Alfa-Aesar,98.2
+PB_0529,Phenethyl benzoate,c1ccccc1CCOC(=O)c1ccccc1,Acros-Organics,98.2
+PB_0530,Phenethyl methyl ketone,c1ccccc1CCC(=O)C,Cayman-Chem,98.2
+PB_0531,Phenethyl ethyl ketone,c1ccccc1CCC(=O)CC,Combi-Blocks,98.2
+PB_0532,"Phenethyl N,N-diethylamide",c1ccccc1CCC(=O)N(CC)CC,Sigma-Aldrich,98.2
+PB_0533,Phenethyl phenyl ether,c1ccccc1CCOc1ccccc1,TCI-Chemicals,98.2
+PB_0534,3-Phenylpropyl alcohol,c1ccccc1CCCO,Enamine-BB,98.2
+PB_0535,3-Phenylpropyl methyl ether,c1ccccc1CCCOC,Alfa-Aesar,98.2
+PB_0536,3-Phenylpropyl ethyl ether,c1ccccc1CCCOCC,Acros-Organics,98.2
+PB_0537,3-Phenylpropyl propyl ether,c1ccccc1CCCOCCC,Cayman-Chem,98.2
+PB_0538,3-Phenylpropyl isopropyl ether,c1ccccc1CCCOC(C)C,Combi-Blocks,98.2
+PB_0539,3-Phenylpropyl acetate,c1ccccc1CCCOC(=O)C,Sigma-Aldrich,98.2
+PB_0540,3-Phenylpropyl propionate,c1ccccc1CCCOC(=O)CC,TCI-Chemicals,98.2
+PB_0541,3-Phenylpropyl butyrate,c1ccccc1CCCOC(=O)CCC,Enamine-BB,98.2
+PB_0542,3-Phenylpropyl isobutyrate,c1ccccc1CCCOC(=O)C(C)C,Alfa-Aesar,98.2
+PB_0543,3-Phenylpropyl valerate,c1ccccc1CCCOC(=O)CCCC,Acros-Organics,98.2
+PB_0544,3-Phenylpropyl pivalate,c1ccccc1CCCOC(=O)C(C)(C)C,Cayman-Chem,98.2
+PB_0545,3-Phenylpropyl benzoate,c1ccccc1CCCOC(=O)c1ccccc1,Combi-Blocks,98.2
+PB_0546,3-Phenylpropyl methyl ketone,c1ccccc1CCCC(=O)C,Sigma-Aldrich,98.2
+PB_0547,3-Phenylpropyl ethyl ketone,c1ccccc1CCCC(=O)CC,TCI-Chemicals,98.2
+PB_0548,"3-Phenylpropyl N,N-diethylamide",c1ccccc1CCCC(=O)N(CC)CC,Enamine-BB,98.2
+PB_0549,3-Phenylpropyl phenyl ether,c1ccccc1CCCOc1ccccc1,Alfa-Aesar,98.2
+PB_0550,2-Methylbenzyl alcohol,Cc1ccccc1CO,Acros-Organics,98.2
+PB_0551,2-Methylbenzyl methyl ether,Cc1ccccc1COC,Cayman-Chem,98.2
+PB_0552,2-Methylbenzyl ethyl ether,Cc1ccccc1COCC,Combi-Blocks,98.2
+PB_0553,2-Methylbenzyl propyl ether,Cc1ccccc1COCCC,Sigma-Aldrich,98.2
+PB_0554,2-Methylbenzyl isopropyl ether,Cc1ccccc1COC(C)C,TCI-Chemicals,98.2
+PB_0555,2-Methylbenzyl acetate,Cc1ccccc1COC(=O)C,Enamine-BB,98.2
+PB_0556,2-Methylbenzyl propionate,Cc1ccccc1COC(=O)CC,Alfa-Aesar,98.2
+PB_0557,2-Methylbenzyl butyrate,Cc1ccccc1COC(=O)CCC,Acros-Organics,98.2
+PB_0558,2-Methylbenzyl isobutyrate,Cc1ccccc1COC(=O)C(C)C,Cayman-Chem,98.2
+PB_0559,2-Methylbenzyl valerate,Cc1ccccc1COC(=O)CCCC,Combi-Blocks,98.2
+PB_0560,2-Methylbenzyl pivalate,Cc1ccccc1COC(=O)C(C)(C)C,Sigma-Aldrich,98.2
+PB_0561,2-Methylbenzyl benzoate,Cc1ccccc1COC(=O)c1ccccc1,TCI-Chemicals,98.2
+PB_0562,2-Methylbenzyl methyl ketone,Cc1ccccc1CC(=O)C,Enamine-BB,98.2
+PB_0563,2-Methylbenzyl ethyl ketone,Cc1ccccc1CC(=O)CC,Alfa-Aesar,98.2
+PB_0564,"2-Methylbenzyl N,N-diethylamide",Cc1ccccc1CC(=O)N(CC)CC,Acros-Organics,98.2
+PB_0565,2-Methylbenzyl phenyl ether,Cc1ccccc1COc1ccccc1,Cayman-Chem,98.2
+PB_0566,3-Methylbenzyl alcohol,Cc1cccc(C)c1O,Combi-Blocks,98.2
+PB_0567,3-Methylbenzyl methyl ether,Cc1cccc(C)c1OC,Sigma-Aldrich,98.2
+PB_0568,3-Methylbenzyl ethyl ether,Cc1cccc(C)c1OCC,TCI-Chemicals,98.2
+PB_0569,3-Methylbenzyl propyl ether,Cc1cccc(C)c1OCCC,Enamine-BB,98.2
+PB_0570,3-Methylbenzyl isopropyl ether,Cc1cccc(C)c1OC(C)C,Alfa-Aesar,98.2
+PB_0571,3-Methylbenzyl acetate,Cc1cccc(C)c1OC(=O)C,Acros-Organics,98.2
+PB_0572,3-Methylbenzyl propionate,Cc1cccc(C)c1OC(=O)CC,Cayman-Chem,98.2
+PB_0573,3-Methylbenzyl butyrate,Cc1cccc(C)c1OC(=O)CCC,Combi-Blocks,98.2
+PB_0574,3-Methylbenzyl isobutyrate,Cc1cccc(C)c1OC(=O)C(C)C,Sigma-Aldrich,98.2
+PB_0575,3-Methylbenzyl valerate,Cc1cccc(C)c1OC(=O)CCCC,TCI-Chemicals,98.2
+PB_0576,3-Methylbenzyl pivalate,Cc1cccc(C)c1OC(=O)C(C)(C)C,Enamine-BB,98.2
+PB_0577,3-Methylbenzyl benzoate,Cc1cccc(C)c1OC(=O)c1ccccc1,Alfa-Aesar,98.2
+PB_0578,3-Methylbenzyl methyl ketone,Cc1cccc(C)c1C(=O)C,Acros-Organics,98.2
+PB_0579,3-Methylbenzyl ethyl ketone,Cc1cccc(C)c1C(=O)CC,Cayman-Chem,98.2
+PB_0580,"3-Methylbenzyl N,N-diethylamide",Cc1cccc(C)c1C(=O)N(CC)CC,Combi-Blocks,98.2
+PB_0581,3-Methylbenzyl phenyl ether,Cc1cccc(C)c1Oc1ccccc1,Sigma-Aldrich,98.2
+PB_0582,4-Methylbenzyl alcohol,Cc1ccc(C)cc1O,TCI-Chemicals,98.2
+PB_0583,4-Methylbenzyl methyl ether,Cc1ccc(C)cc1OC,Enamine-BB,98.2
+PB_0584,4-Methylbenzyl ethyl ether,Cc1ccc(C)cc1OCC,Alfa-Aesar,98.2
+PB_0585,4-Methylbenzyl propyl ether,Cc1ccc(C)cc1OCCC,Acros-Organics,98.2
+PB_0586,4-Methylbenzyl isopropyl ether,Cc1ccc(C)cc1OC(C)C,Cayman-Chem,98.2
+PB_0587,4-Methylbenzyl acetate,Cc1ccc(C)cc1OC(=O)C,Combi-Blocks,98.2
+PB_0588,4-Methylbenzyl propionate,Cc1ccc(C)cc1OC(=O)CC,Sigma-Aldrich,98.2
+PB_0589,4-Methylbenzyl butyrate,Cc1ccc(C)cc1OC(=O)CCC,TCI-Chemicals,98.2
+PB_0590,4-Methylbenzyl isobutyrate,Cc1ccc(C)cc1OC(=O)C(C)C,Enamine-BB,98.2
+PB_0591,4-Methylbenzyl valerate,Cc1ccc(C)cc1OC(=O)CCCC,Alfa-Aesar,98.2
+PB_0592,4-Methylbenzyl pivalate,Cc1ccc(C)cc1OC(=O)C(C)(C)C,Acros-Organics,98.2
+PB_0593,4-Methylbenzyl benzoate,Cc1ccc(C)cc1OC(=O)c1ccccc1,Cayman-Chem,98.2
+PB_0594,4-Methylbenzyl methyl ketone,Cc1ccc(C)cc1C(=O)C,Combi-Blocks,98.2
+PB_0595,4-Methylbenzyl ethyl ketone,Cc1ccc(C)cc1C(=O)CC,Sigma-Aldrich,98.2
+PB_0596,"4-Methylbenzyl N,N-diethylamide",Cc1ccc(C)cc1C(=O)N(CC)CC,TCI-Chemicals,98.2
+PB_0597,4-Methylbenzyl phenyl ether,Cc1ccc(C)cc1Oc1ccccc1,Enamine-BB,98.2
+PB_0598,4-Ethylbenzyl alcohol,CCc1ccc(C)cc1O,Alfa-Aesar,98.2
+PB_0599,4-Ethylbenzyl methyl ether,CCc1ccc(C)cc1OC,Acros-Organics,98.2
+PB_0600,4-Ethylbenzyl ethyl ether,CCc1ccc(C)cc1OCC,Cayman-Chem,98.2
+PB_0601,4-Ethylbenzyl propyl ether,CCc1ccc(C)cc1OCCC,Combi-Blocks,98.2
+PB_0602,4-Ethylbenzyl isopropyl ether,CCc1ccc(C)cc1OC(C)C,Sigma-Aldrich,98.2
+PB_0603,4-Ethylbenzyl acetate,CCc1ccc(C)cc1OC(=O)C,TCI-Chemicals,98.2
+PB_0604,4-Ethylbenzyl propionate,CCc1ccc(C)cc1OC(=O)CC,Enamine-BB,98.2
+PB_0605,4-Ethylbenzyl butyrate,CCc1ccc(C)cc1OC(=O)CCC,Alfa-Aesar,98.2
+PB_0606,4-Ethylbenzyl isobutyrate,CCc1ccc(C)cc1OC(=O)C(C)C,Acros-Organics,98.2
+PB_0607,4-Ethylbenzyl valerate,CCc1ccc(C)cc1OC(=O)CCCC,Cayman-Chem,98.2
+PB_0608,4-Ethylbenzyl pivalate,CCc1ccc(C)cc1OC(=O)C(C)(C)C,Combi-Blocks,98.2
+PB_0609,4-Ethylbenzyl benzoate,CCc1ccc(C)cc1OC(=O)c1ccccc1,Sigma-Aldrich,98.2
+PB_0610,4-Ethylbenzyl methyl ketone,CCc1ccc(C)cc1C(=O)C,TCI-Chemicals,98.2
+PB_0611,4-Ethylbenzyl ethyl ketone,CCc1ccc(C)cc1C(=O)CC,Enamine-BB,98.2
+PB_0612,"4-Ethylbenzyl N,N-diethylamide",CCc1ccc(C)cc1C(=O)N(CC)CC,Alfa-Aesar,98.2
+PB_0613,4-Ethylbenzyl phenyl ether,CCc1ccc(C)cc1Oc1ccccc1,Acros-Organics,98.2
+PB_0614,4-Isopropylbenzyl alcohol,CC(C)c1ccc(C)cc1O,Cayman-Chem,98.2
+PB_0615,4-Isopropylbenzyl methyl ether,CC(C)c1ccc(C)cc1OC,Combi-Blocks,98.2
+PB_0616,4-Isopropylbenzyl ethyl ether,CC(C)c1ccc(C)cc1OCC,Sigma-Aldrich,98.2
+PB_0617,4-Isopropylbenzyl propyl ether,CC(C)c1ccc(C)cc1OCCC,TCI-Chemicals,98.2
+PB_0618,4-Isopropylbenzyl isopropyl ether,CC(C)c1ccc(C)cc1OC(C)C,Enamine-BB,98.2
+PB_0619,4-Isopropylbenzyl acetate,CC(C)c1ccc(C)cc1OC(=O)C,Alfa-Aesar,98.2
+PB_0620,4-Isopropylbenzyl propionate,CC(C)c1ccc(C)cc1OC(=O)CC,Acros-Organics,98.2
+PB_0621,4-Isopropylbenzyl butyrate,CC(C)c1ccc(C)cc1OC(=O)CCC,Cayman-Chem,98.2
+PB_0622,4-Isopropylbenzyl isobutyrate,CC(C)c1ccc(C)cc1OC(=O)C(C)C,Combi-Blocks,98.2
+PB_0623,4-Isopropylbenzyl valerate,CC(C)c1ccc(C)cc1OC(=O)CCCC,Sigma-Aldrich,98.2
+PB_0624,4-Isopropylbenzyl pivalate,CC(C)c1ccc(C)cc1OC(=O)C(C)(C)C,TCI-Chemicals,98.2
+PB_0625,4-Isopropylbenzyl benzoate,CC(C)c1ccc(C)cc1OC(=O)c1ccccc1,Enamine-BB,98.2
+PB_0626,4-Isopropylbenzyl methyl ketone,CC(C)c1ccc(C)cc1C(=O)C,Alfa-Aesar,98.2
+PB_0627,4-Isopropylbenzyl ethyl ketone,CC(C)c1ccc(C)cc1C(=O)CC,Acros-Organics,98.2
+PB_0628,"4-Isopropylbenzyl N,N-diethylamide",CC(C)c1ccc(C)cc1C(=O)N(CC)CC,Cayman-Chem,98.2
+PB_0629,4-Isopropylbenzyl phenyl ether,CC(C)c1ccc(C)cc1Oc1ccccc1,Combi-Blocks,98.2
+PB_0630,4-Fluorobenzyl alcohol,Fc1ccc(C)cc1O,Sigma-Aldrich,98.2
+PB_0631,4-Fluorobenzyl methyl ether,Fc1ccc(C)cc1OC,TCI-Chemicals,98.2
+PB_0632,4-Fluorobenzyl ethyl ether,Fc1ccc(C)cc1OCC,Enamine-BB,98.2
+PB_0633,4-Fluorobenzyl propyl ether,Fc1ccc(C)cc1OCCC,Alfa-Aesar,98.2
+PB_0634,4-Fluorobenzyl isopropyl ether,Fc1ccc(C)cc1OC(C)C,Acros-Organics,98.2
+PB_0635,4-Fluorobenzyl acetate,Fc1ccc(C)cc1OC(=O)C,Cayman-Chem,98.2
+PB_0636,4-Fluorobenzyl propionate,Fc1ccc(C)cc1OC(=O)CC,Combi-Blocks,98.2
+PB_0637,4-Fluorobenzyl butyrate,Fc1ccc(C)cc1OC(=O)CCC,Sigma-Aldrich,98.2
+PB_0638,4-Fluorobenzyl isobutyrate,Fc1ccc(C)cc1OC(=O)C(C)C,TCI-Chemicals,98.2
+PB_0639,4-Fluorobenzyl valerate,Fc1ccc(C)cc1OC(=O)CCCC,Enamine-BB,98.2
+PB_0640,4-Fluorobenzyl pivalate,Fc1ccc(C)cc1OC(=O)C(C)(C)C,Alfa-Aesar,98.2
+PB_0641,4-Fluorobenzyl benzoate,Fc1ccc(C)cc1OC(=O)c1ccccc1,Acros-Organics,98.2
+PB_0642,4-Fluorobenzyl methyl ketone,Fc1ccc(C)cc1C(=O)C,Cayman-Chem,98.2
+PB_0643,4-Fluorobenzyl ethyl ketone,Fc1ccc(C)cc1C(=O)CC,Combi-Blocks,98.2
+PB_0644,"4-Fluorobenzyl N,N-diethylamide",Fc1ccc(C)cc1C(=O)N(CC)CC,Sigma-Aldrich,98.2
+PB_0645,4-Fluorobenzyl phenyl ether,Fc1ccc(C)cc1Oc1ccccc1,TCI-Chemicals,98.2
+PB_0646,4-Chlorobenzyl alcohol,Clc1ccc(C)cc1O,Enamine-BB,98.2
+PB_0647,4-Chlorobenzyl methyl ether,Clc1ccc(C)cc1OC,Alfa-Aesar,98.2
+PB_0648,4-Chlorobenzyl ethyl ether,Clc1ccc(C)cc1OCC,Acros-Organics,98.2
+PB_0649,4-Chlorobenzyl propyl ether,Clc1ccc(C)cc1OCCC,Cayman-Chem,98.2
+PB_0650,4-Chlorobenzyl isopropyl ether,Clc1ccc(C)cc1OC(C)C,Combi-Blocks,98.2
+PB_0651,4-Chlorobenzyl acetate,Clc1ccc(C)cc1OC(=O)C,Sigma-Aldrich,98.2
+PB_0652,4-Chlorobenzyl propionate,Clc1ccc(C)cc1OC(=O)CC,TCI-Chemicals,98.2
+PB_0653,4-Chlorobenzyl butyrate,Clc1ccc(C)cc1OC(=O)CCC,Enamine-BB,98.2
+PB_0654,4-Chlorobenzyl isobutyrate,Clc1ccc(C)cc1OC(=O)C(C)C,Alfa-Aesar,98.2
+PB_0655,4-Chlorobenzyl valerate,Clc1ccc(C)cc1OC(=O)CCCC,Acros-Organics,98.2
+PB_0656,4-Chlorobenzyl pivalate,Clc1ccc(C)cc1OC(=O)C(C)(C)C,Cayman-Chem,98.2
+PB_0657,4-Chlorobenzyl benzoate,Clc1ccc(C)cc1OC(=O)c1ccccc1,Combi-Blocks,98.2
+PB_0658,4-Chlorobenzyl methyl ketone,Clc1ccc(C)cc1C(=O)C,Sigma-Aldrich,98.2
+PB_0659,4-Chlorobenzyl ethyl ketone,Clc1ccc(C)cc1C(=O)CC,TCI-Chemicals,98.2
+PB_0660,"4-Chlorobenzyl N,N-diethylamide",Clc1ccc(C)cc1C(=O)N(CC)CC,Enamine-BB,98.2
+PB_0661,4-Chlorobenzyl phenyl ether,Clc1ccc(C)cc1Oc1ccccc1,Alfa-Aesar,98.2
+PB_0662,1-Naphthylmethyl alcohol,c1ccc2c(C)cccc2c1O,Acros-Organics,98.2
+PB_0663,1-Naphthylmethyl methyl ether,c1ccc2c(C)cccc2c1OC,Cayman-Chem,98.2
+PB_0664,1-Naphthylmethyl ethyl ether,c1ccc2c(C)cccc2c1OCC,Combi-Blocks,98.2
+PB_0665,1-Naphthylmethyl propyl ether,c1ccc2c(C)cccc2c1OCCC,Sigma-Aldrich,98.2
+PB_0666,1-Naphthylmethyl isopropyl ether,c1ccc2c(C)cccc2c1OC(C)C,TCI-Chemicals,98.2
+PB_0667,1-Naphthylmethyl acetate,c1ccc2c(C)cccc2c1OC(=O)C,Enamine-BB,98.2
+PB_0668,1-Naphthylmethyl propionate,c1ccc2c(C)cccc2c1OC(=O)CC,Alfa-Aesar,98.2
+PB_0669,1-Naphthylmethyl butyrate,c1ccc2c(C)cccc2c1OC(=O)CCC,Acros-Organics,98.2
+PB_0670,1-Naphthylmethyl isobutyrate,c1ccc2c(C)cccc2c1OC(=O)C(C)C,Cayman-Chem,98.2
+PB_0671,1-Naphthylmethyl valerate,c1ccc2c(C)cccc2c1OC(=O)CCCC,Combi-Blocks,98.2
+PB_0672,1-Naphthylmethyl pivalate,c1ccc2c(C)cccc2c1OC(=O)C(C)(C)C,Sigma-Aldrich,98.2
+PB_0673,1-Naphthylmethyl benzoate,c1ccc2c(C)cccc2c1OC(=O)c1ccccc1,TCI-Chemicals,98.2
+PB_0674,1-Naphthylmethyl methyl ketone,c1ccc2c(C)cccc2c1C(=O)C,Enamine-BB,98.2
+PB_0675,1-Naphthylmethyl ethyl ketone,c1ccc2c(C)cccc2c1C(=O)CC,Alfa-Aesar,98.2
+PB_0676,"1-Naphthylmethyl N,N-diethylamide",c1ccc2c(C)cccc2c1C(=O)N(CC)CC,Acros-Organics,98.2
+PB_0677,1-Naphthylmethyl phenyl ether,c1ccc2c(C)cccc2c1Oc1ccccc1,Cayman-Chem,98.2
+PB_0678,Methylcarbaldehyde,CC=O,Combi-Blocks,97.0
+PB_0679,Methyl oxirane,CC1CO1,Sigma-Aldrich,97.0
+PB_0680,Methyl hydroperoxide,COO,TCI-Chemicals,97.0
+PB_0681,Methyl carbonyl chloride,CC(=O)Cl,Enamine-BB,97.0
+PB_0682,Methyl acrylate,COC(=O)C=C,Alfa-Aesar,97.0
+PB_0683,Methyl methacrylate,COC(=O)C(C)=C,Acros-Organics,97.0
+PB_0684,Methyl isocyanate,CN=C=O,Cayman-Chem,97.0
+PB_0685,Methyl symmetric anhydride,CC(=O)OC(=O)C,Combi-Blocks,97.0
+PB_0686,Ethylcarbaldehyde,CCC=O,Sigma-Aldrich,97.0
+PB_0687,Ethyl oxirane,CCC1CO1,TCI-Chemicals,97.0
+PB_0688,Ethyl hydroperoxide,CCOO,Enamine-BB,97.0
+PB_0689,Ethyl carbonyl chloride,CCC(=O)Cl,Alfa-Aesar,97.0
+PB_0690,Ethyl acrylate,CCOC(=O)C=C,Acros-Organics,97.0
+PB_0691,Ethyl methacrylate,CCOC(=O)C(C)=C,Cayman-Chem,97.0
+PB_0692,Ethyl isocyanate,CCN=C=O,Combi-Blocks,97.0
+PB_0693,Ethyl symmetric anhydride,CCC(=O)OC(=O)CC,Sigma-Aldrich,97.0
+PB_0694,Propylcarbaldehyde,CCCC=O,TCI-Chemicals,97.0
+PB_0695,Propyl oxirane,CCCC1CO1,Enamine-BB,97.0
+PB_0696,Propyl hydroperoxide,CCCOO,Alfa-Aesar,97.0
+PB_0697,Propyl carbonyl chloride,CCCC(=O)Cl,Acros-Organics,97.0
+PB_0698,Propyl acrylate,CCCOC(=O)C=C,Cayman-Chem,97.0
+PB_0699,Propyl methacrylate,CCCOC(=O)C(C)=C,Combi-Blocks,97.0
+PB_0700,Propyl isocyanate,CCCN=C=O,Sigma-Aldrich,97.0
+PB_0701,Propyl symmetric anhydride,CCCC(=O)OC(=O)CCC,TCI-Chemicals,97.0
+PB_0702,Isopropylcarbaldehyde,CC(C)C=O,Enamine-BB,97.0
+PB_0703,Isopropyl oxirane,CC(C)C1CO1,Alfa-Aesar,97.0
+PB_0704,Isopropyl hydroperoxide,CC(C)OO,Acros-Organics,97.0
+PB_0705,Isopropyl carbonyl chloride,CC(C)C(=O)Cl,Cayman-Chem,97.0
+PB_0706,Isopropyl acrylate,CC(C)OC(=O)C=C,Combi-Blocks,97.0
+PB_0707,Isopropyl methacrylate,CC(C)OC(=O)C(C)=C,Sigma-Aldrich,97.0
+PB_0708,Isopropyl isocyanate,CC(C)N=C=O,TCI-Chemicals,97.0
+PB_0709,Isopropyl symmetric anhydride,CC(C)C(=O)OC(=O)CC(C),Enamine-BB,97.0
+PB_0710,Butylcarbaldehyde,CCCCC=O,Alfa-Aesar,97.0
+PB_0711,Butyl oxirane,CCCCC1CO1,Acros-Organics,97.0
+PB_0712,Butyl hydroperoxide,CCCCOO,Cayman-Chem,97.0
+PB_0713,Butyl carbonyl chloride,CCCCC(=O)Cl,Combi-Blocks,97.0
+PB_0714,Butyl acrylate,CCCCOC(=O)C=C,Sigma-Aldrich,97.0
+PB_0715,Butyl methacrylate,CCCCOC(=O)C(C)=C,TCI-Chemicals,97.0
+PB_0716,Butyl isocyanate,CCCCN=C=O,Enamine-BB,97.0
+PB_0717,Butyl symmetric anhydride,CCCCC(=O)OC(=O)CCCC,Alfa-Aesar,97.0
+PB_0718,Isobutylcarbaldehyde,CC(C)CC=O,Acros-Organics,97.0
+PB_0719,Isobutyl oxirane,CC(C)CC1CO1,Cayman-Chem,97.0
+PB_0720,Isobutyl hydroperoxide,CC(C)COO,Combi-Blocks,97.0
+PB_0721,Isobutyl carbonyl chloride,CC(C)CC(=O)Cl,Sigma-Aldrich,97.0
+PB_0722,Isobutyl acrylate,CC(C)COC(=O)C=C,TCI-Chemicals,97.0
+PB_0723,Isobutyl methacrylate,CC(C)COC(=O)C(C)=C,Enamine-BB,97.0
+PB_0724,Isobutyl isocyanate,CC(C)CN=C=O,Alfa-Aesar,97.0
+PB_0725,Isobutyl symmetric anhydride,CC(C)CC(=O)OC(=O)CC(C)C,Acros-Organics,97.0
+PB_0726,Pentylcarbaldehyde,CCCCCC=O,Cayman-Chem,97.0
+PB_0727,Pentyl oxirane,CCCCCC1CO1,Combi-Blocks,97.0
+PB_0728,Pentyl hydroperoxide,CCCCCOO,Sigma-Aldrich,97.0
+PB_0729,Pentyl carbonyl chloride,CCCCCC(=O)Cl,TCI-Chemicals,97.0
+PB_0730,Pentyl acrylate,CCCCCOC(=O)C=C,Enamine-BB,97.0
+PB_0731,Pentyl methacrylate,CCCCCOC(=O)C(C)=C,Alfa-Aesar,97.0
+PB_0732,Pentyl isocyanate,CCCCCN=C=O,Acros-Organics,97.0
+PB_0733,Pentyl symmetric anhydride,CCCCCC(=O)OC(=O)CCCCC,Cayman-Chem,97.0
+PB_0734,Hexylcarbaldehyde,CCCCCCC=O,Combi-Blocks,97.0
+PB_0735,Hexyl oxirane,CCCCCCC1CO1,Sigma-Aldrich,97.0
+PB_0736,Hexyl hydroperoxide,CCCCCCOO,TCI-Chemicals,97.0
+PB_0737,Hexyl carbonyl chloride,CCCCCCC(=O)Cl,Enamine-BB,97.0
+PB_0738,Hexyl acrylate,CCCCCCOC(=O)C=C,Alfa-Aesar,97.0
+PB_0739,Hexyl methacrylate,CCCCCCOC(=O)C(C)=C,Acros-Organics,97.0
+PB_0740,Hexyl isocyanate,CCCCCCN=C=O,Cayman-Chem,97.0
+PB_0741,Hexyl symmetric anhydride,CCCCCCC(=O)OC(=O)CCCCCC,Combi-Blocks,97.0
+PB_0742,Heptylcarbaldehyde,CCCCCCCC=O,Sigma-Aldrich,97.0
+PB_0743,Heptyl oxirane,CCCCCCCC1CO1,TCI-Chemicals,97.0
+PB_0744,Heptyl hydroperoxide,CCCCCCCOO,Enamine-BB,97.0
+PB_0745,Heptyl carbonyl chloride,CCCCCCCC(=O)Cl,Alfa-Aesar,97.0
+PB_0746,Heptyl acrylate,CCCCCCCOC(=O)C=C,Acros-Organics,97.0
+PB_0747,Heptyl methacrylate,CCCCCCCOC(=O)C(C)=C,Cayman-Chem,97.0
+PB_0748,Heptyl isocyanate,CCCCCCCN=C=O,Combi-Blocks,97.0
+PB_0749,Heptyl symmetric anhydride,CCCCCCCC(=O)OC(=O)CCCCCCC,Sigma-Aldrich,97.0
+PB_0750,Octylcarbaldehyde,CCCCCCCCC=O,TCI-Chemicals,97.0
+PB_0751,Octyl oxirane,CCCCCCCCC1CO1,Enamine-BB,97.0
+PB_0752,Octyl hydroperoxide,CCCCCCCCOO,Alfa-Aesar,97.0
+PB_0753,Octyl carbonyl chloride,CCCCCCCCC(=O)Cl,Acros-Organics,97.0
+PB_0754,Octyl acrylate,CCCCCCCCOC(=O)C=C,Cayman-Chem,97.0
+PB_0755,Octyl methacrylate,CCCCCCCCOC(=O)C(C)=C,Combi-Blocks,97.0
+PB_0756,Octyl isocyanate,CCCCCCCCN=C=O,Sigma-Aldrich,97.0
+PB_0757,Octyl symmetric anhydride,CCCCCCCCC(=O)OC(=O)CCCCCCCC,TCI-Chemicals,97.0
+PB_0758,Cyclopentylcarbaldehyde,C1CCCC1C=O,Enamine-BB,97.0
+PB_0759,Cyclopentyl oxirane,C1CCCC1C1CO1,Alfa-Aesar,97.0
+PB_0760,Cyclopentyl hydroperoxide,C1CCCC1OO,Acros-Organics,97.0
+PB_0761,Cyclopentyl carbonyl chloride,C1CCCC1C(=O)Cl,Cayman-Chem,97.0
+PB_0762,Cyclopentyl acrylate,C1CCCC1OC(=O)C=C,Combi-Blocks,97.0
+PB_0763,Cyclopentyl methacrylate,C1CCCC1OC(=O)C(C)=C,Sigma-Aldrich,97.0
+PB_0764,Cyclopentyl isocyanate,C1CCCC1N=C=O,TCI-Chemicals,97.0
+PB_0765,Cyclopentyl symmetric anhydride,C1CCCC1C(=O)OC(=O)C1CCCC1,Enamine-BB,97.0
+PB_0766,Cyclohexylcarbaldehyde,C1CCCCC1C=O,Alfa-Aesar,97.0
+PB_0767,Cyclohexyl oxirane,C1CCCCC1C1CO1,Acros-Organics,97.0
+PB_0768,Cyclohexyl hydroperoxide,C1CCCCC1OO,Cayman-Chem,97.0
+PB_0769,Cyclohexyl carbonyl chloride,C1CCCCC1C(=O)Cl,Combi-Blocks,97.0
+PB_0770,Cyclohexyl acrylate,C1CCCCC1OC(=O)C=C,Sigma-Aldrich,97.0
+PB_0771,Cyclohexyl methacrylate,C1CCCCC1OC(=O)C(C)=C,TCI-Chemicals,97.0
+PB_0772,Cyclohexyl isocyanate,C1CCCCC1N=C=O,Enamine-BB,97.0
+PB_0773,Cyclohexyl symmetric anhydride,C1CCCCC1C(=O)OC(=O)C1CCCCC1,Alfa-Aesar,97.0
+PB_0774,Benzylcarbaldehyde,c1ccccc1CC=O,Acros-Organics,97.0
+PB_0775,Benzyl oxirane,c1ccccc1CC1CO1,Cayman-Chem,97.0
+PB_0776,Benzyl hydroperoxide,c1ccccc1COO,Combi-Blocks,97.0
+PB_0777,Benzyl carbonyl chloride,c1ccccc1CC(=O)Cl,Sigma-Aldrich,97.0
+PB_0778,Benzyl acrylate,c1ccccc1COC(=O)C=C,TCI-Chemicals,97.0
+PB_0779,Benzyl methacrylate,c1ccccc1COC(=O)C(C)=C,Enamine-BB,97.0
+PB_0780,Benzyl isocyanate,c1ccccc1CN=C=O,Alfa-Aesar,97.0
+PB_0781,Benzyl symmetric anhydride,c1ccccc1CC(=O)OC(=O)c1ccccc1C,Acros-Organics,97.0
+PB_0782,Phenethylcarbaldehyde,c1ccccc1CCC=O,Cayman-Chem,97.0
+PB_0783,Phenethyl oxirane,c1ccccc1CCC1CO1,Combi-Blocks,97.0
+PB_0784,Phenethyl hydroperoxide,c1ccccc1CCOO,Sigma-Aldrich,97.0
+PB_0785,Phenethyl carbonyl chloride,c1ccccc1CCC(=O)Cl,TCI-Chemicals,97.0
+PB_0786,Phenethyl acrylate,c1ccccc1CCOC(=O)C=C,Enamine-BB,97.0
+PB_0787,Phenethyl methacrylate,c1ccccc1CCOC(=O)C(C)=C,Alfa-Aesar,97.0
+PB_0788,Phenethyl isocyanate,c1ccccc1CCN=C=O,Acros-Organics,97.0
+PB_0789,Phenethyl symmetric anhydride,c1ccccc1CCC(=O)OC(=O)c1ccccc1CC,Cayman-Chem,97.0
+PB_0790,2-Methoxyethylcarbaldehyde,COCCC=O,Combi-Blocks,97.0
+PB_0791,2-Methoxyethyl oxirane,COCCC1CO1,Sigma-Aldrich,97.0
+PB_0792,2-Methoxyethyl hydroperoxide,COCCOO,TCI-Chemicals,97.0
+PB_0793,2-Methoxyethyl carbonyl chloride,COCCC(=O)Cl,Enamine-BB,97.0
+PB_0794,2-Methoxyethyl acrylate,COCCOC(=O)C=C,Alfa-Aesar,97.0
+PB_0795,2-Methoxyethyl methacrylate,COCCOC(=O)C(C)=C,Acros-Organics,97.0
+PB_0796,2-Methoxyethyl isocyanate,COCCN=C=O,Cayman-Chem,97.0
+PB_0797,2-Methoxyethyl symmetric anhydride,COCCC(=O)OC(=O)COCC,Combi-Blocks,97.0
+PB_0798,2-Ethoxyethylcarbaldehyde,CCOCCC=O,Sigma-Aldrich,97.0
+PB_0799,2-Ethoxyethyl oxirane,CCOCCC1CO1,TCI-Chemicals,97.0
+PB_0800,2-Ethoxyethyl hydroperoxide,CCOCCOO,Enamine-BB,97.0
+PB_0801,2-Ethoxyethyl carbonyl chloride,CCOCCC(=O)Cl,Alfa-Aesar,97.0
+PB_0802,2-Ethoxyethyl acrylate,CCOCCOC(=O)C=C,Acros-Organics,97.0
+PB_0803,2-Ethoxyethyl methacrylate,CCOCCOC(=O)C(C)=C,Cayman-Chem,97.0
+PB_0804,2-Ethoxyethyl isocyanate,CCOCCN=C=O,Combi-Blocks,97.0
+PB_0805,2-Ethoxyethyl symmetric anhydride,CCOCCC(=O)OC(=O)CCOCC,Sigma-Aldrich,97.0
+PB_0806,3-Methoxypropylcarbaldehyde,COCCCC=O,TCI-Chemicals,97.0
+PB_0807,3-Methoxypropyl oxirane,COCCCC1CO1,Enamine-BB,97.0
+PB_0808,3-Methoxypropyl hydroperoxide,COCCCOO,Alfa-Aesar,97.0
+PB_0809,3-Methoxypropyl carbonyl chloride,COCCCC(=O)Cl,Acros-Organics,97.0
+PB_0810,3-Methoxypropyl acrylate,COCCCOC(=O)C=C,Cayman-Chem,97.0
+PB_0811,3-Methoxypropyl methacrylate,COCCCOC(=O)C(C)=C,Combi-Blocks,97.0
+PB_0812,3-Methoxypropyl isocyanate,COCCCN=C=O,Sigma-Aldrich,97.0
+PB_0813,3-Methoxypropyl symmetric anhydride,COCCCC(=O)OC(=O)COCCC,TCI-Chemicals,97.0
+PB_0814,Tetrahydrofurfurylcarbaldehyde,O1CCCC1CC=O,Enamine-BB,97.0
+PB_0815,Tetrahydrofurfuryl oxirane,O1CCCC1CC1CO1,Alfa-Aesar,97.0
+PB_0816,Tetrahydrofurfuryl hydroperoxide,O1CCCC1COO,Acros-Organics,97.0
+PB_0817,Tetrahydrofurfuryl carbonyl chloride,O1CCCC1CC(=O)Cl,Cayman-Chem,97.0
+PB_0818,Tetrahydrofurfuryl acrylate,O1CCCC1COC(=O)C=C,Combi-Blocks,97.0
+PB_0819,Tetrahydrofurfuryl methacrylate,O1CCCC1COC(=O)C(C)=C,Sigma-Aldrich,97.0
+PB_0820,Tetrahydrofurfuryl isocyanate,O1CCCC1CN=C=O,TCI-Chemicals,97.0
+PB_0821,5-(4-Dimethylaminobenzylidene)rhodanine,CN(C)c1ccc(C=C2SC(=S)NC2=O)cc1,Enamine-BB,95.0
+PB_0822,5-(4-Methoxybenzylidene)rhodanine,COc1ccc(C=C2SC(=S)NC2=O)cc1,Alfa-Aesar,95.0
+PB_0823,5-(4-Chlorobenzylidene)rhodanine,Clc1ccc(C=C2SC(=S)NC2=O)cc1,Acros-Organics,95.0
+PB_0824,5-(3-Hydroxybenzylidene)rhodanine,Oc1cccc(C=C2SC(=S)NC2=O)cc1,Cayman-Chem,95.0
+PB_0825,"1,4-Benzoquinone",O=C1C=CC(=O)C=C1,Combi-Blocks,95.0
+PB_0826,"2-Methyl-1,4-benzoquinone",Cc1CC(=O)C=CC1=O,Sigma-Aldrich,95.0
+PB_0827,"1,4-Naphthoquinone",O=C1C=CC(=O)c2ccccc21,TCI-Chemicals,95.0
+PB_0828,Truncated vendor diol export 1,OCC(O)CO((truncated,Enamine-BB,95.0
+PB_0829,Unclosed ring vendor export 2,C1CCOCC,Alfa-Aesar,95.0
+PB_0830,Corrupted valence SMILES export 3,CC(=O)(O)(N)=O,Acros-Organics,95.0
+PB_0831,Missing bracket ion export 4,C[N+(C)(C)CCO,Cayman-Chem,95.0
+PB_0832,Polyether screening oligomer-1,COCC(C)OCC(C)OCC(C)OCC(C)OC,Combi-Blocks,97.5
+PB_0833,Polyether screening oligomer-2,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OC,Sigma-Aldrich,97.5
+PB_0834,Polyether screening oligomer-3,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OC,TCI-Chemicals,97.5
+PB_0835,Polyether screening oligomer-4,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OC,Enamine-BB,97.5
+PB_0836,Polyether screening oligomer-5,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OC,Alfa-Aesar,97.5
+PB_0837,Polyether screening oligomer-6,COCC(C)OCC(C)OCC(C)OCC,Acros-Organics,97.5
+PB_0838,Polyether screening oligomer-7,COCC(C)OCC(C)OCC(C)OCC(C)OCC,Cayman-Chem,97.5
+PB_0839,Polyether screening oligomer-8,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC,Combi-Blocks,97.5
+PB_0840,Polyether screening oligomer-9,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC,Sigma-Aldrich,97.5
+PB_0841,Polyether screening oligomer-10,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC,TCI-Chemicals,97.5
+PB_0842,Polyether screening oligomer-11,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC,Enamine-BB,97.5
+PB_0843,Polyether screening oligomer-12,COCC(C)OCC(C)OCC(C)OCCC,Alfa-Aesar,97.5
+PB_0844,Polyether screening oligomer-13,COCC(C)OCC(C)OCC(C)OCC(C)OCCC,Acros-Organics,97.5
+PB_0845,Polyether screening oligomer-14,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCC,Cayman-Chem,97.5
+PB_0846,Polyether screening oligomer-15,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCC,Combi-Blocks,97.5
+PB_0847,Polyether screening oligomer-16,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCC,Sigma-Aldrich,97.5
+PB_0848,Polyether screening oligomer-17,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCC,TCI-Chemicals,97.5
+PB_0849,Polyether screening oligomer-18,COCC(C)OCC(C)OCC(C)OCCCC,Enamine-BB,97.5
+PB_0850,Polyether screening oligomer-19,COCC(C)OCC(C)OCC(C)OCC(C)OCCCC,Alfa-Aesar,97.5
+PB_0851,Polyether screening oligomer-20,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCC,Acros-Organics,97.5
+PB_0852,Polyether screening oligomer-21,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCC,Cayman-Chem,97.5
+PB_0853,Polyether screening oligomer-22,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCC,Combi-Blocks,97.5
+PB_0854,Polyether screening oligomer-23,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCC,Sigma-Aldrich,97.5
+PB_0855,Polyether screening oligomer-24,COCC(C)OCC(C)OCC(C)OCCCCC,TCI-Chemicals,97.5
+PB_0856,Polyether screening oligomer-25,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCC,Enamine-BB,97.5
+PB_0857,Polyether screening oligomer-26,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCC,Alfa-Aesar,97.5
+PB_0858,Polyether screening oligomer-27,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCC,Acros-Organics,97.5
+PB_0859,Polyether screening oligomer-28,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCC,Cayman-Chem,97.5
+PB_0860,Polyether screening oligomer-29,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCC,Combi-Blocks,97.5
+PB_0861,Polyether screening oligomer-30,COCC(C)OCC(C)OCC(C)OCCCCCC,Sigma-Aldrich,97.5
+PB_0862,Polyether screening oligomer-31,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCC,TCI-Chemicals,97.5
+PB_0863,Polyether screening oligomer-32,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCC,Enamine-BB,97.5
+PB_0864,Polyether screening oligomer-33,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCC,Alfa-Aesar,97.5
+PB_0865,Polyether screening oligomer-34,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCC,Acros-Organics,97.5
+PB_0866,Polyether screening oligomer-35,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCC,Cayman-Chem,97.5
+PB_0867,Polyether screening oligomer-36,COCC(C)OCC(C)OCC(C)OCCCCCCC,Combi-Blocks,97.5
+PB_0868,Polyether screening oligomer-37,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCC,Sigma-Aldrich,97.5
+PB_0869,Polyether screening oligomer-38,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCC,TCI-Chemicals,97.5
+PB_0870,Polyether screening oligomer-39,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCC,Enamine-BB,97.5
+PB_0871,Polyether screening oligomer-40,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCC,Alfa-Aesar,97.5
+PB_0872,Polyether screening oligomer-41,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCC,Acros-Organics,97.5
+PB_0873,Polyether screening oligomer-42,COCC(C)OCC(C)OCC(C)OCCCCCCCC,Cayman-Chem,97.5
+PB_0874,Polyether screening oligomer-43,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCC,Combi-Blocks,97.5
+PB_0875,Polyether screening oligomer-44,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCC,Sigma-Aldrich,97.5
+PB_0876,Polyether screening oligomer-45,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCC,TCI-Chemicals,97.5
+PB_0877,Polyether screening oligomer-46,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCC,Enamine-BB,97.5
+PB_0878,Polyether screening oligomer-47,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCC,Alfa-Aesar,97.5
+PB_0879,Polyether screening oligomer-48,COCC(C)OCC(C)OCC(C)OCCCCCCCCC,Acros-Organics,97.5
+PB_0880,Polyether screening oligomer-49,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCC,Cayman-Chem,97.5
+PB_0881,Polyether screening oligomer-50,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCC,Combi-Blocks,97.5
+PB_0882,Polyether screening oligomer-51,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0883,Polyether screening oligomer-52,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCC,TCI-Chemicals,97.5
+PB_0884,Polyether screening oligomer-53,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCC,Enamine-BB,97.5
+PB_0885,Polyether screening oligomer-54,COCC(C)OCC(C)OCC(C)OCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0886,Polyether screening oligomer-55,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCC,Acros-Organics,97.5
+PB_0887,Polyether screening oligomer-56,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCC,Cayman-Chem,97.5
+PB_0888,Polyether screening oligomer-57,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCC,Combi-Blocks,97.5
+PB_0889,Polyether screening oligomer-58,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0890,Polyether screening oligomer-59,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0891,Polyether screening oligomer-60,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCC,Enamine-BB,97.5
+PB_0892,Polyether screening oligomer-61,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0893,Polyether screening oligomer-62,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCC,Acros-Organics,97.5
+PB_0894,Polyether screening oligomer-63,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0895,Polyether screening oligomer-64,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0896,Polyether screening oligomer-65,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0897,Polyether screening oligomer-66,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0898,Polyether screening oligomer-67,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0899,Polyether screening oligomer-68,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0900,Polyether screening oligomer-69,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0901,Polyether screening oligomer-70,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0902,Polyether screening oligomer-71,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0903,Polyether screening oligomer-72,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0904,Polyether screening oligomer-73,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0905,Polyether screening oligomer-74,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0906,Polyether screening oligomer-75,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0907,Polyether screening oligomer-76,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0908,Polyether screening oligomer-77,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0909,Polyether screening oligomer-78,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0910,Polyether screening oligomer-79,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0911,Polyether screening oligomer-80,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0912,Polyether screening oligomer-81,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0913,Polyether screening oligomer-82,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0914,Polyether screening oligomer-83,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0915,Polyether screening oligomer-84,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0916,Polyether screening oligomer-85,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0917,Polyether screening oligomer-86,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0918,Polyether screening oligomer-87,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0919,Polyether screening oligomer-88,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0920,Polyether screening oligomer-89,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0921,Polyether screening oligomer-90,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0922,Polyether screening oligomer-91,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0923,Polyether screening oligomer-92,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0924,Polyether screening oligomer-93,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0925,Polyether screening oligomer-94,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0926,Polyether screening oligomer-95,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0927,Polyether screening oligomer-96,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0928,Polyether screening oligomer-97,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0929,Polyether screening oligomer-98,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0930,Polyether screening oligomer-99,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0931,Polyether screening oligomer-100,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0932,Polyether screening oligomer-101,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0933,Polyether screening oligomer-102,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0934,Polyether screening oligomer-103,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0935,Polyether screening oligomer-104,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0936,Polyether screening oligomer-105,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0937,Polyether screening oligomer-106,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0938,Polyether screening oligomer-107,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0939,Polyether screening oligomer-108,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0940,Polyether screening oligomer-109,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0941,Polyether screening oligomer-110,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0942,Polyether screening oligomer-111,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0943,Polyether screening oligomer-112,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0944,Polyether screening oligomer-113,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0945,Polyether screening oligomer-114,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0946,Polyether screening oligomer-115,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0947,Polyether screening oligomer-116,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0948,Polyether screening oligomer-117,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0949,Polyether screening oligomer-118,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0950,Polyether screening oligomer-119,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0951,Polyether screening oligomer-120,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0952,Polyether screening oligomer-121,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0953,Polyether screening oligomer-122,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0954,Polyether screening oligomer-123,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0955,Polyether screening oligomer-124,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0956,Polyether screening oligomer-125,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0957,Polyether screening oligomer-126,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0958,Polyether screening oligomer-127,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0959,Polyether screening oligomer-128,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0960,Polyether screening oligomer-129,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0961,Polyether screening oligomer-130,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0962,Polyether screening oligomer-131,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0963,Polyether screening oligomer-132,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0964,Polyether screening oligomer-133,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0965,Polyether screening oligomer-134,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0966,Polyether screening oligomer-135,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0967,Polyether screening oligomer-136,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0968,Polyether screening oligomer-137,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0969,Polyether screening oligomer-138,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0970,Polyether screening oligomer-139,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0971,Polyether screening oligomer-140,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0972,Polyether screening oligomer-141,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0973,Polyether screening oligomer-142,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0974,Polyether screening oligomer-143,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0975,Polyether screening oligomer-144,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0976,Polyether screening oligomer-145,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0977,Polyether screening oligomer-146,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0978,Polyether screening oligomer-147,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0979,Polyether screening oligomer-148,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0980,Polyether screening oligomer-149,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0981,Polyether screening oligomer-150,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0982,Polyether screening oligomer-151,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0983,Polyether screening oligomer-152,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0984,Polyether screening oligomer-153,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0985,Polyether screening oligomer-154,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0986,Polyether screening oligomer-155,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0987,Polyether screening oligomer-156,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0988,Polyether screening oligomer-157,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0989,Polyether screening oligomer-158,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0990,Polyether screening oligomer-159,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0991,Polyether screening oligomer-160,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0992,Polyether screening oligomer-161,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_0993,Polyether screening oligomer-162,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5
+PB_0994,Polyether screening oligomer-163,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCCC,Sigma-Aldrich,97.5
+PB_0995,Polyether screening oligomer-164,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCCC,TCI-Chemicals,97.5
+PB_0996,Polyether screening oligomer-165,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCCC,Enamine-BB,97.5
+PB_0997,Polyether screening oligomer-166,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCCC,Alfa-Aesar,97.5
+PB_0998,Polyether screening oligomer-167,COCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCCC,Acros-Organics,97.5
+PB_0999,Polyether screening oligomer-168,COCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCCCC,Cayman-Chem,97.5
+PB_1000,Polyether screening oligomer-169,COCC(C)OCC(C)OCC(C)OCC(C)OCCCCCCCCCCCCCCCCCCCCCCCCCCCCC,Combi-Blocks,97.5

@@ -1,0 +1,5 @@
+cocktail_id,label,status,temperature_k,box_nm,total_solute_molecules,water_molecules_in_box,max_wt_pct_packing_err,mean_wt_pct_packing_err,em_converged,em_steps,em_potential_kj_mol,em_fmax_kj_mol_nm,npt_steps,npt_duration_ps,npt_temperature_k,npt_density_kg_m3,npt_density_drift_kg_m3,npt_pressure_bar,est_tg_c,est_viscosity_298k_mpas,est_viscosity_253k_mpas,wall_time_s
+CK_DMSO_FORM_TRE,DMSO 25% + Formamide 15% + Trehalose 6% + H2O 54%,gmx_md_completed,253.15,2.438,59,272,1.5,0.75,True,1643,-19964.7,200.6,500,1.0,260.67,1046.0,-5.88,711.7,-126.7,2.54,15.04,2.82
+CK_EG_FORM_SUC,EG 24% + Formamide 14% + Sucrose 6% + H2O 56%,gmx_md_completed,253.15,2.445,64,287,1.4,0.7,True,1163,-17514.4,236.5,500,1.0,254.51,1049.6,1.36,-451.2,-127.2,2.53,14.8,2.521
+CK_PG_ACET,PG 26% + Acetamide 14% + H2O 60%,gmx_md_completed,253.15,2.403,49,282,0.1,0.03,True,1399,-17461.9,243.6,500,1.0,254.04,1013.0,2.02,260.0,-122.8,2.95,19.0,2.632
+CK_GLY_40,Glycerol 40% + H2O 60%,gmx_md_completed,253.15,2.399,39,299,0.0,0.0,True,613,-11178.7,215.3,500,1.0,258.63,1081.2,-13.05,611.0,-121.6,3.18,20.99,1.959
