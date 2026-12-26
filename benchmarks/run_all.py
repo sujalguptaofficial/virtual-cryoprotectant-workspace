@@ -1,7 +1,7 @@
 # Copyright 2026 Sujal Gupta
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Master deterministic runner for the VCW experimental benchmark suite (Experiments 1 to 6 + publication figures)."""
+"""Master deterministic runner for the VCW experimental benchmark suite (Experiments 1 to 6 + benchmark figures)."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[OK]  {label} finished in {time.perf_counter() - t0:.2f} s")
 
     t_fig = time.perf_counter()
-    print("[RUN] Generating 300+ DPI publication figures (PNG + PDF + TOC) ...")
+    print("[RUN] Generating 300 DPI benchmark figures (PNG + PDF) ...")
     fig_summary = generate_all_figures()
     print(f"[OK]  Generated {len(fig_summary['generated_files'])} figure files in {time.perf_counter() - t_fig:.2f} s")
 

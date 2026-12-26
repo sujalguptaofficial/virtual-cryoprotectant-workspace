@@ -160,7 +160,7 @@ def verify_all() -> dict[str, Any]:
             if not rows:
                 errors.append(f"Empty CSV table: {cp.name}")
 
-    # 3. Verify all 7 figure stems + TOC when figures/ has been rendered locally
+    # 3. Verify all 7 benchmark figure stems when figures/ has been rendered locally
     req_figs = (
         "Figure_1_Stage1_Curation_Safety_Throughput",
         "Figure_2_Stage2_Continuum_Solvation",
@@ -169,7 +169,6 @@ def verify_all() -> dict[str, Any]:
         "Figure_5_Biophysics_CWR_Kleinhans2P",
         "Figure_6_Security_Determinism_Guardrails",
         "Figure_7_Experimental_Physical_Validation",
-        "TOC_Graphic",
     )
     figures_present = FIGURES_DIR.is_dir() and (
         any(FIGURES_DIR.glob("*.png")) or any(FIGURES_DIR.glob("*.pdf"))
@@ -184,11 +183,7 @@ def verify_all() -> dict[str, Any]:
             else:
                 w, h = _png_size(png_p)
                 fig_dims[stem] = (w, h)
-                if stem == "TOC_Graphic":
-                    # 8.25 cm x 4.45 cm at 600 DPI -> ~1949 x 1051 px
-                    if not (1900 <= w <= 2000 and 1000 <= h <= 1100):
-                        errors.append(f"TOC_Graphic PNG size {w}x{h} outside expected 600 DPI ACS JCIM dimensions")
-                elif w < 1800 or h < 900:
+                if w < 1800 or h < 900:
                     errors.append(f"Figure {stem}.png resolution {w}x{h} is below 300 DPI two-column target")
             if not pdf_p.is_file() or pdf_p.stat().st_size < 5_000:
                 errors.append(f"Missing or undersized PDF: {pdf_p.name}")

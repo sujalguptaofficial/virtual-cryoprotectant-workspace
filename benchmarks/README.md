@@ -5,7 +5,7 @@ Software version tested: `virtual-cryoprotectant-workspace` `v1.9.4`
 Archival Zenodo DOI: `https://doi.org/10.5281/zenodo.25648234`  
 License: `AGPL-3.0-only`
 
-This directory holds the deterministic Python scripts, synthetic stress catalog, raw JSON/CSV outputs, environment manifest, SHA-256 data verification ledger, and data-driven plotting script (`generate_figures.py`, which renders 300+ DPI `PNG` and vector `PDF` figures locally on demand into gitignored `benchmarks/figures/`) used to evaluate all four computational stages and local-security controls of Virtual Cryoprotectant Workspace (`VCW`). Pre-rendered manuscript figure binaries and the unpublished ACS *JCIM* TOC graphic are intentionally excluded from Git tracking so they are not redistributed as binary images; no images are AI-generated, and no plotting script contains hardcoded experimental numbers.
+This directory contains the deterministic Python benchmark scripts, synthetic stress catalog, raw JSON/CSV outputs, environment manifest, SHA-256 data verification ledger, and Matplotlib plotting script (`generate_figures.py`) used to evaluate all four computational stages and local-security controls of Virtual Cryoprotectant Workspace (`VCW`). Every plot is generated directly from the saved JSON and CSV results in `results/` with zero hardcoded measurements.
 
 ## Directory layout
 
@@ -21,11 +21,11 @@ benchmarks/
 |-- exp4_stage4_surrogate_biophysics.py        # Stage 4 nested-CV surrogates, group-disjoint AL, CWR, and molar 2P ODE
 |-- exp5_security_determinism_audit.py         # Security isolation, sanitization, physics gates, and 4-stage hashes
 |-- exp6_experimental_ground_truth.py          # Primary-literature validation: a_w, T_m, viscometry, 100 ps MD, 40-pt Tg, 132-row ML
-|-- generate_figures.py                        # Data-driven Matplotlib figure generator (Figures 1-7 + TOC)
+|-- generate_figures.py                        # Data-driven Matplotlib figure generator (Figures 1-7)
 |-- run_all.py                                 # Master end-to-end runner writing results, figures, and SHA256SUMS
 |-- verify_suite.py                            # Automated integrity, invariant, DPI, AST, and SHA-256 verifier
 |-- results/                                   # Raw JSON/CSV tables, environment_manifest.json, SHA256SUMS.txt
-`-- figures/                                   # Gitignored; generated locally on demand via generate_figures.py
+`-- figures/                                   # Local plot output directory created by generate_figures.py
 ```
 
 ## Execution environment
@@ -96,9 +96,9 @@ uv run python benchmarks/verify_suite.py
 - **Exp 6B (Stage 3 viscometry & live `100 ps` `253.15 K` NPT MD):** Across `229` viscosity rows (`134` primary `298.15 K` ThermoML points: median error improved to `1.059x`, `MAE = 0.0552 log10`; `Grande et al. 2007` `23`-point DMSO curve now matches within `+0.20%` at `40 wt%`, `+0.44%` at `50 wt%`, median `1.013x`, max `1.074x`). Below `0 C`, VCW VFT beats Arrhenius on primary sucrose (`1.84x` vs `3.31x`) and `71` Melinder IIR sub-zero rows (`1.39x` / `0.179 dex` vs `2.04x` / `0.359 dex`). Four continuous `100 ps` `253.15 K` `TIP4P/Ice` NPT trajectories show a `-3.53%` to `-4.31%` force-field density offset against verbatim Melinder `-20 C` densities (`GLY48`: `1,097.9` vs `1,138.08`; `EG41`: `1,023.1` vs `1,069.16 kg/m^3`).
 - **Exp 6C (Expanded `40`-pt `T_g`, calibrated `PEG 200` + clinical CWR, native `132`-row binary+multi-solute ML & AL):** Across `38` out-of-sample `T_g` curves, Gordon-Taylor achieved `MAE = 7.32 C` vs linear `22.82 C` (`6.22` vs `51.68 C` on Zobrist sugars; `8.10` vs `6.10 C` on `20` small-molecule cocktail cores). All `12/12` calibrated `PEG 200`, `VS55`, `VMP`, and `DP6` CWR probes matched experiment with `1.14x` median fold error (max `2.17x`), while `4/4` unfitted cocktails (`DP6+2,3-BD`, `DP6+1,3-CHD`, `DP6+PEG400`, `M22`) gated honestly to `None`. Native `vcw.pipeline_al.parse_formulation_csv` and `_featurize_rows` ingested all `132` real binary (`98`) and multi-solute (`34`) rows (`121` groups, `0` synthetic rows, `0.0` featurizer parity error): `VCW Monotone LGBM` reached `OOF ROC-AUC = 0.9764` (`91.7%` acc, transfer `0.8589` / `79.4%`), while full tuned `LogisticRegression` (`0.9937`, transfer `0.9893`) and `MLP` (`0.9978`, transfer `0.9714`) ranked strongest. In `20`-seed AL, `VCW Production Tiered` found `10.50` vs `5.25` multi-solute glasses (`p < 0.0001`) and tightened coverage (`1.136` vs `1.340`, `p = 0.0006`) while trading `2.15` fewer total glasses than `UCB-only` (`p = 0.0016`).
 
-## Publication figures (rendered locally on demand into `figures/`)
+## Benchmark figures (`generate_figures.py`)
 
-Pre-rendered manuscript figure binaries and the unpublished ACS *JCIM* TOC graphic are excluded from Git tracking via `.gitignore` (`benchmarks/figures/`). Running `uv run --extra cosmors python benchmarks/generate_figures.py` (or `uv run --extra cosmors python benchmarks/run_all.py --figures-only`) deterministically renders all 16 figure files in ~3 s from raw JSON/CSV results in `results/` with zero hardcoded numbers using ACS Appendix 2 typography (`Arial`/`Helvetica`) and geometry (`7.0 in` double-column width at `300 DPI`; `3.25 in x 1.75 in` `TOC_Graphic` at `600 DPI` = `1950 x 1050 px`) in both `PNG` and vector `PDF` formats:
+Running `uv run --extra cosmors python benchmarks/generate_figures.py` (or `uv run --extra cosmors python benchmarks/run_all.py --figures-only`) renders all seven multi-panel benchmark figures locally into `benchmarks/figures/` (`300 DPI` `PNG` and vector `PDF`, `Arial`/`Helvetica` typography) directly from the saved JSON and CSV tables in `results/`:
 
 1. `Figure_1_Stage1_Curation_Safety_Throughput` (`2100 x 1680 px`, `7.0 x 5.6 in`)
 2. `Figure_2_Stage2_Continuum_Solvation` (`2100 x 1890 px`, `7.0 x 6.3 in`)
@@ -107,4 +107,3 @@ Pre-rendered manuscript figure binaries and the unpublished ACS *JCIM* TOC graph
 5. `Figure_5_Biophysics_CWR_Kleinhans2P` (`2100 x 960 px`, `7.0 x 3.2 in`)
 6. `Figure_6_Security_Determinism_Guardrails` (`2100 x 1110 px`, `7.0 x 3.7 in`)
 7. `Figure_7_Experimental_Physical_Validation` (`2100 x 1890 px`, `7.0 x 6.3 in`)
-8. `TOC_Graphic` (`1950 x 1050 px`, `3.25 x 1.75 in` at `600 DPI`)

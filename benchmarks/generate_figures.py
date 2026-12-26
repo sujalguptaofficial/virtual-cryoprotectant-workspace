@@ -1,10 +1,10 @@
 # Copyright 2026 Sujal Gupta
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Data-driven publication figure generator (300+ DPI PNG + vector PDF + ACS JCIM TOC graphic).
+"""Data-driven Matplotlib benchmark figure generator (300 DPI PNG and vector PDF).
 
 Every numeric value, curve, bar height, error bar, and annotation is read dynamically from
-results/exp*.json and results/exp*.csv with zero hardcoded measurements and zero AI-generated imagery.
+results/exp*.json and results/exp*.csv with zero hardcoded measurements.
 """
 
 from __future__ import annotations
@@ -956,83 +956,6 @@ def build_figure_6(exp1: dict[str, Any], exp2: dict[str, Any], exp3: dict[str, A
     return _save_fig(fig, "Figure_6_Security_Determinism_Guardrails")
 
 
-def build_toc_graphic(exp1: dict[str, Any], exp2: dict[str, Any], exp3: dict[str, Any], exp4: dict[str, Any]) -> list[str]:
-    """ACS JCIM Table of Contents Graphic: exact 3.25 in x 1.75 in (8.255 cm x 4.445 cm) at 600 DPI."""
-    fig = plt.figure(figsize=(3.25, 1.75))
-    ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
-    ax.set_xlim(0, 10)
-    ax.set_ylim(0, 5.4)
-    ax.axis("off")
-    fig.patch.set_facecolor("white")
-
-    # Header band
-    hdr = mpatches.Rectangle((0.0, 4.45), 10.0, 0.95, facecolor="#1B2A41", edgecolor="none")
-    ax.add_patch(hdr)
-    ax.text(5.0, 4.92, "Virtual Cryoprotectant Workspace (VCW)", ha="center", va="center",
-            fontsize=7.3, fontweight="bold", color="white")
-
-    s1_ok = exp1["hazard_panel_ablation"][-1]["hazards_blocked"]
-    s1_tot = exp1["hazard_panel_ablation"][-1]["hazards_total"]
-    s2_r = exp2["binary_head_to_head_stats"]["ln_gamma_253k"]["pearson_r"]
-    s2_rho = exp2["binary_head_to_head_stats"]["ln_gamma_253k"]["spearman_rho"]
-    s3_oos_mae = exp3["tg_benchmark_summary"]["out_of_sample_cocktails_gt_mae_c"]
-    s4_loo_r2 = exp4["hopkins_cwr_audit"]["loo_cv_r2_log10"]
-
-    card_w = 2.16
-    xs = [0.14, 2.66, 5.18, 7.70]
-    cards = [
-        (xs[0], C_GREEN, "1. Curation", f"11 SMARTS\n{s1_ok}/{s1_tot} hazards\nblocked"),
-        (xs[1], C_BLUE, "2. Solvation", f"COSMO/ORCA\n253 K r={s2_r:.3f}\nrho={s2_rho:.3f}"),
-        (xs[2], C_ORANGE, "3. MD & Tg", f"TIP4P/Ice\nOOS Tg {s3_oos_mae:.2f} C\n253 K NPT"),
-        (xs[3], C_PURPLE, "4. 96-Well", f"Monotone ML\n2P ODE + CWR\nLOO R^2={s4_loo_r2:.3f}"),
-    ]
-    for x0, col, title, body in cards:
-        box = mpatches.FancyBboxPatch(
-            (x0, 1.04),
-            card_w,
-            3.08,
-            boxstyle="round,pad=0.04,rounding_size=0.14",
-            facecolor="#F8FAFC",
-            edgecolor=col,
-            linewidth=1.25,
-        )
-        ax.add_patch(box)
-        top = mpatches.FancyBboxPatch(
-            (x0, 3.40),
-            card_w,
-            0.72,
-            boxstyle="round,pad=0.02,rounding_size=0.10",
-            facecolor=col,
-            edgecolor="none",
-        )
-        ax.add_patch(top)
-        ax.text(x0 + card_w / 2, 3.76, title, ha="center", va="center", fontsize=5.8, fontweight="bold", color="white")
-        ax.text(x0 + card_w / 2, 2.20, body, ha="center", va="center", fontsize=5.5, color="#1F2937", linespacing=1.34)
-
-    for i in range(3):
-        x_start = xs[i] + card_w + 0.05
-        x_end = xs[i + 1] - 0.05
-        ax.annotate(
-            "",
-            xy=(x_end, 2.55),
-            xytext=(x_start, 2.55),
-            arrowprops=dict(arrowstyle="-|>", color=C_SLATE, lw=0.9, shrinkA=0, shrinkB=0),
-        )
-
-    ax.text(
-        5.0,
-        0.46,
-        "Local-first (127.0.0.1) | Zero fabricated chemistry | Deterministic",
-        ha="center",
-        va="center",
-        fontsize=5.5,
-        color=C_SLATE,
-        fontweight="bold",
-    )
-
-    return _save_fig(fig, "TOC_Graphic", dpi=600)
-
-
 def build_figure_7(exp6: dict[str, Any]) -> list[str]:
     """Figure 7: Primary-literature experimental validation across Stages 2, 3 (viscometry + 100 ps NPT), and 4."""
     fig = plt.figure(figsize=(7.0, 6.3), constrained_layout=True)
@@ -1227,7 +1150,6 @@ def generate_all_figures() -> dict[str, Any]:
     generated.extend(build_figure_5(exp4))
     generated.extend(build_figure_6(exp1, exp2, exp3, exp4, exp5))
     generated.extend(build_figure_7(exp6))
-    generated.extend(build_toc_graphic(exp1, exp2, exp3, exp4))
 
     return {"generated_files": generated, "figures_dir": str(FIGURES_DIR)}
 

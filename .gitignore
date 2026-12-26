@@ -37,5 +37,5 @@ Thumbs.db
 .coverage
 htmlcov/
 
-# Generated benchmark publication figures (rendered locally on demand via benchmarks/generate_figures.py)
+# Locally rendered benchmark figures
 benchmarks/figures/
